@@ -23,6 +23,7 @@ __pycache__/
 htmlcov/
 .venv/
 venv/
+.deps/
 
 # Local worktrees and brainstorming files
 .worktrees/
