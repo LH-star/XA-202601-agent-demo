@@ -1,0 +1,73 @@
+"""Ultralytics YOLO adapter implementing the shared detector contract."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from time import perf_counter
+from typing import Any
+
+import numpy as np
+
+from common.contracts import DetectionResult, ImageInput, StrategyResult
+from common.errors import BackendUnavailable, RecoverableModelError
+
+
+def _to_numpy(value: Any, dtype: np.dtype) -> np.ndarray:
+    if hasattr(value, "detach"):
+        value = value.detach()
+    if hasattr(value, "cpu"):
+        value = value.cpu()
+    if hasattr(value, "numpy"):
+        value = value.numpy()
+    return np.asarray(value, dtype=dtype)
+
+
+class YoloDetector:
+    def __init__(self, weights: str | Path, device: str = "cpu", model: Any | None = None) -> None:
+        self.weights = Path(weights)
+        self.device = device
+        if model is not None:
+            self.model = model
+            return
+        if not self.weights.is_file():
+            raise BackendUnavailable(f"YOLO weights do not exist: {self.weights}")
+        try:
+            from ultralytics import YOLO
+        except ImportError as exc:
+            raise BackendUnavailable("Ultralytics is not installed; install requirements-train.txt") from exc
+        try:
+            self.model = YOLO(str(self.weights))
+        except Exception as exc:
+            raise BackendUnavailable(f"unable to load YOLO weights: {exc}") from exc
+
+    def detect(self, item: ImageInput, strategy: StrategyResult) -> DetectionResult:
+        started = perf_counter()
+        try:
+            predictions = self.model.predict(
+                source=item.image,
+                imgsz=(strategy.input_size[1], strategy.input_size[0]),
+                conf=strategy.confidence_threshold,
+                iou=strategy.nms_threshold,
+                device=self.device,
+                verbose=False,
+            )
+            boxes_object = predictions[0].boxes
+            if boxes_object is None:
+                boxes = np.empty((0, 4), dtype=np.float32)
+                scores = np.empty((0,), dtype=np.float32)
+                labels = np.empty((0,), dtype=np.int64)
+            else:
+                boxes = _to_numpy(boxes_object.xyxy, np.float32).reshape(-1, 4)
+                scores = _to_numpy(boxes_object.conf, np.float32).reshape(-1)
+                labels = _to_numpy(boxes_object.cls, np.int64).reshape(-1)
+        except RecoverableModelError:
+            raise
+        except Exception as exc:
+            raise RecoverableModelError(f"YOLO inference failed: {exc}") from exc
+        return DetectionResult(
+            boxes=boxes,
+            scores=scores,
+            labels=labels,
+            inference_time=perf_counter() - started,
+            model_version=self.weights.stem or "yolo",
+        )

@@ -20,3 +20,6 @@ class InputError(AgentError):
 class RecoverableModelError(AgentError):
     """Model failure for which an approved fallback exists."""
 
+
+class BackendUnavailable(RecoverableModelError):
+    """An optional inference backend or its model artifact is unavailable."""

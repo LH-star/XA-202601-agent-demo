@@ -12,6 +12,7 @@ from common.errors import InputError, RecoverableModelError
 from decision.rule_based import RuleBasedPlanner
 from detection.baseline import BaselineDetector
 from detection.postprocess import filter_by_confidence
+from detection.yolo_backend import YoloDetector
 from incremental.buffer import IncrementalBuffer
 from scene_understanding.baseline import BaselineSceneAnalyzer
 
@@ -56,10 +57,20 @@ class AgentPipeline:
         return result
 
 
-def build_demo_pipeline(class_count: int) -> AgentPipeline:
+def build_demo_pipeline(
+    class_count: int,
+    weights: str | Path | None = None,
+    device: str = "cpu",
+    yolo_model=None,
+) -> AgentPipeline:
+    detector = (
+        YoloDetector(weights, device=device, model=yolo_model)
+        if weights is not None
+        else BaselineDetector(class_count)
+    )
     return AgentPipeline(
         BaselineSceneAnalyzer(),
-        RuleBasedPlanner(),
-        BaselineDetector(class_count),
+        RuleBasedPlanner("yolo" if weights is not None else "baseline"),
+        detector,
         IncrementalBuffer(),
     )

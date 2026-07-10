@@ -44,6 +44,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--image", type=Path, required=True, help="输入 IR 或 SAR 图像")
     parser.add_argument("--classes", type=Path, required=True, help="赛方 classes.txt")
     parser.add_argument("--output", type=Path, default=Path("artifacts/demo_result.png"))
+    parser.add_argument("--weights", type=Path, help="可选YOLO .pt权重；未提供时使用基线")
+    parser.add_argument("--device", default="cpu", help="YOLO设备，例如cpu或0")
     return parser
 
 
@@ -51,7 +53,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         classes = load_classes(args.classes)
-        pipeline = build_demo_pipeline(len(classes))
+        pipeline = build_demo_pipeline(len(classes), weights=args.weights, device=args.device)
         result = pipeline.run(args.image)
         save_visualization(args.image, result, classes, args.output)
     except (AgentError, OSError, ValueError) as exc:
@@ -61,7 +63,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     payload = result.to_dict()
     payload.update({
         "ok": True,
-        "backend": "cpu_baseline",
+        "backend": "yolo" if args.weights else "cpu_baseline",
         "visualization": str(args.output.resolve()),
         "incremental": {
             "buffer_size": pipeline.incremental_buffer.size,
@@ -75,4 +77,3 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-
