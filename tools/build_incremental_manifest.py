@@ -1,0 +1,93 @@
+"""Build an incremental-learning manifest from an existing YOLO split."""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+from pathlib import Path
+from typing import Sequence
+
+from tools.audit_dataset import IMAGE_SUFFIXES, parse_sensor_scene, read_yolo_label
+
+
+def _read_split_rows(dataset_root: Path) -> list[dict[str, str]]:
+    csv_path = dataset_root / "split_manifest.csv"
+    if csv_path.is_file():
+        with csv_path.open(newline="", encoding="utf-8") as handle:
+            return list(csv.DictReader(handle))
+
+    json_path = dataset_root / "split_manifest.json"
+    if json_path.is_file():
+        manifest = json.loads(json_path.read_text(encoding="utf-8"))
+        rows: list[dict[str, str]] = []
+        for split, entries in manifest.get("splits", {}).items():
+            for entry in entries:
+                stem = entry.get("stem", "")
+                rows.append({
+                    "image_path": entry.get("image_path") or str(dataset_root / "images" / split / f"{stem}.png"),
+                    "label_path": entry.get("label_path") or str(dataset_root / "labels" / split / f"{stem}.txt"),
+                    "filename": f"{stem}.png",
+                    "split": split,
+                    "sensor_type": (entry.get("sensor") or "").upper(),
+                    "scene_label": entry.get("scene", ""),
+                })
+        return rows
+
+    rows = []
+    for split in ("train", "val", "test"):
+        image_dir = dataset_root / "images" / split
+        if not image_dir.is_dir():
+            continue
+        for image_path in sorted(path for path in image_dir.iterdir() if path.suffix.lower() in IMAGE_SUFFIXES):
+            rows.append({
+                "image_path": str(image_path),
+                "label_path": str(dataset_root / "labels" / split / f"{image_path.stem}.txt"),
+                "filename": image_path.name,
+                "split": split,
+                "sensor_type": "",
+                "scene_label": "",
+            })
+    return rows
+
+
+def build_incremental_manifest(input_root: str | Path, output_path: str | Path) -> list[dict[str, str]]:
+    dataset_root = Path(input_root).resolve()
+    rows = []
+    for split_row in _read_split_rows(dataset_root):
+        image_path = Path(split_row.get("image_path", ""))
+        label_path = Path(split_row.get("label_path", ""))
+        sensor, scene = parse_sensor_scene(image_path.stem or Path(split_row.get("filename", "")).stem)
+        class_ids, _ = read_yolo_label(label_path)
+        rows.append({
+            "image_path": str(image_path),
+            "label_path": str(label_path),
+            "split": split_row.get("split", ""),
+            "stage": f"base_{split_row.get('split', '')}",
+            "class_ids": "|".join(str(class_id) for class_id in sorted(set(class_ids))),
+            "sensor_type": split_row.get("sensor_type") or sensor.upper(),
+            "scene_label": split_row.get("scene_label") or scene,
+        })
+
+    output = Path(output_path)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    fieldnames = ["image_path", "label_path", "split", "stage", "class_ids", "sensor_type", "scene_label"]
+    with output.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fieldnames)
+        writer.writeheader()
+        writer.writerows(rows)
+    return rows
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Build an incremental learning manifest from a YOLO dataset")
+    parser.add_argument("--input", type=Path, required=True)
+    parser.add_argument("--output", type=Path, default=Path("docs") / "incremental_split_manifest.csv")
+    args = parser.parse_args(argv)
+    rows = build_incremental_manifest(args.input, args.output)
+    print(json.dumps({"ok": True, "rows": len(rows), "output": str(args.output)}, ensure_ascii=False, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
