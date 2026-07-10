@@ -28,4 +28,3 @@ def load_config(path: str | Path) -> dict[str, Any]:
         raise ConfigError(f"classes_file does not exist: {classes_file}")
     dataset["classes_file"] = classes_file
     return config
-

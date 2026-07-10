@@ -16,4 +16,3 @@ def filter_by_confidence(result: DetectionResult, threshold: float) -> Detection
         model_version=result.model_version,
         warnings=result.warnings,
     )
-

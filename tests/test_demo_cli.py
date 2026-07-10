@@ -28,4 +28,3 @@ def test_demo_cli_outputs_json_and_visualization(tmp_path: Path, capsys):
     assert payload["scene"]["scene_type"] == "sea"
     assert payload["incremental"]["buffer_size"] >= 0
     assert output.is_file()
-

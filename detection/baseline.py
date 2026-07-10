@@ -37,4 +37,3 @@ class BaselineDetector:
             model_version="baseline-0.1.0",
             warnings=("Smoke-test detector; replace with trained YOLO/ONNX/OM backend",),
         )
-

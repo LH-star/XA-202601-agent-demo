@@ -14,4 +14,3 @@ def test_load_config_requires_existing_classes_file(tmp_path: Path):
     )
     with pytest.raises(ConfigError, match="classes_file"):
         load_config(path)
-

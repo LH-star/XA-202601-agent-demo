@@ -18,4 +18,3 @@ class IncrementalBuffer:
     @property
     def size(self) -> int:
         return len(self.items)
-

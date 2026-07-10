@@ -117,4 +117,3 @@ class PipelineResult:
                 return {k: convert(v) for k, v in value.items()}
             return value
         return convert(asdict(self))
-

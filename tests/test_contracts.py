@@ -19,4 +19,3 @@ def test_detection_result_rejects_mismatched_lengths():
 def test_scene_result_rejects_out_of_range_quality():
     with pytest.raises(ContractError, match=r"\[0, 1\]"):
         SceneResult("air", "ir", 1.2, 0, 0, 0, 0.8)
-

@@ -27,4 +27,3 @@ class BaselineSceneAnalyzer:
             confidence=confidence,
             warnings=("MVP metadata-assisted baseline; not a trained accuracy result",),
         )
-
