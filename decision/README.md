@@ -1,77 +1,91 @@
-# 任务决策模块
+# Scene Agent 配套质量评估与任务决策
 
-负责人：同学 3。该模块是比赛要求中的独立任务决策能力，不应被隐藏在检测脚本内部。
+## 负责人
+
+同学 3；该目录是场景认知岗位的配套决策代码，不是独立第七岗位。
 
 ## 模块职责
 
-- 消费 `SceneResult` 和 `QualityResult`；
-- 输出检测器、预处理、输入尺寸、置信度阈值和 NMS 阈值；
-- 在低置信度或模块失败时给出保守 fallback；
-- 完成“固定策略 vs 决策策略”消融。
+评估 blur、contrast、noise、brightness 等非监督质量属性，并基于场景与质量给出检测器、预处理、输入尺寸和阈值等场景指令。该模块只请求策略，不运行检测器或 NMS；输出由同学 1 Pipeline 传给同学 4 Detector Agent。
 
-## 非职责
+## 代码放置位置
 
-- 不读取或修改 YOLO 标签；
-- 不训练 `det_ir/det_sar`；
-- 不执行 NMS；
-- 不报告检测 mAP 或板端 FPS。
+`decision/`；其上游 `scene_understanding/`，下游是同学 1 的 Pipeline 与同学 4 的 DetectorRouter。
 
-## 上下游关系
+## 当前状态
 
-- 上游：`scene_understanding/`；
-- 下游：同学 4 的 Detector Router；
-- 调用方：同学 1 Pipeline；
-- 当前公共类型：`common.contracts.StrategyResult`。
+`baseline`：规则策略存在；QualityEstimator 的 v1 接入和训练/策略消融尚待实现。
 
-## 当前实现
+### 当前代码与实际作用
 
-`rule_based.py` 提供可运行的规则 baseline。当前代码只接收 `SceneResult`，尚未独立接收 `QualityResult`，且 Pipeline 尚未执行所有 `preprocessing_mode`；这些属于后续联调任务。
+- `rule_based.py` 中的 `RuleBasedPlanner` 根据旧版 `SceneResult` 选择预处理名称、检测器名称、输入尺寸、置信度阈值和 NMS 阈值。
+- 低场景置信度时会设置旧版 `fallback_used`，但当前 Pipeline 没有记录 v1 要求的 requested/resolved detector 和 fallback reason。
+- 该规则实现没有接收 v1 `QualityResult`，也不是正式 Decision Model。
 
-## 当前调用
+当前结论：目前只有旧 MVP 的规则决策，质量评估器和 v1 决策接口均未正式实现。
+
+### 负责人接下来要完成的事项
+
+- 实现 v1 `QualityEstimator.assess(ImageInput, trace_id)`，质量分数只表示图像属性，不作为天气监督标签。
+- 实现 v1 `DecisionEngine.plan(SceneResult, QualityResult)` 并输出 `StrategyResult`。
+- 只请求 `detector_id` 和检测参数，不在决策模块中加载检测器或执行 NMS。
+- 完成固定策略与决策策略的同数据、同权重消融实验，并记录 fallback 规则。
+
+## 输入类型（v1）
+
+`QualityEstimator` 接收 `ImageInput`、`trace_id`；`DecisionEngine` 接收 `SceneResult`、`QualityResult`。
+
+## 输出类型（v1）
+
+`QualityResult` 与 `StrategyResult`。
+
+## 必须实现的 Protocol
 
 ```python
-from decision.rule_based import RuleBasedPlanner
-from scene_understanding.baseline import BaselineSceneAnalyzer
+class QualityEstimator(Protocol):
+    def assess(self, item: ImageInput, trace_id: str) -> QualityResult: ...
 
-scene = BaselineSceneAnalyzer().analyze(item)
-strategy = RuleBasedPlanner(detector_name="baseline").plan(scene)
+class DecisionEngine(Protocol):
+    def plan(self, scene: SceneResult, quality: QualityResult) -> StrategyResult: ...
 ```
 
-## 目标输出 Mock
+## 最小实现模板
+
+```python
+from common.contracts_v1 import QualityResult, QualityLevel
+
+class MyQualityEstimator:
+    def assess(self, item, trace_id):
+        return QualityResult(item.meta.frame_id, trace_id, 0.0, 0.0, 0.0, 0.0,
+                             QualityLevel.UNKNOWN, "quality_stub_v1")
+```
 
 ```json
-{
-  "frame_id": "ir_r1_base_air_000001",
-  "detector_id": "det_ir",
-  "preprocess_ops": ["raw"],
-  "input_size": [640, 512],
-  "conf_threshold": 0.25,
-  "nms_threshold": 0.45,
-  "fusion_mode": "none",
-  "fallback_used": false,
-  "strategy_version": "decision-v1"
-}
+{"contract_version":"1.0","frame_id":"ir_air_000001","trace_id":"trace_001","blur_score":0.0,"contrast_score":0.0,"noise_score":0.0,"brightness_score":0.0,"quality_level":"unknown","model_version":"quality_stub_v1","warnings":[]}
 ```
+
+```json
+{"contract_version":"1.0","frame_id":"ir_air_000001","trace_id":"trace_001","detector_id":"det_ir","preprocess_ops":["raw"],"input_size":[640,512],"conf_threshold":0.25,"nms_threshold":0.45,"fusion_mode":"none","fallback_used":false,"strategy_version":"decision_stub_v1","warnings":[]}
+```
+
+## 如何单独运行
+
+当前尚无正式 CLI，负责人完成模块后必须补充。
 
 ## 测试
 
-```powershell
-python -m pytest -q tests/test_demo_pipeline.py tests/test_contracts.py
-```
+当前规则 baseline 由 `tests/test_demo_pipeline.py` 覆盖；正式实现必须新增 Quality/Decision Protocol、阈值范围、未知输入 fallback 与策略消融测试。
 
-## 验收
+## 禁止事项
 
-- 同一输入和配置得到可复现策略；
-- 所有阈值在 `[0,1]`；
-- IR 默认路由 `det_ir`，SAR 默认路由 `det_sar`；
-- 未知传感器或低置信度场景必须设置 `fallback_used=true`；
-- 输出可被 detection 模块直接消费；
-- 提供固定策略和决策策略的检测指标对比。
+- 不让 `Detector` 接收完整 `StrategyResult`；Pipeline 只提取 `DetectionRequest`。
+- 不实现模型路由、NMS、YOLO 推理或检测 mAP。
+- 不重新定义公共 v1 类型，且不把质量属性当成真实天气监督标签。
+- 不修改数据、split、classes 或提交权重。
 
-## 规划中的目标文件
+## PR 验收标准
 
-```text
-decision/decision_model.py
-decision/strategy_config.yaml
-docs/strategy_ablation.csv
-```
+- 两个 Protocol 的签名精确匹配 `common/interfaces.py`；
+- `StrategyResult.detector_id` 是请求值，降级事实由 Pipeline/Router 记录；
+- 所有阈值有限且在 `[0, 1]`，warning 为唯一 snake_case code；
+- 测试、复现配置和本 README 同步更新。

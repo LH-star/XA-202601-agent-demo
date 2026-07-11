@@ -18,6 +18,25 @@ from common.contracts import PipelineResult
 
 `common/contracts_v1.py` 保留为版本定义文件；业务模块不长期直接导入它。
 
+## Contracts v1 过渡期导入规则
+
+- `common/contracts.py` 是当前可运行 MVP 的旧类型入口；`common/contracts_v1.py` 是已冻结的 v1 定义入口。
+- Pipeline、baseline、YOLO adapter 与 demo 尚未迁移到 v1；这项系统迁移属于 PR2，不在 Contracts v1 PR1 范围内。
+- 在 PR1 到 PR2 的短暂过渡期，新建的、仅面向 v1 的模块可以显式导入定义，例如：
+
+  ```python
+  from common.contracts_v1 import DetectionResult
+  ```
+
+  这只是临时规则。禁止复制 dataclass、重新声明同名类型，或维护 legacy/v1 的双重字段映射。
+- PR2 完成后，业务模块统一改为稳定公共入口，例如：
+
+  ```python
+  from common.contracts import DetectionResult
+  ```
+
+- 届时 `common/contracts.py` 负责稳定再导出，`common/contracts_v1.py` 继续只承担版本定义；业务代码不再长期依赖版本定义文件。
+
 ## 2. 通用约定
 
 - JSON 字段使用 `snake_case`，所有序列化契约包含 `contract_version: "1.0"`。
@@ -271,13 +290,18 @@ ImageInput -> SceneAnalyzer -> QualityEstimator -> DecisionEngine
 
 ```text
 Data Engineering -> FrameMeta / Dataset / Manifests
-Scene + Quality + Decision -> StrategyResult
+Preprocessor -> ImageInput
+SceneAnalyzer -> SceneResult
+QualityEstimator -> QualityResult
+DecisionEngine -> StrategyResult
 StrategyResult.detector_id -> DetectorRouter -> Detector
-Pipeline -> DetectionRequest -> DetectionResult
-DetectionResult -> IncrementalSelectionResult
+Detector(ImageInput, DetectionRequest) -> DetectionResult
+DetectionResult -> IncrementalSelector -> IncrementalSelectionResult
 Offline IncrementalEvaluator -> IncrementalEvaluationResult
 Deployment backend -> Timing / Benchmark results
 ```
+
+在线 Pipeline 只编排 `Preprocessor`、`SceneAnalyzer`、`QualityEstimator`、`DecisionEngine`、`DetectorRouter`、`Detector` 与 `IncrementalSelector`。`IncrementalEvaluator` 是离线训练/晋级流程，不得由在线 Pipeline 调用。
 
 ## 11. fallback 规则
 

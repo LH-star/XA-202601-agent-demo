@@ -1,84 +1,90 @@
 # 增量学习模块
 
-负责人：同学 5。该模块负责小样本新类别学习和旧类别保持，不负责初始基础检测器训练。
+## 负责人
+
+同学 5，增量学习负责人；New-mAP 与 KRR 对应赛事 20 分增量指标。
 
 ## 模块职责
 
-- 定义 base 和 incremental 阶段协议；
-- 第一阶段实现 Replay；
-- 第二阶段实现 Replay + Knowledge Distillation；
-- 只有 KRR 不足时再评估 EWC；
-- 计算旧类 mAP_before/mAP_after、KRR、新类 New-mAP 和更新时间；
-- 管理候选模型，未达门槛时禁止覆盖稳定模型。
+在线选择不确定或有价值的候选样本，离线完成少样本增量训练、旧类知识保持、新类表现评估与候选模型晋级。按低复杂度顺序实现 Replay、Replay+KD，旧类保持不足时再评估 EWC；不承担同学 4 的基础检测器训练。
 
-## 非职责
+## 代码放置位置
 
-- 不修改原始数据或既有 split；
-- 不训练最初的 `det_ir/det_sar`；
-- 不实现 ONNX/Ascend backend；
-- 不绕过门槛直接发布候选权重。
+`incremental/`；数据来自 `docs/incremental_split_manifest.csv`，基础检测模型和评估协议与同学 4 对齐。
 
-## 上下游关系
+## 当前状态
 
-- 数据：同学 2 的 incremental manifest；
-- 基础模型与评估：同学 4；
-- 候选版本和结果：交给同学 1 模型注册及同学 6 部署验证；
-- Pipeline 可将低置信度样本元数据加入缓冲，但人工确认标签后才能进入训练。
+`baseline`：仅保存候选元数据的 buffer；在线 Selector 和离线 Evaluator 的 v1 实现、Replay/KD/EWC 均未完成。
 
-## 当前实现
+### 当前代码与实际作用
 
-`incremental/buffer.py` 只保存不确定样本的 `image_id` 和路径元数据，不复制受限图像，也不执行训练。它是联调用缓冲区，不等于完整增量学习算法。
+- `buffer.py` 中的 `IncrementalBuffer` 在检测为空或最高置信度低于阈值时，保存 `image_id` 和图像路径元数据。
+- 它不复制受限图像、不确认标签、不训练模型，返回值仍是旧式 `bool`。
+- 当前没有 Replay、KD、KRR、New-mAP、候选模型评估或稳定版本晋级实现。
 
-## 当前调用
+当前结论：该模块目前只是旧 MVP 的候选元数据缓冲区，不等于增量学习系统。
+
+### 负责人接下来要完成的事项
+
+- 将在线选样实现为 v1 `IncrementalSelector`，返回结构化 `IncrementalSelectionResult`。
+- 将离线评估实现为 `IncrementalEvaluator`，返回 `IncrementalEvaluationResult`；在线 Pipeline 不调用 Evaluator。
+- 先实现 Replay，再实现 Replay+KD；只有旧类保持不足时再评估 EWC。
+- 统一记录 base/candidate 版本、old mAP、KRR、New-mAP、更新时间和晋级/拒绝原因。
+- 未经人工确认的新样本不得进入训练，未达门槛的候选模型不得覆盖稳定模型。
+- 向同学 1 提交每轮 New-mAP、KRR、更新时间、对比图和创新方案说明，用于报告与答辩。
+
+## 输入类型（v1）
+
+在线选择接收 `ImageInput`、`DetectionResult`；离线评估接收 `base_model_version`、`candidate_model_version`、`stage`。
+
+## 输出类型（v1）
+
+在线输出 `IncrementalSelectionResult`；离线输出 `IncrementalEvaluationResult`。两者不能混用。
+
+## 必须实现的 Protocol
 
 ```python
-from incremental.buffer import IncrementalBuffer
+class IncrementalSelector(Protocol):
+    def select(self, item: ImageInput, detections: DetectionResult) -> IncrementalSelectionResult: ...
 
-buffer = IncrementalBuffer(uncertainty_threshold=0.35)
-selected = buffer.consider(image_input, pipeline_result)
-print(selected, buffer.size)
+class IncrementalEvaluator(Protocol):
+    def evaluate(self, base_model_version: str, candidate_model_version: str,
+                 stage: str) -> IncrementalEvaluationResult: ...
 ```
 
-## 目标输出 Mock
+## 最小实现模板
+
+```python
+from common.contracts_v1 import IncrementalSelectionResult
+
+class NeverSelect:
+    def select(self, item, detections):
+        return IncrementalSelectionResult(item.meta.frame_id, detections.trace_id,
+                                          False, "not_selected", 0.0, "selector_stub_v1")
+```
 
 ```json
-{
-  "stage": "incremental_round_1",
-  "base_model_version": "det-ir-v1",
-  "candidate_model_version": "det-ir-inc-r1",
-  "method": "replay_kd",
-  "old_map_before": 0.4121,
-  "old_map_after": 0.3904,
-  "krr": 0.9473,
-  "new_map": 0.5362,
-  "update_time_s": 184.3,
-  "promoted": true,
-  "rejection_reason": null
-}
+{"contract_version":"1.0","frame_id":"ir_air_000001","trace_id":"trace_001","selected":false,"reason":"not_selected","uncertainty_score":0.0,"selector_version":"selector_stub_v1","warnings":[]}
 ```
+
+## 如何单独运行
+
+当前尚无正式 CLI，负责人完成模块后必须补充。
 
 ## 测试
 
-当前缓冲区由 Pipeline 测试覆盖：
+当前 buffer 由 `tests/test_demo_pipeline.py` 覆盖；正式实现必须新增 Selector、Evaluator、晋级/拒绝、KRR/New-mAP 和离线不进入 Pipeline 的测试。
 
-```powershell
-python -m pytest -q tests/test_demo_pipeline.py tests/test_demo_cli.py
-```
+## 禁止事项
 
-## 验收
+- 不修改原始数据、标签、split 或随意创建新类别。
+- 在线 Pipeline 不得调用 `IncrementalEvaluator` 或触发训练。
+- 不用 `bool` 替代结构化评估结果，不覆盖稳定模型而跳过指标门槛。
+- 不提交 replay 数据、权重、缓存或训练产物。
 
-- 每轮保存 base/candidate 模型版本和方法配置；
-- 报告旧类 mAP_before、mAP_after、KRR 和新类 New-mAP；
-- Replay 与 Replay+KD 分开消融；
-- `promoted=false` 时稳定版本不变；
-- 新数据没有随意创造未确认类别。
+## PR 验收标准
 
-## 规划中的目标文件
-
-```text
-incremental/replay_buffer.py
-incremental/train_incremental.py
-incremental/distillation.py
-incremental/eval_newmap_krr.py
-incremental/model_registry.py
-```
+- 在线/离线 Protocol、类型和测试严格分离；
+- 每次评估记录 base/candidate 版本、方法、old mAP、KRR、New-mAP、耗时与晋级原因；
+- `promoted=false` 时稳定模型版本不变；
+- README、配置、可复现命令与指标摘要齐全。
