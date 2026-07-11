@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://xa-202601.local/schemas/incremental_evaluation_result.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["evaluation_id", "stage", "base_model_version", "candidate_model_version", "method", "old_map_before", "old_map_after", "krr", "new_map", "update_time_ms", "promoted", "rejection_reason", "warnings", "contract_version"],
+  "properties": {
+    "contract_version": {"const": "1.0"},
+    "evaluation_id": {"type": "string", "minLength": 1},
+    "stage": {"type": "string", "minLength": 1},
+    "base_model_version": {"type": "string", "minLength": 1},
+    "candidate_model_version": {"type": "string", "minLength": 1},
+    "method": {"type": "string", "minLength": 1, "pattern": "^[a-z][a-z0-9_]*$"},
+    "old_map_before": {"type": "number", "minimum": 0, "maximum": 1},
+    "old_map_after": {"type": "number", "minimum": 0, "maximum": 1},
+    "krr": {"type": "number", "minimum": 0, "maximum": 1},
+    "new_map": {"type": "number", "minimum": 0, "maximum": 1},
+    "update_time_ms": {"type": "number", "minimum": 0},
+    "promoted": {"type": "boolean"},
+    "rejection_reason": {"type": ["string", "null"], "pattern": "^[a-z][a-z0-9_]*$"},
+    "warnings": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1, "pattern": "^[a-z][a-z0-9_]*$"}}
+  }
+}

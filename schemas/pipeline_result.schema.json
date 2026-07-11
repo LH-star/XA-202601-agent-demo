@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://xa-202601.local/schemas/pipeline_result.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["trace_id", "frame_id", "scene", "quality", "strategy", "requested_detector_id", "resolved_detector_id", "fallback_used", "fallback_reason", "detections", "incremental_selection", "timing", "warnings", "contract_version"],
+  "properties": {
+    "contract_version": {"const": "1.0"},
+    "trace_id": {"type": "string", "minLength": 1},
+    "frame_id": {"type": "string", "minLength": 1},
+    "scene": {"$ref": "https://xa-202601.local/schemas/scene_result.schema.json"},
+    "quality": {"$ref": "https://xa-202601.local/schemas/quality_result.schema.json"},
+    "strategy": {"$ref": "https://xa-202601.local/schemas/strategy_result.schema.json"},
+    "requested_detector_id": {"type": "string", "minLength": 1, "pattern": "^[a-z][a-z0-9_]*$"},
+    "resolved_detector_id": {"type": "string", "minLength": 1, "pattern": "^[a-z][a-z0-9_]*$"},
+    "fallback_used": {"type": "boolean"},
+    "fallback_reason": {"type": ["string", "null"], "pattern": "^[a-z][a-z0-9_]*$"},
+    "detections": {"$ref": "https://xa-202601.local/schemas/detection_result.schema.json"},
+    "incremental_selection": {"$ref": "https://xa-202601.local/schemas/incremental_selection_result.schema.json"},
+    "timing": {"$ref": "https://xa-202601.local/schemas/deployment_timing_result.schema.json"},
+    "warnings": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1, "pattern": "^[a-z][a-z0-9_]*$"}}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"fallback_used": {"const": true}}},
+      "then": {"properties": {"fallback_reason": {"type": "string", "minLength": 1, "pattern": "^[a-z][a-z0-9_]*$"}}}
+    },
+    {
+      "if": {"properties": {"fallback_used": {"const": false}}},
+      "then": {"properties": {"fallback_reason": {"type": "null"}}}
+    }
+  ]
+}

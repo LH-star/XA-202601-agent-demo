@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://xa-202601.local/schemas/strategy_result.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["frame_id", "trace_id", "detector_id", "preprocess_ops", "input_size", "conf_threshold", "nms_threshold", "fusion_mode", "fallback_used", "strategy_version", "warnings", "contract_version"],
+  "properties": {
+    "contract_version": {"const": "1.0"},
+    "frame_id": {"type": "string", "minLength": 1},
+    "trace_id": {"type": "string", "minLength": 1},
+    "detector_id": {"type": "string", "minLength": 1, "pattern": "^[a-z][a-z0-9_]*$"},
+    "preprocess_ops": {"type": "array", "items": {"type": "string", "minLength": 1, "pattern": "^[a-z][a-z0-9_]*$"}},
+    "input_size": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "integer", "minimum": 1}},
+    "conf_threshold": {"type": "number", "minimum": 0, "maximum": 1},
+    "nms_threshold": {"type": "number", "minimum": 0, "maximum": 1},
+    "fusion_mode": {"type": "string", "minLength": 1, "pattern": "^[a-z][a-z0-9_]*$"},
+    "fallback_used": {"type": "boolean"},
+    "strategy_version": {"type": "string", "minLength": 1},
+    "warnings": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1, "pattern": "^[a-z][a-z0-9_]*$"}}
+  }
+}
