@@ -1,85 +1,79 @@
-# 部署与性能测试模块
+# 昇腾 310B 部署与工程化模块
 
-负责人：同学 6。当前目录是接口规划，仓库尚未实现完整部署代码。
+## 负责人
+
+同学 6，昇腾 310B 部署与工程化负责人；端侧 FPS 对应赛事 10 分性能指标。
 
 ## 模块职责
 
-- 制定 Scene/Detection ONNX 输入输出规范；
-- 使用 ONNX Runtime 验证输出一致性；
-- 提供 CPU backend，供完整 Pipeline 联调和计时；
-- 提供 ATC 转换模板和 AscendCL backend 接口；
-- 拿到 310B/CANN 后执行 ONNX→OM、ACL 推理和可选 INT8；
-- 统计读取、预处理、场景、决策、检测和后处理完整耗时；
-- 报告 P50/P95、吞吐和端到端 FPS。
+接收同学 3 的场景 ONNX 和同学 4 的检测 ONNX，完成模型检查、CPU 对照、ATC 转换、CANN/ACL 推理、端到端计时和板端工程打包。获得真实 310B 设备后再完成 OM、量化、FPS/mAP 实测与演示视频；没有真实设备不得声明板端结果。
 
-## 非职责
+## 代码放置位置
 
-- 不训练模型；
-- 不修改数据和标签；
-- 不改变任务决策；
-- 没有真实设备时不报告 310B FPS 或宣称部署完成。
+`deployment/`；模型导出由同学 3、4 提供，Pipeline 调用由同学 1 集成。
 
-## 上下游关系
+## 当前状态
 
-- 输入：同学 3/4 导出的 ONNX、输入输出规范和模型版本；
-- 被同学 1 Pipeline 通过统一 backend 接口调用；
-- 输出：CPU/Ascend backend、OM（有设备时）、计时结果和部署报告；
-- 发现不支持算子或输出差异时反馈模型导出负责人，不私自修改模型结构。
+`todo`：仅有接口与验收规划，尚无正式 CLI、CPU backend 或真实设备 benchmark。
 
-## 目标调用方式
+### 当前代码与实际作用
 
-以下是本模块需要实现后的验收入口，当前尚不可运行：
+- 当前目录只有本 README，没有 `check_onnx.py`、CPU backend、计时器、benchmark 或 Ascend 适配代码。
+- Contracts v1 已经定义 `DeploymentTimingResult` 和 `DeploymentBenchmarkResult`，但这里只是上游接口定义，不代表部署模块已经实现。
 
-```powershell
-python deployment/check_onnx.py --model artifacts/models/det_ir.onnx
-python deployment/benchmark.py --config configs/deploy.yaml --backend cpu
+当前结论：部署模块目前处于规划状态，没有可运行实现，也没有真实 Ascend 性能结果。
+
+### 负责人接下来要完成的事项
+
+- 先实现 ONNX 输入输出检查和 CPU/ONNX Runtime backend，建立可在普通电脑验证的最小闭环。
+- 实现单帧阶段计时与多轮 benchmark，明确 warmup、测量次数、P50/P95/FPS 口径。
+- 与同学 3/4 核对模型输入名、shape、dtype、opset 和输出结构。
+- 获得真实 Ascend/CANN 环境后再实现 ATC/ACL 并报告实测结果；没有设备时不得宣称板端部署完成。
+- 最终交付独立可运行工程、模型转换脚本、环境说明、硬件演示素材和端侧性能报告。
+
+## 输入类型（v1）
+
+在线计时关联 `frame_id`、`trace_id`、backend、model versions 与各阶段耗时；离线 benchmark 接收模型版本、warmup、测量次数和环境信息。
+
+## 输出类型（v1）
+
+`DeploymentTimingResult`（单帧）与 `DeploymentBenchmarkResult`（多轮）。
+
+## 必须实现的 Protocol
+
+当前 Contracts v1 未冻结 deployment 的 backend Protocol。模块实现应返回上述结果，任何新增 Protocol 必须先经同学 1 的契约评审。
+
+## 最小实现模板
+
+```python
+from common.contracts_v1 import DeploymentTimingResult
+
+def empty_timing(frame_id, trace_id):
+    return DeploymentTimingResult(frame_id, trace_id, "cpu_mock", (), {}, 0.0)
 ```
-
-获得 CANN 环境后：
-
-```bash
-bash deployment/atc_convert_template.sh artifacts/models/det_ir.onnx
-python deployment/benchmark.py --config configs/deploy.yaml --backend ascend
-```
-
-## Mock 输出
 
 ```json
-{
-  "frame_id": "ir_r1_base_air_000010",
-  "backend": "cpu_onnxruntime",
-  "stage_times_ms": {
-    "load": 2.1,
-    "preprocess": 1.8,
-    "scene": 7.4,
-    "decision": 0.3,
-    "detection": 18.7,
-    "postprocess": 1.2
-  },
-  "total_time_ms": 31.5,
-  "end_to_end_fps": 31.75,
-  "warmup_runs": 10,
-  "measured_runs": 100
-}
+{"contract_version":"1.0","frame_id":"ir_air_000001","trace_id":"trace_001","backend":"cpu_mock","model_versions":[],"stage_times_ms":{},"total_time_ms":0.0,"warnings":[]}
 ```
 
-## 验收
+## 如何单独运行
 
-- ONNX 能加载且输入输出名、shape、dtype 与规范一致；
-- PyTorch/ONNX 同输入结果差异有量化记录；
-- CPU backend 可被 Pipeline 替换调用；
-- 计时包含完整链路并说明 warmup、样本数和 batch；
-- 真实设备结果必须记录 CANN、固件、设备型号和模型摘要。
+当前尚无正式 CLI，负责人完成模块后必须补充。
 
-## 规划中的目标文件
+## 测试
 
-```text
-deployment/export_onnx_spec.md
-deployment/check_onnx.py
-deployment/atc_convert_template.sh
-deployment/cpu_backend.py
-deployment/ascend_backend.py
-deployment/timer.py
-deployment/benchmark.py
-deployment/deploy_report.md
-```
+正式实现必须新增 ONNX schema、CPU 结果一致性、耗时单位/有限值和 benchmark 统计测试；没有设备时只测试 CPU/mock，不宣称 Ascend 通过。
+
+## 禁止事项
+
+- 不训练模型、不修改数据/标签/split，也不改变业务决策。
+- 不把真实权重、ONNX、OM、设备日志、缓存或私有路径提交 Git。
+- 不将多轮 benchmark 字段混入单帧 TimingResult。
+- 不在没有实机、CANN 与环境记录时发布板端 FPS。
+
+## PR 验收标准
+
+- 输出遵从 v1 类型，阶段耗时单位为 ms 且总耗时口径明确；
+- ONNX 输入输出名称、shape、dtype、opset 与模型方共同记录；
+- benchmark 记录设备/软件环境、warmup、次数、P50/P95 或说明缺失；
+- 测试与 README 明确区分 CPU/mock 和真实设备结果。

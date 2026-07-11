@@ -1,93 +1,88 @@
-# 场景认知与质量评估模块
+# 场景认知模型（Scene Agent）
 
-负责人：同学 3。该岗位同时负责 `decision/`，但 Scene、Quality 和 Decision 必须保持三个清晰接口。
+## 负责人
+
+同学 3，场景认知模型负责人（Scene Agent）；负责赛事场景理解能力和经验证的多模态创新路线。
 
 ## 模块职责
 
-- 训练四类场景模型：`air/sea/urban/forest`；
-- 读取或识别传感器类型：`IR/SAR`；
-- 评估 blur、contrast、noise、brightness；
-- 输出 `SceneResult` 和 `QualityResult`；
-- 为决策模块提供场景、传感器和质量信息。
+识别 `air`、`sea`、`urban`、`forest` 场景，并确认/输出 `IR`、`SAR` 传感器信息；配套 `decision/` 生成供检测模块消费的场景指令。负责场景模型训练、推理、精度实验、效果图和 ONNX 交接。当前没有真实天气、遮挡、干扰监督标签，也没有明确配对证据，因此这些内容只能作为后续数据证据充分时的扩展实验。
 
-## 非职责
+## 代码放置位置
 
-- 不训练目标检测器；
-- 不修改数据划分；
-- 不把晴天、雾天、雨天、遮挡或干扰当作已确认监督类别；
-- 不实现增量学习和部署 backend。
+`scene_understanding/`；训练数据入口为同学 2 维护的 `docs/scene_manifest.csv` 与 `data_pipeline/`。
 
-## 上下游关系
+## 当前状态
 
-- 调用同学 2 的 `docs/scene_manifest.csv` 和 classification Dataset；
-- 被同学 1 Pipeline 调用；
-- 输出交给 `decision/`；
-- 模型导出规范交给同学 6。
+`baseline`：已有元数据/图像统计辅助 baseline；正式场景分类模型、训练入口与独立评估尚待实现。
 
-## 当前实现
+### 当前代码与实际作用
 
-`baseline.py` 是元数据辅助的 MVP baseline，会从文件名解析 scene/sensor，并计算简单图像统计。它只用于链路联调，不是正式场景模型精度结果。
+- `baseline.py` 中的 `BaselineSceneAnalyzer` 从文件名解析 `IR/SAR` 和 `air/sea/urban/forest`。
+- 它只计算灰度标准差、简单噪声与质量近似值，并返回旧 `common/contracts.py` 的 `SceneResult`。
+- 该实现只用于旧 MVP 链路和烟雾测试，不是训练得到的场景模型，不能用于报告分类准确率、Macro-F1 或真实泛化能力。
 
-## 当前调用
+当前结论：场景模块目前只有演示 baseline，正式 `SceneAnalyzer` 尚未实现。
+
+### 负责人接下来要完成的事项
+
+- 基于 `docs/scene_manifest.csv` 训练四类场景模型，并按固定 test split 报告指标与混淆矩阵。
+- 实现 `common/interfaces.py` 中的 v1 `SceneAnalyzer.analyze(ImageInput, trace_id)`。
+- 输出 v1 `SceneResult`，保持 `frame_id`、`trace_id`、sensor 和 warning 语义一致。
+- 与同学 6 约定模型导出输入、shape、dtype 和版本记录，但不在本模块实现部署 backend。
+- 先完成 IR-only、SAR-only 场景基线；只有确认配对关系后再评估双分支注意力融合，并保留单模态对照实验。
+
+## 输入类型（v1）
+
+`ImageInput` 与运行级 `trace_id`。
+
+## 输出类型（v1）
+
+`SceneResult`。
+
+## 必须实现的 Protocol
 
 ```python
-from pathlib import Path
-import numpy as np
-from PIL import Image
-
-from common.contracts import ImageInput
-from scene_understanding.baseline import BaselineSceneAnalyzer
-
-path = Path("samples/ir_r1_base_air_000001.png")
-image = np.asarray(Image.open(path).convert("L"))
-result = BaselineSceneAnalyzer().analyze(ImageInput(path.stem, image, path))
-print(result)
+class SceneAnalyzer(Protocol):
+    def analyze(self, item: ImageInput, trace_id: str) -> SceneResult: ...
 ```
 
-## 目标接口 Mock
+## 最小实现模板
 
-```json
-{
-  "frame_id": "ir_r1_base_air_000001",
-  "scene_label": "air",
-  "sensor_type": "IR",
-  "scene_confidence": 0.93,
-  "model_version": "scene-mobilenet-v1",
-  "warnings": []
-}
+```python
+from common.contracts_v1 import SceneResult
+
+class MySceneAnalyzer:
+    def analyze(self, item, trace_id):
+        return SceneResult(
+            frame_id=item.meta.frame_id, trace_id=trace_id,
+            scene_label=item.meta.scene_label, sensor_type=item.meta.sensor_type,
+            scene_confidence=0.0, model_version="scene_stub_v1",
+        )
 ```
 
 ```json
-{
-  "frame_id": "ir_r1_base_air_000001",
-  "blur_score": 0.12,
-  "contrast_score": 0.74,
-  "noise_score": 0.21,
-  "brightness_score": 0.61,
-  "quality_level": "high",
-  "warnings": []
-}
+{"contract_version":"1.0","frame_id":"ir_air_000001","trace_id":"trace_001","scene_label":"air","sensor_type":"IR","scene_confidence":0.0,"model_version":"scene_stub_v1","warnings":[]}
 ```
+
+## 如何单独运行
+
+当前尚无正式 CLI，负责人完成模块后必须补充。
 
 ## 测试
 
-```powershell
-python -m pytest -q tests/test_demo_pipeline.py tests/test_contracts.py
-```
+当前 baseline 由 `tests/test_demo_pipeline.py` 覆盖；正式实现必须新增 `SceneAnalyzer` 的契约测试与 scene test split 指标测试。
 
-## 验收
+## 禁止事项
 
-- 输入单张 IR/SAR 图像，输出契约一致的 SceneResult 和 QualityResult；
-- 正式模型提供分类准确率、Macro-F1 和混淆矩阵；
-- IR/SAR 与四类场景覆盖分别报告；
-- baseline 警告不得从正式报告中删除。
+- 不重新定义 `ImageInput`、`SceneResult` 或自建同名 JSON；过渡期按 [Contracts v1](../docs/module_contracts.md) 导入。
+- 不修改 `data_pipeline/` 的原始数据、classes 或 split。
+- 不输出天气、雾、雨、遮挡、干扰作为真实 scene_label。
+- 不提交训练数据、权重或 `runs/`。
 
-## 规划中的目标文件
+## PR 验收标准
 
-```text
-scene_understanding/train_scene.py
-scene_understanding/infer_scene.py
-scene_understanding/quality_estimator.py
-artifacts/models/scene_model.pt
-docs/scene_confusion_matrix.png
-```
+- 实现精确 Protocol，`frame_id` 与 `trace_id` 保持一致；
+- 输出只使用允许的场景、传感器和 warning code；
+- 提供可复现训练/推理配置、指标与按 sensor×scene 的报告；
+- 更新本 README 并通过新增测试。
