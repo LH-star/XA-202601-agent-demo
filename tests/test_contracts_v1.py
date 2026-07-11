@@ -1,0 +1,325 @@
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from common.contracts_v1 import (
+    CONTRACT_VERSION,
+    DeploymentBenchmarkResult,
+    DeploymentTimingResult,
+    DetectionRequest,
+    DetectionResult,
+    FrameMeta,
+    ImageInput,
+    IncrementalEvaluationResult,
+    IncrementalSelectionResult,
+    PipelineResult,
+    QualityLevel,
+    QualityResult,
+    SceneLabel,
+    SceneResult,
+    SensorType,
+    Split,
+    StrategyResult,
+)
+from common.errors import ContractError
+
+
+def make_meta(**overrides) -> FrameMeta:
+    values = {
+        "frame_id": "ir_air_000001",
+        "image_path": Path("artifacts/images/ir_air_000001.png"),
+        "label_path": None,
+        "sensor_type": SensorType.IR,
+        "scene_label": SceneLabel.AIR,
+        "split": Split.TEST,
+        "width": 640,
+        "height": 512,
+        "sha256": "a" * 64,
+        "process_version": "raw",
+    }
+    values.update(overrides)
+    return FrameMeta(**values)
+
+
+def test_public_enum_values_are_stable():
+    assert CONTRACT_VERSION == "1.0"
+    assert SensorType.IR.value == "IR"
+    assert SceneLabel.FOREST.value == "forest"
+    assert Split.INCREMENTAL.value == "incremental"
+    assert QualityLevel.HIGH.value == "high"
+
+
+def test_frame_meta_rejects_invalid_dimensions_and_sha256():
+    with pytest.raises(ContractError, match="width"):
+        make_meta(width=0)
+    with pytest.raises(ContractError, match="sha256"):
+        make_meta(sha256="not-a-hash")
+
+
+def test_image_input_accepts_only_two_or_three_dimensional_arrays():
+    meta = make_meta()
+    assert ImageInput(meta=meta, image=np.zeros((4, 4), dtype=np.uint8)).meta == meta
+    assert ImageInput(meta=meta, image=np.zeros((4, 4, 3), dtype=np.uint8)).meta == meta
+
+    with pytest.raises(ContractError, match="2D or 3D"):
+        ImageInput(meta=meta, image=np.zeros((4,), dtype=np.uint8))
+
+
+@pytest.mark.parametrize("warnings", [("unknown_scene", "unknown_scene"), ("Unknown scene",), ("空 ",)])
+def test_scene_result_rejects_invalid_warning_codes(warnings):
+    with pytest.raises(ContractError, match="warnings"):
+        SceneResult(
+            frame_id="ir_air_000001",
+            trace_id="trace-1",
+            scene_label=SceneLabel.AIR,
+            sensor_type=SensorType.IR,
+            scene_confidence=0.9,
+            model_version="scene-v1",
+            warnings=warnings,
+        )
+
+
+def test_scene_and_quality_results_validate_unit_scores():
+    scene = SceneResult(
+        frame_id="ir_air_000001",
+        trace_id="trace-1",
+        scene_label=SceneLabel.AIR,
+        sensor_type=SensorType.IR,
+        scene_confidence=0.9,
+        model_version="scene-v1",
+        warnings=("unknown_scene",),
+    )
+    assert scene.contract_version == CONTRACT_VERSION
+
+    quality = QualityResult(
+        frame_id="ir_air_000001",
+        trace_id="trace-1",
+        blur_score=0.1,
+        contrast_score=0.8,
+        noise_score=0.2,
+        brightness_score=0.7,
+        quality_level=QualityLevel.HIGH,
+        model_version="quality-v1",
+    )
+    assert quality.quality_level is QualityLevel.HIGH
+
+    with pytest.raises(ContractError, match="noise_score"):
+        QualityResult(
+            frame_id="ir_air_000001",
+            trace_id="trace-1",
+            blur_score=0.1,
+            contrast_score=0.8,
+            noise_score=1.1,
+            brightness_score=0.7,
+            quality_level=QualityLevel.HIGH,
+            model_version="quality-v1",
+        )
+
+
+def make_scene(*, trace_id="trace-1") -> SceneResult:
+    return SceneResult(
+        frame_id="ir_air_000001",
+        trace_id=trace_id,
+        scene_label=SceneLabel.AIR,
+        sensor_type=SensorType.IR,
+        scene_confidence=0.9,
+        model_version="scene-v1",
+    )
+
+
+def make_quality(*, trace_id="trace-1") -> QualityResult:
+    return QualityResult(
+        frame_id="ir_air_000001",
+        trace_id=trace_id,
+        blur_score=0.1,
+        contrast_score=0.8,
+        noise_score=0.2,
+        brightness_score=0.7,
+        quality_level=QualityLevel.HIGH,
+        model_version="quality-v1",
+    )
+
+
+def make_strategy(*, trace_id="trace-1") -> StrategyResult:
+    return StrategyResult(
+        frame_id="ir_air_000001",
+        trace_id=trace_id,
+        detector_id="det_ir",
+        preprocess_ops=("raw",),
+        input_size=(640, 512),
+        conf_threshold=0.25,
+        nms_threshold=0.45,
+        fusion_mode="none",
+        fallback_used=False,
+        strategy_version="decision-v1",
+    )
+
+
+def make_detection(*, trace_id="trace-1") -> DetectionResult:
+    return DetectionResult(
+        frame_id="ir_air_000001",
+        trace_id=trace_id,
+        boxes=((10.0, 20.0, 30.0, 40.0),),
+        scores=(0.9,),
+        labels=(0,),
+        coordinate_format="xyxy_pixels",
+        model_version="det-ir-v1",
+        inference_time_ms=12.5,
+    )
+
+
+def make_selection(*, trace_id="trace-1") -> IncrementalSelectionResult:
+    return IncrementalSelectionResult(
+        frame_id="ir_air_000001",
+        trace_id=trace_id,
+        selected=True,
+        reason="low_confidence",
+        uncertainty_score=0.6,
+        selector_version="selector-v1",
+    )
+
+
+def make_timing(*, trace_id="trace-1") -> DeploymentTimingResult:
+    return DeploymentTimingResult(
+        frame_id="ir_air_000001",
+        trace_id=trace_id,
+        backend="cpu",
+        model_versions=("scene-v1", "det-ir-v1"),
+        stage_times_ms={"scene": 2.0, "detection": 12.5},
+        total_time_ms=15.0,
+    )
+
+
+def test_strategy_and_detection_request_validate_detector_parameters():
+    strategy = make_strategy()
+    request = DetectionRequest(
+        frame_id=strategy.frame_id,
+        trace_id=strategy.trace_id,
+        input_size=strategy.input_size,
+        conf_threshold=strategy.conf_threshold,
+        nms_threshold=strategy.nms_threshold,
+    )
+
+    assert request.input_size == (640, 512)
+
+    with pytest.raises(ContractError, match="conf_threshold"):
+        DetectionRequest(
+            frame_id="ir_air_000001",
+            trace_id="trace-1",
+            input_size=(640, 512),
+            conf_threshold=1.1,
+            nms_threshold=0.45,
+        )
+
+
+def test_detection_result_requires_aligned_original_coordinate_tuples():
+    assert make_detection().coordinate_format == "xyxy_pixels"
+
+    with pytest.raises(ContractError, match="box"):
+        DetectionResult(
+            frame_id="ir_air_000001",
+            trace_id="trace-1",
+            boxes=((1.0, 2.0, 3.0),),
+            scores=(0.9,),
+            labels=(0,),
+            coordinate_format="xyxy_pixels",
+            model_version="det-ir-v1",
+            inference_time_ms=1.0,
+        )
+
+
+def test_incremental_results_keep_online_and_offline_identity_separate():
+    assert make_selection().selected is True
+
+    evaluation = IncrementalEvaluationResult(
+        evaluation_id="eval-1",
+        stage="incremental_round_1",
+        base_model_version="det-ir-v1",
+        candidate_model_version="det-ir-r1",
+        method="replay_kd",
+        old_map_before=0.5,
+        old_map_after=0.49,
+        krr=0.98,
+        new_map=0.6,
+        update_time_ms=1250.0,
+        promoted=True,
+        rejection_reason=None,
+    )
+    assert evaluation.evaluation_id == "eval-1"
+    assert not hasattr(evaluation, "frame_id")
+
+
+def test_deployment_results_separate_timing_and_benchmark():
+    assert make_timing().total_time_ms == 15.0
+    benchmark = DeploymentBenchmarkResult(
+        benchmark_id="bench-1",
+        backend="cpu",
+        model_versions=("det-ir-v1",),
+        warmup_runs=10,
+        measured_runs=100,
+        avg_latency_ms=15.0,
+        p95_latency_ms=18.0,
+        end_to_end_fps=60.0,
+    )
+    assert benchmark.measured_runs == 100
+
+    with pytest.raises(ContractError, match="total_time_ms"):
+        DeploymentTimingResult(
+            frame_id="ir_air_000001",
+            trace_id="trace-1",
+            backend="cpu",
+            model_versions=("det-ir-v1",),
+            stage_times_ms={"detection": 20.0},
+            total_time_ms=10.0,
+        )
+
+
+def test_pipeline_result_records_requested_resolved_and_fallback_route():
+    result = PipelineResult(
+        trace_id="trace-1",
+        frame_id="ir_air_000001",
+        scene=make_scene(),
+        quality=make_quality(),
+        strategy=make_strategy(),
+        requested_detector_id="det_ir",
+        resolved_detector_id="baseline",
+        fallback_used=True,
+        fallback_reason="requested_detector_unavailable",
+        detections=make_detection(),
+        incremental_selection=make_selection(),
+        timing=make_timing(),
+    )
+    assert result.resolved_detector_id == "baseline"
+
+    with pytest.raises(ContractError, match="requested_detector_id"):
+        PipelineResult(
+            trace_id="trace-1",
+            frame_id="ir_air_000001",
+            scene=make_scene(),
+            quality=make_quality(),
+            strategy=make_strategy(),
+            requested_detector_id="det_sar",
+            resolved_detector_id="det_sar",
+            fallback_used=False,
+            fallback_reason=None,
+            detections=make_detection(),
+            incremental_selection=make_selection(),
+            timing=make_timing(),
+        )
+
+    with pytest.raises(ContractError, match="fallback_reason"):
+        PipelineResult(
+            trace_id="trace-1",
+            frame_id="ir_air_000001",
+            scene=make_scene(),
+            quality=make_quality(),
+            strategy=make_strategy(),
+            requested_detector_id="det_ir",
+            resolved_detector_id="baseline",
+            fallback_used=True,
+            fallback_reason=None,
+            detections=make_detection(),
+            incremental_selection=make_selection(),
+            timing=make_timing(),
+        )

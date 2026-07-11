@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://xa-202601.local/schemas/detection_result.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["frame_id", "trace_id", "boxes", "scores", "labels", "coordinate_format", "model_version", "inference_time_ms", "warnings", "contract_version"],
+  "properties": {
+    "contract_version": {"const": "1.0"},
+    "frame_id": {"type": "string", "minLength": 1},
+    "trace_id": {"type": "string", "minLength": 1},
+    "boxes": {"type": "array", "items": {"type": "array", "minItems": 4, "maxItems": 4, "items": {"type": "number"}}},
+    "scores": {"type": "array", "items": {"type": "number", "minimum": 0, "maximum": 1}},
+    "labels": {"type": "array", "items": {"type": "integer", "minimum": 0}},
+    "coordinate_format": {"const": "xyxy_pixels"},
+    "model_version": {"type": "string", "minLength": 1},
+    "inference_time_ms": {"type": "number", "minimum": 0},
+    "warnings": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1, "pattern": "^[a-z][a-z0-9_]*$"}}
+  }
+}

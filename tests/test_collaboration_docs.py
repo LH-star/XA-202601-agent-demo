@@ -54,12 +54,12 @@ def test_collaboration_rules_cover_branches_roles_and_weeks():
         "README.md": ["git switch develop", "团队协作入口"],
         "docs/team_collaboration.md": ["master", "develop", "Pull Request", "短生命周期"],
         "docs/module_contracts.md": [
-            "同学 1",
-            "同学 2",
-            "同学 3",
-            "同学 4",
-            "同学 5",
-            "同学 6",
+            "系统架构与集成",
+            "数据审计与数据工程",
+            "场景认知、质量评估与任务决策",
+            "目标检测与 mAP",
+            "增量学习",
+            "部署与性能测试",
             "JSON",
         ],
         "docs/issue_backlog.md": ["第 1 周", "第 2 周", "第 3 周", "第 4 周"],
@@ -69,3 +69,20 @@ def test_collaboration_rules_cover_branches_roles_and_weeks():
         content = (ROOT / name).read_text(encoding="utf-8")
         missing_terms = [term for term in terms if term not in content]
         assert not missing_terms, f"{name} missing: {missing_terms}"
+
+
+def test_module_contracts_document_the_v1_transition_and_routing_fields():
+    content = (ROOT / "docs/module_contracts.md").read_text(encoding="utf-8")
+    required_terms = [
+        "contract_version",
+        "trace_id",
+        "DetectionRequest",
+        "requested_detector_id",
+        "resolved_detector_id",
+        "IncrementalSelectionResult",
+        "DeploymentBenchmarkResult",
+        "common/contracts_v1.py",
+    ]
+
+    missing_terms = [term for term in required_terms if term not in content]
+    assert not missing_terms, f"docs/module_contracts.md missing: {missing_terms}"

@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://xa-202601.local/schemas/quality_result.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["frame_id", "trace_id", "blur_score", "contrast_score", "noise_score", "brightness_score", "quality_level", "model_version", "warnings", "contract_version"],
+  "properties": {
+    "contract_version": {"const": "1.0"},
+    "frame_id": {"type": "string", "minLength": 1},
+    "trace_id": {"type": "string", "minLength": 1},
+    "blur_score": {"type": "number", "minimum": 0, "maximum": 1},
+    "contrast_score": {"type": "number", "minimum": 0, "maximum": 1},
+    "noise_score": {"type": "number", "minimum": 0, "maximum": 1},
+    "brightness_score": {"type": "number", "minimum": 0, "maximum": 1},
+    "quality_level": {"enum": ["low", "medium", "high", "unknown"]},
+    "model_version": {"type": "string", "minLength": 1},
+    "warnings": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1, "pattern": "^[a-z][a-z0-9_]*$"}}
+  }
+}

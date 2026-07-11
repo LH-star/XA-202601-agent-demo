@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://xa-202601.local/schemas/detection_request.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["frame_id", "trace_id", "input_size", "conf_threshold", "nms_threshold", "contract_version"],
+  "properties": {
+    "contract_version": {"const": "1.0"},
+    "frame_id": {"type": "string", "minLength": 1},
+    "trace_id": {"type": "string", "minLength": 1},
+    "input_size": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "integer", "minimum": 1}},
+    "conf_threshold": {"type": "number", "minimum": 0, "maximum": 1},
+    "nms_threshold": {"type": "number", "minimum": 0, "maximum": 1}
+  }
+}

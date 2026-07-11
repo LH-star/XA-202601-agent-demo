@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://xa-202601.local/schemas/frame_meta.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["frame_id", "image_path", "label_path", "sensor_type", "scene_label", "split", "width", "height", "sha256", "process_version", "contract_version"],
+  "properties": {
+    "contract_version": {"const": "1.0"},
+    "frame_id": {"type": "string", "minLength": 1},
+    "image_path": {"type": "string", "minLength": 1},
+    "label_path": {"type": ["string", "null"]},
+    "sensor_type": {"enum": ["IR", "SAR", "UNKNOWN"]},
+    "scene_label": {"enum": ["air", "sea", "urban", "forest", "unknown"]},
+    "split": {"enum": ["train", "val", "test", "incremental"]},
+    "width": {"type": "integer", "minimum": 1},
+    "height": {"type": "integer", "minimum": 1},
+    "sha256": {"type": ["string", "null"], "pattern": "^[0-9a-fA-F]{64}$"},
+    "process_version": {"type": "string", "minLength": 1}
+  }
+}
