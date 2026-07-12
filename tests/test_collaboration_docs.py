@@ -21,17 +21,30 @@ DOCUMENTS = [
 ]
 
 
+def _heading_lines(lines: list[str], level: int) -> list[tuple[int, str]]:
+    marker = f"{'#' * level} "
+    headings = []
+    in_fence = False
+    for index, line in enumerate(lines):
+        if line.strip().startswith(("```", "~~~")):
+            in_fence = not in_fence
+            continue
+        if not in_fence and line.startswith(marker):
+            headings.append((index, line[len(marker) :]))
+    return headings
+
+
 def _level_two_section(content: str, heading: str) -> str:
     marker = f"## {heading}"
     lines = content.splitlines()
-    try:
-        start = lines.index(marker)
-    except ValueError as exc:
-        raise AssertionError(f"missing heading: {marker}") from exc
-    end = next(
-        (index for index in range(start + 1, len(lines)) if lines[index].startswith("## ")),
-        len(lines),
+    headings = _heading_lines(lines, level=2)
+    matches = [index for index, name in headings if name == heading]
+    assert matches, f"missing heading: {marker}"
+    assert len(matches) == 1, (
+        f"duplicate heading: {marker} at lines {[index + 1 for index in matches]}"
     )
+    start = matches[0]
+    end = next((index for index, _ in headings if index > start), len(lines))
     return "\n".join(lines[start + 1 : end])
 
 
@@ -241,22 +254,28 @@ def test_data_docs_define_canonical_bootstrap_and_restricted_asset_boundary():
 
 def test_root_readme_has_executable_module_handoff_and_resource_checklist():
     content = (ROOT / "README.md").read_text(encoding="utf-8")
-    required_terms = [
-        "## 模块交接速查",
+    handoff_section = _level_two_section(content, "模块交接速查")
+    handoff_terms = [
         "上游/调用方",
         "下游/调用对象",
         "主要输入",
         "主要输出",
         "最小验收入口",
-        "## 正式模型与资源交付",
+    ]
+    missing_terms = [term for term in handoff_terms if term not in handoff_section]
+    assert not missing_terms, f"模块交接速查 missing: {missing_terms}"
+
+    resource_section = _level_two_section(content, "正式模型与资源交付")
+    resource_terms = [
         "`model_id`",
         "`sha256`",
         "`dataset_version`",
-        "python -m tools.run_pipeline_v1",
     ]
+    missing_terms = [term for term in resource_terms if term not in resource_section]
+    assert not missing_terms, f"正式模型与资源交付 missing: {missing_terms}"
 
-    missing_terms = [term for term in required_terms if term not in content]
-    assert not missing_terms, f"README.md missing: {missing_terms}"
+    run_section = _level_two_section(content, "公共运行与验收入口")
+    assert "python -m tools.run_pipeline_v1" in run_section
 
 
 def test_module_contracts_use_uniform_executable_handoffs_for_all_roles():
@@ -269,23 +288,30 @@ def test_module_contracts_use_uniform_executable_handoffs_for_all_roles():
         "9. 同学 5：增量学习",
         "10. 同学 6：部署与性能测试",
     ]
-    required_terms = [
-        "**代码目录**",
-        "### 调用关系",
-        "### Protocol / 方法签名",
-        "### 输入",
-        "### 输出",
-        "### 最小调用示例",
-        "### 资源交付",
-        "### 错误与 fallback",
-        "### 当前状态与正式替换",
-        "### 验收命令",
+    required_headings = [
+        "调用关系",
+        "Protocol / 方法签名",
+        "输入",
+        "输出",
+        "最小调用示例",
+        "资源交付",
+        "错误与 fallback",
+        "当前状态与正式替换",
+        "验收命令",
     ]
 
     for heading in headings:
         section = _level_two_section(content, heading)
-        missing_terms = [term for term in required_terms if term not in section]
-        assert not missing_terms, f"{heading} missing: {missing_terms}"
+        assert "**代码目录**" in section, f"{heading} missing: **代码目录**"
+        subsection_headings = _heading_lines(section.splitlines(), level=3)
+        for required_heading in required_headings:
+            matches = [
+                index for index, name in subsection_headings if name == required_heading
+            ]
+            assert len(matches) == 1, (
+                f"{heading} requires exactly one ### {required_heading}; "
+                f"found {len(matches)} at lines {[index + 1 for index in matches]}"
+            )
 
 
 def test_contract_docs_distinguish_defined_interfaces_from_real_implementations():
