@@ -1,0 +1,13 @@
+version: base_split_v1
+canonical_manifest: docs/base_split_manifest.csv
+seed: 20260705
+group_span: 10
+expected_counts:
+  train: 540
+  val: 104
+  test: 106
+classes:
+  - soldier
+  - small_aircraft
+  - warship
+  - tank

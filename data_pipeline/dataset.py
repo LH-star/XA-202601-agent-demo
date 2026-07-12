@@ -9,6 +9,8 @@ from typing import Callable, Literal
 import numpy as np
 from PIL import Image
 
+from data_pipeline.manifest_paths import resolve_manifest_path
+
 try:
     from torch.utils.data import Dataset as TorchDataset
 except Exception:
@@ -56,7 +58,7 @@ class MultiModalManifestDataset(TorchDataset):  # type: ignore[misc]
 
     def __getitem__(self, index: int) -> dict[str, object]:
         row = self.rows[index]
-        image_path = Path(row["image_path"])
+        image_path = resolve_manifest_path(row["image_path"], self.manifest_path)
         with Image.open(image_path) as image:
             image_data = image.convert("RGB")
             if self.transform is not None:
@@ -79,9 +81,8 @@ class MultiModalManifestDataset(TorchDataset):  # type: ignore[misc]
             sample["target"] = self.target_transform(target) if self.target_transform else target
         return sample
 
-    @staticmethod
-    def _read_detection_labels(row: dict[str, str]) -> np.ndarray:
-        label_path = Path(row.get("label_path", ""))
+    def _read_detection_labels(self, row: dict[str, str]) -> np.ndarray:
+        label_path = resolve_manifest_path(row.get("label_path", ""), self.manifest_path)
         if not label_path.is_file():
             return np.zeros((0, 5), dtype=np.float32)
         values: list[list[float]] = []

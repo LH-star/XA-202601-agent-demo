@@ -7,7 +7,7 @@
 数据工程模块负责把原始 IR/SAR 数据整理成可训练、可审计、可复现的数据资产。当前交付内容包括：
 
 - 原始数据审计：检查图像、标签、类别和 bbox 合法性。
-- 数据划分：固定 seed，生成 train/val/test。
+- 数据划分：仓库冻结 canonical split `base_split_v1`，所有成员生成相同 train/val/test。
 - YOLO 格式数据集：供目标检测训练使用。
 - 候选图像处理版本：raw、CLAHE、denoise、sharpen、denoise_light、denoise_medium、denoise_strong、SAR denoise。
 - 场景识别 manifest：供场景识别模型读取。
@@ -15,6 +15,16 @@
 - 公共 Dataset 读取代码：支持 detection 和 classification 两种模式。
 
 本模块不修改原始数据，不假设 IR/SAR 配准，不做无依据的双模态同步增强。
+
+### 成员首次初始化
+
+Git 只分发代码、配置、`docs/base_split_manifest.csv` 和相对路径 manifest，不分发受限图像。每位成员拿到原始数据后运行：
+
+```powershell
+python -m tools.bootstrap_local_data --source "D:\path\to\datasets_r1_base_train"
+```
+
+工具逐样本检查图片/标签 SHA256，严格生成 train/val/test=`540/104/106`，并拒绝缺图、多图、标签变化或 classes 不一致。普通成员不传 seed；只有同学 2 可以评审和更新 canonical split。
 
 ## 2. 输入是什么
 
@@ -48,6 +58,7 @@ docs/
 核心输出：
 
 - `artifacts/data_manifest.csv`: 原始数据逐样本审计清单。
+- `docs/base_split_manifest.csv`: 不含本地路径的正式 split 身份与 SHA256 清单。
 - `docs/label_check_report.md`: 数据审计报告。
 - `artifacts/yolo_dataset`: raw YOLO 标准数据集。
 - `artifacts/yolo_dataset_denoise`: denoise 候选数据集。

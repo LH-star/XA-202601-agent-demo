@@ -1,3 +1,5 @@
+import csv
+import hashlib
 from pathlib import Path
 
 import numpy as np
@@ -7,6 +9,7 @@ from tools.prepare_yolo_dataset import (
     DatasetRecord,
     materialize_dataset,
     split_records,
+    split_records_from_manifest,
 )
 
 
@@ -21,6 +24,29 @@ def make_records(tmp_path: Path) -> list[DatasetRecord]:
             label.write_text("0 0.5 0.5 0.2 0.2\n", encoding="utf-8")
             records.append(DatasetRecord(stem, image, label, sensor, scene, index))
     return records
+
+
+def file_sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def write_canonical_manifest(path: Path, split, group_span: int) -> None:
+    with path.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=[
+            "filename", "split", "group", "sensor_type", "scene_label", "image_sha256", "label_sha256"
+        ])
+        writer.writeheader()
+        for split_name, records in (("train", split.train), ("val", split.val), ("test", split.test)):
+            for record in records:
+                writer.writerow({
+                    "filename": record.image.name,
+                    "split": split_name,
+                    "group": record.numeric_id // group_span,
+                    "sensor_type": record.sensor.upper(),
+                    "scene_label": record.scene,
+                    "image_sha256": file_sha256(record.image),
+                    "label_sha256": file_sha256(record.label),
+                })
 
 
 def test_grouped_split_is_deterministic_and_disjoint(tmp_path: Path):
@@ -59,3 +85,84 @@ def test_materialize_writes_yolo_tree_and_manifest(tmp_path: Path):
     for name, values in (("train", split.train), ("val", split.val), ("test", split.test)):
         assert len(list((output / "images" / name).glob("*.png"))) == len(values)
         assert len(list((output / "labels" / name).glob("*.txt"))) == len(values)
+
+
+def test_canonical_manifest_controls_assignment_independent_of_record_order(tmp_path: Path):
+    records = make_records(tmp_path)
+    expected = split_records(records, seed=20260705, group_span=5)
+    canonical = tmp_path / "canonical.csv"
+    write_canonical_manifest(canonical, expected, group_span=5)
+
+    actual = split_records_from_manifest(list(reversed(records)), canonical, group_span=5)
+
+    assert actual == expected
+
+
+def test_canonical_manifest_rejects_changed_label_hash(tmp_path: Path):
+    records = make_records(tmp_path)
+    expected = split_records(records, seed=20260705, group_span=5)
+    canonical = tmp_path / "canonical.csv"
+    write_canonical_manifest(canonical, expected, group_span=5)
+    changed = records[0]
+    changed.label.write_text("0 0.4 0.4 0.2 0.2\n", encoding="utf-8")
+
+    try:
+        split_records_from_manifest(records, canonical, group_span=5)
+    except ValueError as exc:
+        assert changed.image.name in str(exc)
+        assert "label_sha256 mismatch" in str(exc)
+    else:
+        raise AssertionError("changed label hash was accepted")
+
+
+def test_canonical_manifest_rejects_missing_source_file(tmp_path: Path):
+    records = make_records(tmp_path)
+    expected = split_records(records, seed=20260705, group_span=5)
+    canonical = tmp_path / "canonical.csv"
+    write_canonical_manifest(canonical, expected, group_span=5)
+    missing = records[0]
+
+    try:
+        split_records_from_manifest(records[1:], canonical, group_span=5)
+    except ValueError as exc:
+        assert missing.image.name in str(exc)
+        assert "missing canonical files" in str(exc)
+    else:
+        raise AssertionError("missing source file was accepted")
+
+
+def test_canonical_manifest_rejects_extra_source_file(tmp_path: Path):
+    records = make_records(tmp_path)
+    expected = split_records(records, seed=20260705, group_span=5)
+    canonical = tmp_path / "canonical.csv"
+    write_canonical_manifest(canonical, expected, group_span=5)
+    image = tmp_path / "ir_r1_base_air_999999.png"
+    label = tmp_path / "ir_r1_base_air_999999.txt"
+    Image.fromarray(np.zeros((16, 16), dtype=np.uint8)).save(image)
+    label.write_text("0 0.5 0.5 0.2 0.2\n", encoding="utf-8")
+    extra = DatasetRecord(image.stem, image, label, "ir", "air", 999999)
+
+    try:
+        split_records_from_manifest([*records, extra], canonical, group_span=5)
+    except ValueError as exc:
+        assert image.name in str(exc)
+        assert "extra files" in str(exc)
+    else:
+        raise AssertionError("extra source file was accepted")
+
+
+def test_canonical_manifest_rejects_changed_image_hash(tmp_path: Path):
+    records = make_records(tmp_path)
+    expected = split_records(records, seed=20260705, group_span=5)
+    canonical = tmp_path / "canonical.csv"
+    write_canonical_manifest(canonical, expected, group_span=5)
+    changed = records[0]
+    Image.fromarray(np.ones((16, 16), dtype=np.uint8)).save(changed.image)
+
+    try:
+        split_records_from_manifest(records, canonical, group_span=5)
+    except ValueError as exc:
+        assert changed.image.name in str(exc)
+        assert "image_sha256 mismatch" in str(exc)
+    else:
+        raise AssertionError("changed image hash was accepted")

@@ -1,5 +1,6 @@
 import csv
 import json
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
@@ -11,6 +12,9 @@ from tools.build_incremental_manifest import build_incremental_manifest
 from tools.build_scene_manifest import build_scene_manifest
 from tools.make_processed_yolo_dataset import make_processed_dataset, process_image
 from tools.prepare_yolo_dataset import DatasetRecord, materialize_dataset, split_records
+
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def make_yolo_dataset(tmp_path: Path) -> Path:
@@ -139,3 +143,56 @@ def test_dataset_optional_transform_can_return_normalized_chw_array(tmp_path: Pa
     assert image.dtype == np.float32
     assert image.shape == (3, 16, 16)
     assert 0.0 <= float(image.min()) <= float(image.max()) <= 1.0
+
+
+def test_canonical_base_split_is_path_free_and_frozen():
+    config = yaml.safe_load((ROOT / "configs/data_split_v1.yaml").read_text(encoding="utf-8"))
+    with (ROOT / config["canonical_manifest"]).open(newline="", encoding="utf-8") as handle:
+        rows = list(csv.DictReader(handle))
+
+    assert len(rows) == 750
+    assert Counter(row["split"] for row in rows) == Counter({"train": 540, "val": 104, "test": 106})
+    assert len({row["filename"] for row in rows}) == 750
+    assert all(Path(row["filename"]).name == row["filename"] for row in rows)
+    assert all(len(row["image_sha256"]) == 64 and len(row["label_sha256"]) == 64 for row in rows)
+
+
+def test_split_and_downstream_manifests_use_relative_paths(tmp_path: Path):
+    dataset = make_yolo_dataset(tmp_path)
+    scene = tmp_path / "docs" / "scene.csv"
+    incremental = tmp_path / "docs" / "incremental.csv"
+
+    build_scene_manifest(dataset, scene, process_version="raw")
+    build_incremental_manifest(dataset, incremental)
+
+    with (dataset / "split_manifest.csv").open(newline="", encoding="utf-8") as handle:
+        split_row = next(csv.DictReader(handle))
+    with scene.open(newline="", encoding="utf-8") as handle:
+        scene_row = next(csv.DictReader(handle))
+    with incremental.open(newline="", encoding="utf-8") as handle:
+        incremental_row = next(csv.DictReader(handle))
+
+    assert not Path(split_row["image_path"]).is_absolute()
+    assert not Path(split_row["label_path"]).is_absolute()
+    assert not Path(scene_row["image_path"]).is_absolute()
+    assert not Path(incremental_row["image_path"]).is_absolute()
+    assert not Path(incremental_row["label_path"]).is_absolute()
+    assert MultiModalManifestDataset(scene, mode="classification")[0]["image"].size == (16, 16)
+    assert MultiModalManifestDataset(incremental, mode="detection")[0]["labels"].shape[1] == 5
+
+
+def test_dataset_keeps_absolute_manifest_path_compatibility(tmp_path: Path):
+    image = tmp_path / "ir_r1_base_air_000001.png"
+    label = tmp_path / "ir_r1_base_air_000001.txt"
+    Image.fromarray(np.zeros((8, 8), dtype=np.uint8)).save(image)
+    label.write_text("0 0.5 0.5 0.25 0.25\n", encoding="utf-8")
+    manifest = tmp_path / "absolute.csv"
+    with manifest.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=["image_path", "label_path", "split"])
+        writer.writeheader()
+        writer.writerow({"image_path": str(image.resolve()), "label_path": str(label.resolve()), "split": "train"})
+
+    sample = MultiModalManifestDataset(manifest, mode="detection")[0]
+
+    assert sample["image"].size == (8, 8)
+    assert sample["labels"].shape == (1, 5)

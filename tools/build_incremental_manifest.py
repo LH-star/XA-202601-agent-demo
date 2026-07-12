@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 from typing import Sequence
 
+from data_pipeline.manifest_paths import path_relative_to_manifest, resolve_manifest_path
 from tools.audit_dataset import IMAGE_SUFFIXES, parse_sensor_scene, read_yolo_label
 
 
@@ -15,7 +16,11 @@ def _read_split_rows(dataset_root: Path) -> list[dict[str, str]]:
     csv_path = dataset_root / "split_manifest.csv"
     if csv_path.is_file():
         with csv_path.open(newline="", encoding="utf-8") as handle:
-            return list(csv.DictReader(handle))
+            rows = list(csv.DictReader(handle))
+        for row in rows:
+            row["image_path"] = str(resolve_manifest_path(row.get("image_path", ""), csv_path))
+            row["label_path"] = str(resolve_manifest_path(row.get("label_path", ""), csv_path))
+        return rows
 
     json_path = dataset_root / "split_manifest.json"
     if json_path.is_file():
@@ -25,8 +30,10 @@ def _read_split_rows(dataset_root: Path) -> list[dict[str, str]]:
             for entry in entries:
                 stem = entry.get("stem", "")
                 rows.append({
-                    "image_path": entry.get("image_path") or str(dataset_root / "images" / split / f"{stem}.png"),
-                    "label_path": entry.get("label_path") or str(dataset_root / "labels" / split / f"{stem}.txt"),
+                    "image_path": str(resolve_manifest_path(entry.get("image_path", ""), json_path))
+                    if entry.get("image_path") else str(dataset_root / "images" / split / f"{stem}.png"),
+                    "label_path": str(resolve_manifest_path(entry.get("label_path", ""), json_path))
+                    if entry.get("label_path") else str(dataset_root / "labels" / split / f"{stem}.txt"),
                     "filename": f"{stem}.png",
                     "split": split,
                     "sensor_type": (entry.get("sensor") or "").upper(),
@@ -53,6 +60,7 @@ def _read_split_rows(dataset_root: Path) -> list[dict[str, str]]:
 
 def build_incremental_manifest(input_root: str | Path, output_path: str | Path) -> list[dict[str, str]]:
     dataset_root = Path(input_root).resolve()
+    output = Path(output_path).resolve()
     rows = []
     for split_row in _read_split_rows(dataset_root):
         image_path = Path(split_row.get("image_path", ""))
@@ -60,8 +68,8 @@ def build_incremental_manifest(input_root: str | Path, output_path: str | Path) 
         sensor, scene = parse_sensor_scene(image_path.stem or Path(split_row.get("filename", "")).stem)
         class_ids, _ = read_yolo_label(label_path)
         rows.append({
-            "image_path": str(image_path),
-            "label_path": str(label_path),
+            "image_path": path_relative_to_manifest(image_path, output),
+            "label_path": path_relative_to_manifest(label_path, output),
             "split": split_row.get("split", ""),
             "stage": f"base_{split_row.get('split', '')}",
             "class_ids": "|".join(str(class_id) for class_id in sorted(set(class_ids))),
@@ -69,7 +77,6 @@ def build_incremental_manifest(input_root: str | Path, output_path: str | Path) 
             "scene_label": split_row.get("scene_label") or scene,
         })
 
-    output = Path(output_path)
     output.parent.mkdir(parents=True, exist_ok=True)
     fieldnames = ["image_path", "label_path", "split", "stage", "class_ids", "sensor_type", "scene_label"]
     with output.open("w", newline="", encoding="utf-8") as handle:

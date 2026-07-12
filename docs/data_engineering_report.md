@@ -82,6 +82,14 @@ seed = 20260705
 group-span = 10
 ```
 
+上述参数只用于数据负责人首次产生标准划分。团队正式实验已将结果冻结为 `base_split_v1`，逐样本身份、split、group 和图片/标签 SHA256 记录在 `docs/base_split_manifest.csv`。普通成员不得重新选择 seed，而是运行：
+
+```powershell
+python -m tools.bootstrap_local_data --source "D:\path\to\datasets_r1_base_train"
+```
+
+工具验证成员本地原始数据与 canonical split 完全一致后，生成本机 `artifacts/yolo_dataset`。scene/incremental manifest 使用相对于自身文件的路径，仓库安装位置不同不会改变 split。
+
 划分结果：
 
 | split | 数量 |
@@ -255,7 +263,8 @@ from data_pipeline.dataset import pil_to_chw_float32
 
 - 数据工程 MVP。
 - 数据审计与报告。
-- 固定 seed 的 train/val/test 划分。
+- 固定 seed 的初始 group split，并冻结为 `base_split_v1` canonical manifest。
+- 一键本地 bootstrap、逐样本 SHA256 校验和跨机器相对路径读取。
 - YOLO 数据格式转换。
 - raw、CLAHE、denoise、sharpen 第一轮增强对比。
 - denoise 参数细化与 SAR 分模态增强候选生成能力。

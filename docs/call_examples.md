@@ -2,6 +2,14 @@
 
 本文档给出四类最小调用示例，其他同学复制后只需要按本机路径修改少量参数即可使用。
 
+## 0. 所有岗位首次初始化
+
+Git pull 不分发受限数据。拿到原始 750 样本后先运行，成功输出 `base_split_v1` 与 540/104/106 后再执行后续示例：
+
+```powershell
+python -m tools.bootstrap_local_data --source "D:\path\to\datasets_r1_base_train"
+```
+
 ## A. 同学 4：目标检测训练
 
 ### A1. raw 主基准

@@ -97,6 +97,68 @@ def split_records(records: Sequence[DatasetRecord], seed: int, group_span: int =
     return result
 
 
+def split_records_from_manifest(
+    records: Sequence[DatasetRecord],
+    manifest_path: str | Path,
+    group_span: int = 10,
+) -> DatasetSplit:
+    """Assign records from a path-free canonical manifest and verify identities."""
+    if group_span <= 0:
+        raise ValueError("group_span must be positive")
+    path = Path(manifest_path)
+    with path.open(newline="", encoding="utf-8-sig") as handle:
+        rows = list(csv.DictReader(handle))
+    required = {
+        "filename", "split", "group", "sensor_type", "scene_label", "image_sha256", "label_sha256"
+    }
+    if not rows:
+        raise ValueError("canonical split manifest is empty")
+    missing_columns = required - set(rows[0])
+    if missing_columns:
+        raise ValueError(f"canonical split manifest missing columns: {sorted(missing_columns)}")
+
+    records_by_name = {record.image.name: record for record in records}
+    if len(records_by_name) != len(records):
+        raise ValueError("source dataset contains duplicate image filenames")
+    row_names = [row["filename"] for row in rows]
+    if len(set(row_names)) != len(row_names):
+        raise ValueError("canonical split manifest contains duplicate filenames")
+    missing_files = sorted(set(row_names) - set(records_by_name))
+    extra_files = sorted(set(records_by_name) - set(row_names))
+    if missing_files:
+        raise ValueError(f"source dataset missing canonical files: {missing_files}")
+    if extra_files:
+        raise ValueError(f"source dataset has extra files: {extra_files}")
+
+    buckets: dict[str, list[DatasetRecord]] = {"train": [], "val": [], "test": []}
+    for row in rows:
+        filename = row["filename"]
+        record = records_by_name[filename]
+        split_name = row["split"]
+        if split_name not in buckets:
+            raise ValueError(f"{filename}: invalid split {split_name!r}")
+        expected_identity = {
+            "group": str(record.numeric_id // group_span),
+            "sensor_type": record.sensor.upper(),
+            "scene_label": record.scene,
+        }
+        for field, actual in expected_identity.items():
+            if row[field] != actual:
+                raise ValueError(f"{filename}: {field} mismatch: expected {actual!r}, got {row[field]!r}")
+        if row["image_sha256"].lower() != _sha256(record.image):
+            raise ValueError(f"{filename}: image_sha256 mismatch")
+        if row["label_sha256"].lower() != _sha256(record.label):
+            raise ValueError(f"{filename}: label_sha256 mismatch")
+        buckets[split_name].append(record)
+
+    result = DatasetSplit(*(
+        tuple(sorted(buckets[name], key=lambda record: record.stem))
+        for name in ("train", "val", "test")
+    ))
+    _validate_split(result, group_span)
+    return result
+
+
 def _validate_split(split: DatasetSplit, group_span: int) -> None:
     stem_sets = [{record.stem for record in values} for values in (split.train, split.val, split.test)]
     group_sets = [
@@ -136,6 +198,8 @@ def materialize_dataset(
     output: str | Path,
     seed: int,
     group_span: int,
+    split_version: str | None = None,
+    canonical_manifest: str | None = None,
 ) -> dict:
     output_root = Path(output).resolve()
     output_root.mkdir(parents=True, exist_ok=True)
@@ -162,14 +226,14 @@ def materialize_dataset(
                 "group": record.numeric_id // group_span,
                 "image_sha256": _sha256(record.image),
                 "label_sha256": _sha256(record.label),
-                "image_path": str(image_target),
-                "label_path": str(label_target),
+                "image_path": image_target.relative_to(output_root).as_posix(),
+                "label_path": label_target.relative_to(output_root).as_posix(),
                 "split": split_name,
             }
             entries[split_name].append(entry)
             csv_rows.append({
-                "image_path": str(image_target),
-                "label_path": str(label_target),
+                "image_path": image_target.relative_to(output_root).as_posix(),
+                "label_path": label_target.relative_to(output_root).as_posix(),
                 "filename": image_target.name,
                 "split": split_name,
                 "sensor_type": record.sensor.upper(),
@@ -192,6 +256,8 @@ def materialize_dataset(
     manifest = {
         "seed": seed,
         "group_span": group_span,
+        "split_version": split_version,
+        "canonical_manifest": canonical_manifest,
         "counts": counts,
         "classes": list(classes),
         "materialization": dict(methods),
@@ -224,14 +290,30 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--seed", type=int, default=20260705)
     parser.add_argument("--group-span", type=int, default=10)
+    parser.add_argument("--split-manifest", type=Path)
     args = parser.parse_args(argv)
     report = audit_dataset(args.source)
     if not report.valid:
         print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
         return 2
     records, classes = load_records(args.source)
-    split = split_records(records, args.seed, args.group_span)
-    manifest = materialize_dataset(split, classes, args.output, args.seed, args.group_span)
+    if args.split_manifest is not None:
+        split = split_records_from_manifest(records, args.split_manifest, args.group_span)
+        split_version = args.split_manifest.stem
+        canonical_manifest = str(args.split_manifest)
+    else:
+        split = split_records(records, args.seed, args.group_span)
+        split_version = None
+        canonical_manifest = None
+    manifest = materialize_dataset(
+        split,
+        classes,
+        args.output,
+        args.seed,
+        args.group_span,
+        split_version=split_version,
+        canonical_manifest=canonical_manifest,
+    )
     print(json.dumps({"ok": True, "output": str(args.output.resolve()), **manifest["counts"]}, ensure_ascii=False, indent=2))
     return 0
 
