@@ -14,6 +14,8 @@
 
 `detection/`；训练数据由 `artifacts/yolo_dataset/` 提供，策略和路由由 Pipeline/Decision 协作。
 
+任务领取、接口交付和验收命令统一见 [同学 4：目标检测交付卡](../docs/issue_backlog.md#同学-4目标检测交付卡)。任务状态只在 backlog 更新，本 README 只说明模块边界和使用方式。
+
 ## 当前状态
 
 `partial`：参考检测器、YOLO adapter、后处理和 V1 Router 接口已完成；独立正式 IR/SAR 检测器和完整评估交付待完成。

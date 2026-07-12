@@ -93,13 +93,15 @@ PR2 已完成参考运行时迁移：可处理单张真实图像并输出标准 
 
 ## 岗位阅读入口
 
+`docs/issue_backlog.md` 是项目的**唯一任务领取与进度登记入口**。成员必须先阅读自己的岗位交付卡、确认依赖和验收命令，再创建任务分支；模块 README 不单独维护任务状态。
+
 所有成员开始开发前都要按顺序阅读：
 
 1. 本 README：了解在线/离线链路、模块状态、代码边界和 Git 流程；
 2. [模块接口契约](docs/module_contracts.md)：确认跨模块输入输出、错误和 JSON 规则；
 3. [正式模型接入指南](docs/model_integration_guide.md)：确认模型代码、权重、注册和 Pipeline 装配位置；
 4. [团队协作说明](docs/team_collaboration.md)：确认分支、PR、评审和发布规则；
-5. [任务清单](docs/issue_backlog.md)：确认任务状态、依赖和验收标准；
+5. [任务清单](docs/issue_backlog.md)：在唯一任务入口领取任务，确认岗位交付卡、状态、依赖和验收标准；
 6. 自己模块的 README：确认当前文件作用、reference 边界和退役条件。
 
 | 岗位 | 主要目录 | 必须补充阅读 |
@@ -338,7 +340,7 @@ git push origin --delete <任务分支名>
 | [docs/module_contracts.md](docs/module_contracts.md) | Contracts v1 类型、Protocol、JSON/序列化和迁移边界 |
 | [docs/model_integration_guide.md](docs/model_integration_guide.md) | 正式模型代码位置、权重目录、输入输出类型、资源登记与 `PipelineComponents` 装配方法 |
 | [docs/xa-202601-two-layer-architecture-v2.png](docs/xa-202601-two-layer-architecture-v2.png) | 业务流程图与模块交互图；包含当前完成度、接口和硬件流转链路 |
-| [docs/issue_backlog.md](docs/issue_backlog.md) | 第 1-4 周可领取任务与当前进度 |
+| [docs/issue_backlog.md](docs/issue_backlog.md) | 唯一任务领取与进度登记入口；包含同学 3–6 岗位交付卡、第 1–4 周任务和验收标准 |
 | [data_pipeline/README.md](data_pipeline/README.md) | 数据工程命令、manifest、Dataset 与专项验收 |
 | [docs/data_engineering_handoff.md](docs/data_engineering_handoff.md) | 数据资产向场景、检测、增量和集成岗位的交接说明 |
 | [docs/manifest_schema.md](docs/manifest_schema.md) | 各数据清单字段说明 |

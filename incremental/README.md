@@ -14,6 +14,8 @@
 
 `incremental/`；数据来自 `docs/incremental_split_manifest.csv`，基础检测模型和评估协议与同学 4 对齐。
 
+任务领取、接口交付和验收命令统一见 [同学 5：增量学习交付卡](../docs/issue_backlog.md#同学-5增量学习交付卡)。任务状态只在 backlog 更新，本 README 只说明模块边界和使用方式。
+
 ## 当前状态
 
 `reference`：在线 `IncrementalBuffer.select()` 已实现 v1 `IncrementalSelector` 并返回结构化结果；正式选样策略、离线 `IncrementalEvaluator`、Replay/KD/EWC 均未完成。
