@@ -21,6 +21,15 @@ DOCUMENTS = [
 ]
 
 
+def _level_two_section(content: str, heading: str) -> str:
+    marker = f"## {heading}"
+    start = content.find(marker)
+    assert start >= 0, f"missing heading: {marker}"
+    remainder = content[start + len(marker) :]
+    next_heading = remainder.find("\n## ")
+    return remainder if next_heading < 0 else remainder[:next_heading]
+
+
 def test_collaboration_documents_exist_and_have_valid_local_links():
     missing_files = [name for name in DOCUMENTS if not (ROOT / name).is_file()]
     assert not missing_files
@@ -223,3 +232,67 @@ def test_data_docs_define_canonical_bootstrap_and_restricted_asset_boundary():
         content = (ROOT / name).read_text(encoding="utf-8")
         missing = [term for term in terms if term not in content]
         assert not missing, f"{name} missing: {missing}"
+
+
+def test_root_readme_has_executable_module_handoff_and_resource_checklist():
+    content = (ROOT / "README.md").read_text(encoding="utf-8")
+    required_terms = [
+        "## 模块交接速查",
+        "上游/调用方",
+        "下游/调用对象",
+        "主要输入",
+        "主要输出",
+        "最小验收入口",
+        "## 正式模型与资源交付",
+        "`model_id`",
+        "`sha256`",
+        "`dataset_version`",
+        "python -m tools.run_pipeline_v1",
+    ]
+
+    missing_terms = [term for term in required_terms if term not in content]
+    assert not missing_terms, f"README.md missing: {missing_terms}"
+
+
+def test_module_contracts_use_uniform_executable_handoffs_for_all_roles():
+    content = (ROOT / "docs/module_contracts.md").read_text(encoding="utf-8")
+    headings = [
+        "5. 同学 1：系统架构与集成",
+        "6. 同学 2：数据审计与数据工程",
+        "7. 同学 3：场景认知、质量评估与任务决策",
+        "8. 同学 4：目标检测与 mAP",
+        "9. 同学 5：增量学习",
+        "10. 同学 6：部署与性能测试",
+    ]
+    required_terms = [
+        "**代码目录**",
+        "### 调用关系",
+        "### Protocol / 方法签名",
+        "### 输入",
+        "### 输出",
+        "### 最小调用示例",
+        "### 资源交付",
+        "### 错误与 fallback",
+        "### 当前状态与正式替换",
+        "### 验收命令",
+    ]
+
+    for heading in headings:
+        section = _level_two_section(content, heading)
+        missing_terms = [term for term in required_terms if term not in section]
+        assert not missing_terms, f"{heading} missing: {missing_terms}"
+
+
+def test_contract_docs_distinguish_defined_interfaces_from_real_implementations():
+    content = (ROOT / "docs/module_contracts.md").read_text(encoding="utf-8")
+    required_terms = [
+        "GitHub Actions 尚未实现",
+        "IncrementalEvaluator",
+        "结果 Contract 和公共 Protocol 已定义",
+        "正式 Evaluator 尚未实现",
+        "没有真实 Ascend 实测",
+    ]
+
+    missing_terms = [term for term in required_terms if term not in content]
+    assert not missing_terms, f"docs/module_contracts.md missing: {missing_terms}"
+    assert "PR3 增加配置、模型注册、CPU backend、CI 与自动门禁" not in content
