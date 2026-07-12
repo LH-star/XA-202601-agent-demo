@@ -133,3 +133,21 @@ def test_model_integration_guide_defines_code_artifacts_and_registration():
 
     missing_terms = [term for term in required_terms if term not in content]
     assert not missing_terms, f"docs/model_integration_guide.md missing: {missing_terms}"
+
+
+def test_module_readmes_define_reference_boundaries_and_use_stable_imports():
+    module_readmes = [
+        "data_pipeline/README.md",
+        "scene_understanding/README.md",
+        "decision/README.md",
+        "detection/README.md",
+        "incremental/README.md",
+        "deployment/README.md",
+        "pipeline/README.md",
+    ]
+
+    for name in module_readmes:
+        content = (ROOT / name).read_text(encoding="utf-8")
+        assert "## MVP/reference 边界" in content, f"{name} missing reference boundary"
+        assert "退役条件" in content, f"{name} missing retirement criteria"
+        assert "from common.contracts_v1 import" not in content, f"{name} uses versioned business import"

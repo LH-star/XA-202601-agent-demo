@@ -14,7 +14,7 @@
 
 ## 当前状态
 
-`complete`（数据工程 MVP）：审计、750 样本 manifest、固定 train/val/test、YOLO 导出、raw/denoise 等候选处理与 Dataset 已可用。后续仅在不改原始数据与 split 的前提下扩展候选策略。
+`complete`（正式数据工程 v1）：最初的 MVP 已通过审计、测试和下游交接升级为正式基础。750 样本 manifest、固定 train/val/test、YOLO 导出、raw/denoise 等候选处理与 Dataset 已可用。后续仅在不改原始数据与 split 的前提下扩展候选策略。
 
 ### 当前代码与实际作用
 
@@ -25,7 +25,16 @@
 - `tools/make_processed_yolo_dataset.py`：实际生成候选处理数据集，只处理图像并保留标签与 split。
 - `tools/build_scene_manifest.py`、`tools/build_incremental_manifest.py`：生成下游场景识别和增量学习清单。
 
-当前结论：该模块是仓库中完成度最高的业务模块，可直接向同学 3、4、5 提供数据资产；它不负责训练场景、检测或增量模型。
+当前结论：该模块是仓库中完成度最高的业务模块，代码、schema 和固定 split 可向同学 3、4、5 交接；当前提交的下游 manifest 仍需按下面的路径注意事项重新生成后才能用于正式训练。它不负责训练场景、检测或增量模型。
+
+## MVP/reference 边界
+
+- `dataset.py`、IR/SAR 参数预设和数据类工具已经是正式数据工程 v1，不属于等待正式模型后删除的 MVP 代码。
+- raw、CLAHE、denoise、sharpen 等是候选数据版本；只有实验结果支持时才能成为推荐版本，候选本身不等于默认方案。
+- 当前提交的 `scene_manifest.csv` 与 `incremental_split_manifest.csv` 含历史 `.worktrees/mvp` 绝对路径，不能作为跨机器可移植路径；在下游正式训练前必须从当前数据资产重新生成。
+- 本模块没有在线模型 reference，不得为了配合 Demo 在这里实现 Scene、Detector 或 Incremental 算法。
+
+**退役条件：**数据工程 v1 不整体退役。单个候选处理版本只有在参数、引用和实验记录均已迁移，且没有任何下游数据版本继续使用时，才能通过数据版本评审停止维护；原始审计、冻结 split、manifest schema 和 Dataset 始终保留。
 
 ### 负责人接下来要完成的事项
 

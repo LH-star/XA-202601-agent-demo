@@ -27,6 +27,15 @@
 
 当前结论：参考 `Detector` 与 YOLO V1 adapter 已可联调，但独立 `det_ir`、`det_sar` 正式训练与指标交付尚未完成。
 
+## MVP/reference 边界
+
+- `baseline.py` 的亮区检测器是 smoke reference，只验证检测 Contract、空结果和 Pipeline 路由，不是比赛 baseline。
+- `yolo_backend.py` 和 `postprocess.py` 是正式基础适配层，接入真实权重后继续使用，不随 reference 退役。
+- 当前 reference Pipeline 用同一个亮区算法模拟 `baseline`、`det_ir` 和 `det_sar`，这三个 ID 不代表已有三套正式模型。
+- Detector 只接收 `DetectionRequest`；Router 位于 `pipeline/`，不属于检测模型内部。
+
+**退役条件：**`det_ir`、`det_sar` 和可靠默认检测器分别完成指标评估、模型登记、坐标恢复测试与 fallback 集成后，默认 Pipeline 才能停止使用亮区 reference。测试仍需要的空检测器或固定检测器应迁入测试夹具；YOLO adapter 和后处理不得随之删除。
+
 ### 负责人接下来要完成的事项
 
 - 使用冻结 split 分别训练并评估 `det_ir`、`det_sar`，保存 config、seed、数据版本和 IR/SAR 独立指标。
@@ -59,7 +68,7 @@ class DetectorRouter(Protocol):
 ## 最小实现模板
 
 ```python
-from common.contracts_v1 import DetectionResult
+from common.contracts import DetectionResult
 
 class EmptyDetector:
     detector_id = "baseline"

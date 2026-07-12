@@ -25,6 +25,15 @@ ONNX/OM backend 放在对应 `SceneAnalyzer` 或 `Detector` 封装内部，并�
 
 当前结论：部署模块目前处于规划状态，没有可运行实现，也没有真实 Ascend 性能结果。
 
+## MVP/reference 边界
+
+- 本目录当前没有部署 MVP、ONNX Runtime backend、OM 推理代码或真实设备 benchmark。
+- Contracts 中的计时和 benchmark 结果类型属于正式公共基础，不是部署成果。
+- CPU/mock 测试只能验证接口和统计口径，不能替代昇腾 310B 实测。
+- 部署 backend 应封装在对应 SceneAnalyzer 或 Detector 适配器内部，不能把设备私有输出泄露给 Pipeline。
+
+**退役条件：**当前没有可退役的部署 MVP。未来若增加 CPU/mock reference，只有真实后端完成一致性测试、设备实测和模型资源登记，并且 Pipeline 不再依赖 mock 时，才能从默认运行路径移除；仍用于 CI 的 mock 应留在测试夹具中。
+
 ### 负责人接下来要完成的事项
 
 - 先实现 ONNX 输入输出检查和 CPU/ONNX Runtime backend，建立可在普通电脑验证的最小闭环。
@@ -48,7 +57,7 @@ ONNX/OM backend 放在对应 `SceneAnalyzer` 或 `Detector` 封装内部，并�
 ## 最小实现模板
 
 ```python
-from common.contracts_v1 import DeploymentTimingResult
+from common.contracts import DeploymentTimingResult
 
 def empty_timing(frame_id, trace_id):
     return DeploymentTimingResult(frame_id, trace_id, "cpu_mock", (), {}, 0.0)
