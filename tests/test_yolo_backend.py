@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from common.contracts import ImageInput, StrategyResult
+from common.contracts import DetectionRequest, FrameMeta, ImageInput, SceneLabel, SensorType, Split
 from detection.yolo_backend import YoloDetector
 
 
@@ -38,14 +38,31 @@ class FakeModel:
 
 def test_yolo_backend_converts_multiple_detections(tmp_path: Path):
     model = FakeModel()
-    detector = YoloDetector(tmp_path / "best.pt", device="cpu", model=model)
-    item = ImageInput("sample", np.zeros((512, 640), dtype=np.uint8), tmp_path / "sample.png")
-    strategy = StrategyResult("normalize", "yolo", (640, 512), 0.25, 0.45, 1.0)
+    detector = YoloDetector(tmp_path / "best.pt", detector_id="det_ir", device="cpu", model=model)
+    item = ImageInput(
+        FrameMeta(
+            "sample",
+            tmp_path / "sample.png",
+            None,
+            SensorType.IR,
+            SceneLabel.AIR,
+            Split.TEST,
+            640,
+            512,
+            None,
+            "raw",
+        ),
+        np.zeros((512, 640), dtype=np.uint8),
+    )
+    request = DetectionRequest("sample", "trace-yolo", (640, 512), 0.25, 0.45)
 
-    result = detector.detect(item, strategy)
+    result = detector.detect(item, request)
 
-    assert result.boxes.shape == (2, 4)
-    assert result.labels.tolist() == [1, 3]
-    assert result.scores.tolist() == pytest.approx([0.9, 0.8])
+    assert result.boxes == ((1.0, 2.0, 30.0, 40.0), (50.0, 60.0, 90.0, 100.0))
+    assert result.labels == (1, 3)
+    assert result.scores == pytest.approx((0.9, 0.8))
+    assert result.frame_id == "sample"
+    assert result.trace_id == "trace-yolo"
+    assert detector.detector_id == "det_ir"
     assert model.calls[0]["imgsz"] == (512, 640)
     assert model.calls[0]["device"] == "cpu"

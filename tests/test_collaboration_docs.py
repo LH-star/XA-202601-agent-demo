@@ -9,6 +9,7 @@ DOCUMENTS = [
     ".github/pull_request_template.md",
     "docs/team_collaboration.md",
     "docs/module_contracts.md",
+    "docs/model_integration_guide.md",
     "docs/issue_backlog.md",
     "data_pipeline/README.md",
     "scene_understanding/README.md",
@@ -114,3 +115,21 @@ def test_module_contracts_document_the_v1_transition_and_routing_fields():
 
     missing_terms = [term for term in required_terms if term not in content]
     assert not missing_terms, f"docs/module_contracts.md missing: {missing_terms}"
+
+
+def test_model_integration_guide_defines_code_artifacts_and_registration():
+    content = (ROOT / "docs/model_integration_guide.md").read_text(encoding="utf-8")
+    required_terms = [
+        "PipelineComponents",
+        "common.interfaces",
+        "common.contracts",
+        "artifacts/models",
+        "configs/model_registry",
+        "SceneAnalyzer",
+        "Detector",
+        "IncrementalSelector",
+        "DeploymentBenchmarkResult",
+    ]
+
+    missing_terms = [term for term in required_terms if term not in content]
+    assert not missing_terms, f"docs/model_integration_guide.md missing: {missing_terms}"

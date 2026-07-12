@@ -1,5 +1,7 @@
 # 目标检测模型（Detector Agent）
 
+正式检测器实现 `common.interfaces.Detector`：输入为 `ImageInput + DetectionRequest`，输出为 `DetectionResult`。权重放在 `artifacts/models/detection/<model_id>/`；实现对象通过 `PipelineComponents.detectors` 注册，字典键必须等于 `detector_id`。完整约束见 [正式模型接入指南](../docs/model_integration_guide.md)。
+
 ## 负责人
 
 同学 4，目标检测模型负责人（Detector Agent）；基础检测 mAP 对应赛事 30 分核心指标。
@@ -14,21 +16,21 @@
 
 ## 当前状态
 
-`partial`：baseline、YOLO adapter 和基础后处理存在；独立正式 IR/SAR 检测器、v1 Router 集成和完整评估交付待完成。
+`partial`：参考检测器、YOLO adapter、后处理和 V1 Router 接口已完成；独立正式 IR/SAR 检测器和完整评估交付待完成。
 
 ### 当前代码与实际作用
 
 - `baseline.py`：按图像亮度阈值寻找高亮区域，最多生成一个测试框，只用于链路烟雾测试。
-- `postprocess.py`：按照策略阈值过滤检测结果，不改变坐标。
-- `yolo_backend.py`：可加载 Ultralytics YOLO 权重，转换 boxes、scores、labels，并处理后端不可用错误。
-- 当前三个文件都使用旧 `common/contracts.py`；`YoloDetector.detect()` 仍接收完整旧 `StrategyResult`，尚未满足 v1 `DetectionRequest` 边界。
+- `postprocess.py`：按阈值过滤 v1 `DetectionResult`，不改变原图坐标。
+- `yolo_backend.py`：可加载 Ultralytics YOLO 权重，消费 v1 `DetectionRequest` 并转换 boxes、scores、labels。
+- 当前三个文件均使用稳定 `common.contracts` 公共入口；`YoloDetector.detect()` 不接收完整 `StrategyResult`。
 
-当前结论：已有 YOLO 推理适配和旧链路后处理，但独立 `det_ir`、`det_sar` 正式交付与 v1 Detector 尚未完成。
+当前结论：参考 `Detector` 与 YOLO V1 adapter 已可联调，但独立 `det_ir`、`det_sar` 正式训练与指标交付尚未完成。
 
 ### 负责人接下来要完成的事项
 
 - 使用冻结 split 分别训练并评估 `det_ir`、`det_sar`，保存 config、seed、数据版本和 IR/SAR 独立指标。
-- 实现 v1 `Detector.detect(ImageInput, DetectionRequest)`，不能接收完整 `StrategyResult`。
+- 保持 v1 `Detector.detect(ImageInput, DetectionRequest)`，不能恢复为接收完整 `StrategyResult`。
 - 与同学 1 对齐 `DetectorRouter.resolve(detector_id)` 和 fallback 记录责任。
 - 确保 boxes、scores、labels 等长，输出恢复到原图 `xyxy_pixels`，公共结果中不泄露 YOLO/torch 原生对象。
 - 向同学 6 提供可复现的 ONNX 导出说明，但不宣称未实测的设备性能。

@@ -1,76 +1,83 @@
-"""End-to-end controller for the local MVP demonstration."""
+"""Reference assembly and image loading for the Contracts v1 pipeline."""
 
+from __future__ import annotations
+
+import hashlib
 from pathlib import Path
-from time import perf_counter
-from uuid import uuid4
 
 import numpy as np
 from PIL import Image, UnidentifiedImageError
 
-from common.contracts import ImageInput, PipelineResult
-from common.errors import InputError, RecoverableModelError
+from common.contracts import FrameMeta, ImageInput, SceneLabel, SensorType, Split
+from common.errors import InputError
+from decision.quality_baseline import BasicQualityEstimator
 from decision.rule_based import RuleBasedPlanner
 from detection.baseline import BaselineDetector
-from detection.postprocess import filter_by_confidence
-from detection.yolo_backend import YoloDetector
 from incremental.buffer import IncrementalBuffer
+from pipeline.preprocessing import IdentityPreprocessor
+from pipeline.factory import PipelineComponents, build_pipeline
+from pipeline.v1_controller import V1Pipeline
 from scene_understanding.baseline import BaselineSceneAnalyzer
 
 
-class AgentPipeline:
-    def __init__(self, scene_analyzer, strategy_planner, detector, buffer) -> None:
-        self.scene_analyzer = scene_analyzer
-        self.strategy_planner = strategy_planner
-        self.detector = detector
-        self.incremental_buffer = buffer
-
-    def _load(self, path: Path) -> ImageInput:
-        if not path.is_file():
-            raise InputError(f"image does not exist: {path}")
-        try:
-            image = np.asarray(Image.open(path).convert("L"))
-        except (OSError, UnidentifiedImageError) as exc:
-            raise InputError(f"unable to read image: {path}") from exc
-        return ImageInput(path.stem, image, path)
-
-    def run(self, image_path: str | Path) -> PipelineResult:
-        started = perf_counter()
-        item = self._load(Path(image_path).resolve())
-        try:
-            scene = self.scene_analyzer.analyze(item)
-        except RecoverableModelError:
-            scene = BaselineSceneAnalyzer().analyze(item)
-        strategy = self.strategy_planner.plan(scene)
-        raw_detections = self.detector.detect(item, strategy)
-        detections = filter_by_confidence(raw_detections, strategy.confidence_threshold)
-        elapsed = perf_counter() - started
-        result = PipelineResult(
-            image_id=item.image_id,
-            scene=scene,
-            strategy=strategy,
-            detections=detections,
-            total_time=elapsed,
-            end_to_end_fps=1.0 / max(elapsed, 1e-9),
-            trace_id=str(uuid4()),
-        )
-        self.incremental_buffer.consider(item, result)
-        return result
-
-
-def build_demo_pipeline(
-    class_count: int,
-    weights: str | Path | None = None,
-    device: str = "cpu",
-    yolo_model=None,
-) -> AgentPipeline:
-    detector = (
-        YoloDetector(weights, device=device, model=yolo_model)
-        if weights is not None
-        else BaselineDetector(class_count)
+def _sensor_and_scene(path: Path) -> tuple[SensorType, SceneLabel]:
+    tokens = path.stem.lower().split("_")
+    sensor = next((SensorType(value.upper()) for value in ("ir", "sar") if value in tokens), SensorType.UNKNOWN)
+    scene = next(
+        (SceneLabel(value) for value in ("air", "sea", "urban", "forest") if value in tokens),
+        SceneLabel.UNKNOWN,
     )
-    return AgentPipeline(
-        BaselineSceneAnalyzer(),
-        RuleBasedPlanner("yolo" if weights is not None else "baseline"),
-        detector,
-        IncrementalBuffer(),
+    return sensor, scene
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def load_v1_image_input(image_path: str | Path) -> ImageInput:
+    path = Path(image_path).resolve()
+    if not path.is_file():
+        raise InputError(f"image does not exist: {path}")
+    try:
+        image = np.asarray(Image.open(path).convert("L"))
+    except (OSError, UnidentifiedImageError) as exc:
+        raise InputError(f"unable to read image: {path}") from exc
+    sensor, scene = _sensor_and_scene(path)
+    height, width = image.shape[:2]
+    return ImageInput(
+        meta=FrameMeta(
+            frame_id=path.stem,
+            image_path=path,
+            label_path=None,
+            sensor_type=sensor,
+            scene_label=scene,
+            split=Split.TEST,
+            width=width,
+            height=height,
+            sha256=_sha256(path),
+            process_version="raw",
+        ),
+        image=image,
     )
+
+
+def build_v1_demo_pipeline(class_count: int) -> V1Pipeline:
+    detectors = {
+        "baseline": BaselineDetector(class_count, detector_id="baseline"),
+        "det_ir": BaselineDetector(class_count, detector_id="det_ir"),
+        "det_sar": BaselineDetector(class_count, detector_id="det_sar"),
+    }
+    return build_pipeline(PipelineComponents(
+        preprocessor=IdentityPreprocessor(),
+        scene_analyzer=BaselineSceneAnalyzer(),
+        quality_estimator=BasicQualityEstimator(),
+        decision_engine=RuleBasedPlanner(),
+        detectors=detectors,
+        incremental_selector=IncrementalBuffer(),
+        default_detector_id="baseline",
+        backend="cpu",
+    ))

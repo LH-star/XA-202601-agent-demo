@@ -19,10 +19,12 @@
 ### 当前代码与实际作用
 
 - `baseline.py` 中的 `BaselineSceneAnalyzer` 从文件名解析 `IR/SAR` 和 `air/sea/urban/forest`。
-- 它只计算灰度标准差、简单噪声与质量近似值，并返回旧 `common/contracts.py` 的 `SceneResult`。
-- 该实现只用于旧 MVP 链路和烟雾测试，不是训练得到的场景模型，不能用于报告分类准确率、Macro-F1 或真实泛化能力。
+- 它使用 `FrameMeta` 和文件名解析 `IR/SAR`、`air/sea/urban/forest`，并返回 v1 `SceneResult`。
+- 该实现用于 Contracts v1 参考链路和烟雾测试，不是训练得到的场景模型，不能用于报告分类准确率、Macro-F1 或真实泛化能力。
 
-当前结论：场景模块目前只有演示 baseline，正式 `SceneAnalyzer` 尚未实现。
+当前结论：参考 `SceneAnalyzer` 已接入 V1 Pipeline；正式训练场景模型尚未实现。
+
+正式实现必须实现 `common.interfaces.SceneAnalyzer`，接收 `ImageInput` 并返回 `SceneResult`。模型代码留在本目录，权重放在 `artifacts/models/scene/<model_id>/`，由同学 1 通过 `PipelineComponents.scene_analyzer` 注册；详见 [正式模型接入指南](../docs/model_integration_guide.md)。
 
 ### 负责人接下来要完成的事项
 

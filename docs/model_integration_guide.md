@@ -1,0 +1,123 @@
+# 正式模型接入指南
+
+本文回答四个问题：模型代码写在哪里、权重放在哪里、实现哪个接口、如何进入正式 Pipeline。公共数据类型从 `common.contracts` 导入，行为接口从 `common.interfaces` 导入；禁止在岗位目录中复制 dataclass 或另建一套 JSON。
+
+## 一条接入规则
+
+1. 岗位成员在自己的模块目录实现对应 Protocol，并完成单元测试。
+2. 权重放入本机 `artifacts/models/<module>/<model_id>/`，该目录被 Git 忽略。
+3. 在 `configs/model_registry.yaml` 登记资源元数据；格式参照 `configs/model_registry.example.yaml`。
+4. 在集成测试中通过 `PipelineComponents` 注册实现，由同学 1 审核并装配正式入口。
+5. Pipeline 只接收结构化 Contract 对象，不接收模型私有 tensor、Ultralytics Result 或 Ascend 原始缓冲区。
+
+模型清单可在启动时校验，但不会自动加载权重：
+
+```python
+from pipeline.model_registry import load_model_registry
+
+registry = load_model_registry("configs/model_registry.yaml")
+det_ir = registry.get("det_ir_v1")
+print(det_ir.artifact_path, det_ir.backend, det_ir.dataset_version)
+```
+
+## 岗位接入表
+
+| 岗位 | 代码位置 | 必须实现 | 输入 | 输出 | 资源示例 |
+| --- | --- | --- | --- | --- | --- |
+| 同学 2 数据工程 | `data_pipeline/`、数据类 `tools/` | `Preprocessor`（在线需要时） | `ImageInput`、处理操作 | 保持身份信息的 `ImageInput` | `artifacts/yolo_dataset/`、manifest |
+| 同学 3 场景与决策 | `scene_understanding/`、`decision/` | `SceneAnalyzer`、`QualityEstimator`、`DecisionEngine` | `ImageInput` 或场景/质量结果 | `SceneResult`、`QualityResult`、`StrategyResult` | `artifacts/models/scene/<model_id>/` |
+| 同学 4 检测 | `detection/` | `Detector` | `ImageInput`、`DetectionRequest` | `DetectionResult`，原图 `xyxy_pixels` | `artifacts/models/detection/<model_id>/` |
+| 同学 5 增量 | `incremental/` | 在线 `IncrementalSelector`；离线 `IncrementalEvaluator` | 图像与检测结果；或模型版本 | `IncrementalSelectionResult`；`IncrementalEvaluationResult` | `artifacts/models/incremental/<model_id>/` |
+| 同学 6 部署 | `deployment/` | 模型封装层与离线 benchmark | ONNX/OM、测试输入 | 模块 Contract；`DeploymentBenchmarkResult` | `artifacts/models/deployment/<model_id>/` |
+
+完整字段约束见 [模块接口契约](module_contracts.md)。接口 Python 签名以 `common/interfaces.py` 为准，Schema 以 `schemas/` 为准。
+
+## 正式装配位置
+
+同学 1 不要求其他成员修改 `pipeline/v1_controller.py`。各岗位交付实现类后，在独立的集成入口中构造 `PipelineComponents`：
+
+```python
+from pipeline.factory import PipelineComponents, build_pipeline
+
+components = PipelineComponents(
+    preprocessor=MyPreprocessor(),
+    scene_analyzer=MySceneAnalyzer("artifacts/models/scene/scene_v1/model.pt"),
+    quality_estimator=MyQualityEstimator(),
+    decision_engine=MyDecisionEngine(),
+    detectors={
+        "baseline": BaselineDetectorAdapter(...),
+        "det_ir": IrYoloDetector("artifacts/models/detection/det_ir_v1/model.pt"),
+        "det_sar": SarYoloDetector("artifacts/models/detection/det_sar_v1/model.pt"),
+    },
+    incremental_selector=MyIncrementalSelector(),
+    default_detector_id="baseline",
+    backend="cpu",
+)
+pipeline = build_pipeline(components)
+```
+
+`detectors` 的键必须等于实现对象的 `detector_id`。决策模块只请求 detector ID；`DetectorRouter` 只解析 ID；请求和实际路由结果写入 `PipelineResult.requested_detector_id` 与 `resolved_detector_id`。
+
+## 各模块最小实现
+
+### 同学 3：场景模型
+
+```python
+from common.contracts import ImageInput, SceneResult
+
+class MySceneAnalyzer:
+    def analyze(self, item: ImageInput, trace_id: str) -> SceneResult:
+        # 私有 tensor 只在本方法内部存在。
+        return SceneResult(...)
+```
+
+场景输出只允许 `air / sea / urban / forest / unknown`。晴天、雾天、雨天、遮挡和干扰不能伪装成监督 scene 标签。
+
+### 同学 4：检测模型
+
+```python
+from common.contracts import DetectionRequest, DetectionResult, ImageInput
+
+class IrYoloDetector:
+    detector_id = "det_ir"
+
+    def detect(self, item: ImageInput, request: DetectionRequest) -> DetectionResult:
+        return DetectionResult(...)
+```
+
+Detector 不接收完整 `StrategyResult`。它只使用 `DetectionRequest` 中的阈值、类别过滤和追踪信息；resize 后必须把框映射回原图像素坐标。
+
+### 同学 5：增量模块
+
+在线 Selector 只判断样本是否进入候选池并返回结构化原因；离线 Evaluator 比较基础模型与候选模型，二者不得合成一个 `bool consider()`。
+
+### 同学 6：部署模块
+
+部署后端位于 SceneAnalyzer 或 Detector 实现内部：其 ONNX/OM 原始输出必须先适配成对应 Contract，不能直接传给 Pipeline。逐帧阶段耗时由 Pipeline 生成 `DeploymentTimingResult`；离线设备评测返回 `DeploymentBenchmarkResult`。若以后需要统一推理后端 Protocol，必须单独提交契约 PR，不能在某个部署实现中私自冻结。
+
+## 模型资源清单
+
+Git 只提交配置、校验值和指标，不提交大权重。
+
+| 字段 | 含义 |
+| --- | --- |
+| `model_id` | 稳定的小写 snake_case 资源 ID |
+| `owner` | 负责人，如 `student_4` |
+| `module` | `scene / quality / decision / detection / incremental / deployment` |
+| `backend` | `pytorch / onnxruntime / ascend_om` 等实际后端 |
+| `artifact_path` | 必须位于 `artifacts/models/` 下的仓库相对路径 |
+| `sha256` | 权重确定后填写的 64 位小写摘要 |
+| `input_size` | `[width, height]`；无固定尺寸时省略 |
+| `dataset_version` | 训练使用的数据和 split 版本 |
+| `config_path` | 可提交的训练或导出配置 |
+| `metrics_path` | 可提交的 JSON/CSV 指标文件 |
+
+权重通过团队约定的共享存储交付后，每位成员放到登记路径并核对 SHA256。清单不得记录某个人电脑的绝对路径。
+
+## PR 验收
+
+- 实现对象通过对应 Protocol 的接口测试。
+- 返回值可由 `common.serialization.dumps_json()` 输出为标准 JSON，底层必须使用 `allow_nan=False`。
+- 模型资源已登记，路径、数据版本、配置、指标和 SHA256 可追踪。
+- 集成测试至少覆盖正常调用、空结果和可恢复后端失败。
+- 正式模型替换参考 baseline 后，README 的“当前状态”与指标同步更新。

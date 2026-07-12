@@ -25,20 +25,20 @@ IR 与 SAR 默认独立建模和评估；项目没有空间配准或明确配对
 
 | 区域 | 状态 | 负责人 |
 | --- | --- | --- |
-| `common/` | Contracts v1 已定义并有契约测试；旧 MVP 运行时尚未迁移 | 同学 1 |
+| `common/` | Contracts v1 已成为稳定公共导入层，并有契约、Schema、序列化测试 | 同学 1 |
 | `data_pipeline/` | 数据审计、固定划分、YOLO 数据集、候选处理、manifest、Dataset 已较成熟 | 同学 2 |
-| `tools/` | 数据工具与旧 MVP 演示入口可用 | 同学 1、2 |
-| `scene_understanding/` | 元数据/图像统计 baseline；尚无正式训练场景模型 | 同学 3 |
-| `decision/` | 规则策略 baseline；尚未接入 Contracts v1 pipeline | 同学 3 |
-| `detection/` | smoke/YOLO 适配与后处理基础存在；需补独立 IR/SAR 正式检测器 | 同学 4 |
-| `incremental/` | 仅候选样本缓冲；尚未实现 Replay、KD 或 EWC | 同学 5 |
-| `pipeline/` | 旧 MVP 演示链路存在；PR2 的 v1 迁移尚未实现 | 同学 1 |
+| `tools/` | 数据工具、V1 JSON 入口和 V1 可视化演示入口可用 | 同学 1、2 |
+| `scene_understanding/` | 元数据 baseline 已接入 V1；尚无正式训练场景模型 | 同学 3 |
+| `decision/` | 质量统计与规则策略 baseline 已接入 V1；尚无正式决策模型 | 同学 3 |
+| `detection/` | 参考检测器、YOLO adapter 与后处理已使用 V1；需补独立 IR/SAR 正式检测器 | 同学 4 |
+| `incremental/` | 结构化候选选择已接入 V1；尚未实现 Replay、KD 或 EWC | 同学 5 |
+| `pipeline/` | PR2 V1 Pipeline、Router fallback、计时、CLI 与集成测试已完成；等待正式模型替换 | 同学 1 |
 | `deployment/` | 部署与计时接口规划中；无真实 Ascend 成果声明 | 同学 6 |
 | `schemas/` | Contracts v1 JSON Schema 已定义 | 同学 1 |
 | `tests/` | 契约、序列化、数据工程和 MVP 测试存在 | 全体，集成由同学 1 维护 |
 | `datasets_r1_base_train/` | 受限原始数据，只读，不提交、不修改 | 同学 2 管理使用规则 |
 
-`develop` 已包含 Contracts v1 定义；PR2 的运行时迁移、路由和端到端行为尚未开始实现。
+PR2 已完成参考运行时迁移：可处理单张真实图像并输出标准 V1 JSON。场景、检测、增量与 Ascend 的正式比赛模型和指标仍需由对应岗位继续交付。
 
 ## 六人岗位分工
 
@@ -108,7 +108,7 @@ git switch -c develop --track origin/develop
 
 ### 2. 先确认职责、接口和当前基线
 
-开始编码前依次阅读本 README、[模块接口契约](docs/module_contracts.md)、自己的模块 README 和 [任务清单](docs/issue_backlog.md)。先在 Issue 或组内确认自己领取的任务，再开始创建分支。
+开始编码前依次阅读本 README、[模块接口契约](docs/module_contracts.md)、[正式模型接入指南](docs/model_integration_guide.md)、自己的模块 README 和 [任务清单](docs/issue_backlog.md)。先在 Issue 或组内确认自己领取的任务，再开始创建分支。
 
 | 岗位 | 只负责的主目录 | 开发前重点阅读 |
 | --- | --- | --- |
@@ -192,7 +192,7 @@ git push -u origin HEAD
 - 新业务实现必须使用 [Contracts v1 过渡期规则](docs/module_contracts.md#contracts-v1-过渡期导入规则)，不得复制公共 dataclass 或私自新增另一套 JSON。
 - 跨目录、公共契约、`classes` 或数据 split 的改动，先在 Issue 说明，再邀请同学 1 和直接上下游评审。
 
-目前真正可运行的内容、基线与未完成项见各模块 README。旧 `tools/run_demo.py` 只是旧契约 MVP 冒烟演示，不代表正式 Pipeline 或模型指标。
+目前真正可运行的内容、基线与未完成项见各模块 README。`tools/run_demo.py` 与 `tools/run_pipeline_v1.py` 均使用 Contracts v1 参考组件，不代表正式模型指标。
 
 ### 5. 提交前：测试并只暂存自己的文件
 
@@ -289,6 +289,7 @@ git push origin --delete <任务分支名>
 | [docs/team_collaboration.md](docs/team_collaboration.md) | 分支保护、PR 审核、冲突处理、上传限制与 `develop -> master` 发布规则 |
 | [.github/pull_request_template.md](.github/pull_request_template.md) | GitHub 创建 PR 时自动加载的填写模板 |
 | [docs/module_contracts.md](docs/module_contracts.md) | Contracts v1 类型、Protocol、JSON/序列化和迁移边界 |
+| [docs/model_integration_guide.md](docs/model_integration_guide.md) | 正式模型代码位置、权重目录、输入输出类型、资源登记与 `PipelineComponents` 装配方法 |
 | [docs/xa-202601-two-layer-architecture-v2.png](docs/xa-202601-two-layer-architecture-v2.png) | 业务流程图与模块交互图；包含当前完成度、接口和硬件流转链路 |
 | [docs/issue_backlog.md](docs/issue_backlog.md) | 第 1-4 周可领取任务与当前进度 |
 | [data_pipeline/README.md](data_pipeline/README.md) | 数据工程命令、manifest、Dataset 与专项验收 |

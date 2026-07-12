@@ -18,11 +18,13 @@
 
 ### 当前代码与实际作用
 
-- `rule_based.py` 中的 `RuleBasedPlanner` 根据旧版 `SceneResult` 选择预处理名称、检测器名称、输入尺寸、置信度阈值和 NMS 阈值。
-- 低场景置信度时会设置旧版 `fallback_used`，但当前 Pipeline 没有记录 v1 要求的 requested/resolved detector 和 fallback reason。
-- 该规则实现没有接收 v1 `QualityResult`，也不是正式 Decision Model。
+- `quality_baseline.py` 中的 `BasicQualityEstimator` 生成非监督的图像质量统计，并返回 v1 `QualityResult`。
+- `rule_based.py` 中的 `RuleBasedPlanner` 接收 v1 `SceneResult` 和 `QualityResult`，生成 v1 `StrategyResult`。
+- 请求/实际检测器与 Router fallback 由 V1 Pipeline 记录；这些规则均不是正式 Decision Model。
 
-当前结论：目前只有旧 MVP 的规则决策，质量评估器和 v1 决策接口均未正式实现。
+当前结论：质量统计和规则决策已接入 V1 Pipeline，正式学习式质量/决策模型尚未实现。
+
+正式实现分别实现 `common.interfaces.QualityEstimator` 与 `DecisionEngine`，输出 `QualityResult` 和 `StrategyResult`。DecisionEngine 只选择稳定的 `detector_id`，不加载检测权重；注册与资源规则见 [正式模型接入指南](../docs/model_integration_guide.md)。
 
 ### 负责人接下来要完成的事项
 

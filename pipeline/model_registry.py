@@ -1,0 +1,128 @@
+"""Load and validate model artifact metadata without loading model weights."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+import re
+from types import MappingProxyType
+from typing import Any, Mapping
+
+import yaml
+
+from common.errors import ConfigError
+
+
+_ID_PATTERN = re.compile(r"^[a-z][a-z0-9_]*$")
+_SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
+_MODULES = {"scene", "quality", "decision", "detection", "incremental", "deployment"}
+
+
+def _required_text(value: Any, field: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ConfigError(f"{field} must be a non-empty string")
+    return value.strip()
+
+
+def _relative_path(value: Any, field: str, *, model_artifact: bool = False) -> Path:
+    path = Path(_required_text(value, field))
+    if path.is_absolute() or path.drive:
+        raise ConfigError(f"{field} must be a repository-relative path")
+    if ".." in path.parts:
+        raise ConfigError(f"{field} must not escape the repository")
+    if model_artifact and tuple(path.parts[:2]) != ("artifacts", "models"):
+        raise ConfigError(f"{field} must be under artifacts/models")
+    return path
+
+
+@dataclass(frozen=True, slots=True)
+class ModelArtifact:
+    model_id: str
+    owner: str
+    module: str
+    backend: str
+    artifact_path: Path
+    dataset_version: str
+    sha256: str | None = None
+    input_size: tuple[int, int] | None = None
+    config_path: Path | None = None
+    metrics_path: Path | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ModelRegistry:
+    registry_version: str
+    models: Mapping[str, ModelArtifact]
+
+    def get(self, model_id: str) -> ModelArtifact:
+        try:
+            return self.models[model_id]
+        except KeyError as exc:
+            raise ConfigError(f"unknown model_id: {model_id}") from exc
+
+
+def _parse_model(raw: Any) -> ModelArtifact:
+    if not isinstance(raw, dict):
+        raise ConfigError("each models entry must be an object")
+    model_id = _required_text(raw.get("model_id"), "model_id")
+    if not _ID_PATTERN.fullmatch(model_id):
+        raise ConfigError("model_id must use lower snake_case")
+    module = _required_text(raw.get("module"), "module")
+    if module not in _MODULES:
+        raise ConfigError(f"unsupported module: {module}")
+
+    digest = raw.get("sha256")
+    if digest is not None and (not isinstance(digest, str) or not _SHA256_PATTERN.fullmatch(digest)):
+        raise ConfigError("sha256 must contain exactly 64 lowercase hexadecimal characters")
+
+    input_size = raw.get("input_size")
+    parsed_size = None
+    if input_size is not None:
+        if (
+            not isinstance(input_size, list)
+            or len(input_size) != 2
+            or any(isinstance(value, bool) or not isinstance(value, int) or value <= 0 for value in input_size)
+        ):
+            raise ConfigError("input_size must be [width, height] with positive integers")
+        parsed_size = (input_size[0], input_size[1])
+
+    def optional_path(field: str) -> Path | None:
+        value = raw.get(field)
+        return None if value is None else _relative_path(value, field)
+
+    return ModelArtifact(
+        model_id=model_id,
+        owner=_required_text(raw.get("owner"), "owner"),
+        module=module,
+        backend=_required_text(raw.get("backend"), "backend"),
+        artifact_path=_relative_path(raw.get("artifact_path"), "artifact_path", model_artifact=True),
+        dataset_version=_required_text(raw.get("dataset_version"), "dataset_version"),
+        sha256=digest,
+        input_size=parsed_size,
+        config_path=optional_path("config_path"),
+        metrics_path=optional_path("metrics_path"),
+    )
+
+
+def load_model_registry(path: str | Path) -> ModelRegistry:
+    """Read model metadata; model files may live outside Git and need not exist yet."""
+
+    registry_path = Path(path)
+    try:
+        raw = yaml.safe_load(registry_path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as exc:
+        raise ConfigError(f"unable to load model registry: {registry_path}") from exc
+    if not isinstance(raw, dict):
+        raise ConfigError("model registry must be an object")
+    version = _required_text(raw.get("registry_version"), "registry_version")
+    entries = raw.get("models")
+    if not isinstance(entries, list):
+        raise ConfigError("models must be an array")
+
+    models: dict[str, ModelArtifact] = {}
+    for entry in entries:
+        model = _parse_model(entry)
+        if model.model_id in models:
+            raise ConfigError(f"duplicate model_id: {model.model_id}")
+        models[model.model_id] = model
+    return ModelRegistry(version, MappingProxyType(models))

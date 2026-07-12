@@ -1,19 +1,24 @@
-"""Image-content baseline detector for integration demonstration only."""
+"""Image-content reference detector implementing Contracts v1."""
+
+from __future__ import annotations
 
 from time import perf_counter
 
 import numpy as np
 
-from common.contracts import DetectionResult, ImageInput, StrategyResult
+from common.contracts import DetectionRequest, DetectionResult, ImageInput
 
 
 class BaselineDetector:
-    def __init__(self, class_count: int) -> None:
+    """Produce one bright-region box for integration testing, not benchmark scoring."""
+
+    def __init__(self, class_count: int, detector_id: str = "baseline") -> None:
         if class_count <= 0:
             raise ValueError("class_count must be positive")
         self.class_count = class_count
+        self.detector_id = detector_id
 
-    def detect(self, item: ImageInput, strategy: StrategyResult) -> DetectionResult:
+    def detect(self, item: ImageInput, request: DetectionRequest) -> DetectionResult:
         started = perf_counter()
         gray = item.image.astype(np.float32)
         if gray.ndim == 3:
@@ -21,19 +26,25 @@ class BaselineDetector:
         threshold = gray.mean() + max(gray.std(), 1.0)
         ys, xs = np.where(gray >= threshold)
         if len(xs) < 16:
-            boxes = np.empty((0, 4), dtype=np.float32)
-            scores = np.empty((0,), dtype=np.float32)
-            labels = np.empty((0,), dtype=np.int64)
+            boxes: tuple[tuple[float, float, float, float], ...] = ()
+            scores: tuple[float, ...] = ()
+            labels: tuple[int, ...] = ()
         else:
-            boxes = np.array([[xs.min(), ys.min(), xs.max() + 1, ys.max() + 1]], dtype=np.float32)
-            contrast = float(np.clip((gray[ys, xs].mean() - gray.mean()) / 255.0, 0.05, 0.95))
-            scores = np.array([contrast], dtype=np.float32)
-            labels = np.array([0], dtype=np.int64)
+            score = float(np.clip((gray[ys, xs].mean() - gray.mean()) / 255.0, 0.05, 0.95))
+            if score < request.conf_threshold:
+                boxes, scores, labels = (), (), ()
+            else:
+                boxes = ((float(xs.min()), float(ys.min()), float(xs.max() + 1), float(ys.max() + 1)),)
+                scores = (score,)
+                labels = (0,)
         return DetectionResult(
+            frame_id=item.meta.frame_id,
+            trace_id=request.trace_id,
             boxes=boxes,
             scores=scores,
             labels=labels,
-            inference_time=perf_counter() - started,
-            model_version="baseline-0.1.0",
-            warnings=("Smoke-test detector; replace with trained YOLO/ONNX/OM backend",),
+            coordinate_format="xyxy_pixels",
+            model_version=f"{self.detector_id}_baseline_v1",
+            inference_time_ms=(perf_counter() - started) * 1000.0,
+            warnings=("reference_detector",),
         )
