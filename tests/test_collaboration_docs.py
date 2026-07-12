@@ -23,11 +23,16 @@ DOCUMENTS = [
 
 def _level_two_section(content: str, heading: str) -> str:
     marker = f"## {heading}"
-    start = content.find(marker)
-    assert start >= 0, f"missing heading: {marker}"
-    remainder = content[start + len(marker) :]
-    next_heading = remainder.find("\n## ")
-    return remainder if next_heading < 0 else remainder[:next_heading]
+    lines = content.splitlines()
+    try:
+        start = lines.index(marker)
+    except ValueError as exc:
+        raise AssertionError(f"missing heading: {marker}") from exc
+    end = next(
+        (index for index in range(start + 1, len(lines)) if lines[index].startswith("## ")),
+        len(lines),
+    )
+    return "\n".join(lines[start + 1 : end])
 
 
 def test_collaboration_documents_exist_and_have_valid_local_links():
