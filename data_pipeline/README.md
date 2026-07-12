@@ -6,7 +6,7 @@
 
 ## 模块职责
 
-审计只读原始数据、校验 YOLO 标签、以固定 seed 生成防泄漏 split、构建 YOLO 目录与 manifest、维护候选图像处理版本，并提供供场景、检测、增量学习复用的 Dataset。负责数据资源说明和下游数据交接；IR 与 SAR 在无配对证据时分开处理，不强制执行空间对齐或同步增强。
+审计只读原始数据、校验 YOLO 标签、维护冻结的 canonical split、构建 YOLO 目录与可移植 manifest、维护候选图像处理版本，并提供供场景、检测、增量学习复用的 Dataset。负责数据资源说明和下游数据交接；IR 与 SAR 在无配对证据时分开处理，不强制执行空间对齐或同步增强。
 
 ## 代码放置位置
 
@@ -21,17 +21,18 @@
 - `dataset.py`：实现 `MultiModalManifestDataset`，支持 detection/classification 两种读取模式；默认返回 `PIL.Image`，可传入 `transform`。`pil_to_chw_float32` 会执行 `/255` 并输出 CHW、float32、`[0,1]` NumPy 数组。
 - `augmentation_ir.py`、`augmentation_sar.py`：分别保存 IR/SAR 的候选处理参数，不负责修改原始数据。
 - `tools/audit_dataset.py`：审计坏图、标签、类别、bbox、尺寸和 SHA256。
+- `tools/bootstrap_local_data.py`：普通成员唯一的正式数据初始化入口；校验 canonical split 与逐样本哈希并生成本机 artifacts。
 - `tools/prepare_yolo_dataset.py`：按固定 seed 和 group-span 生成可复现 YOLO 划分。
 - `tools/make_processed_yolo_dataset.py`：实际生成候选处理数据集，只处理图像并保留标签与 split。
 - `tools/build_scene_manifest.py`、`tools/build_incremental_manifest.py`：生成下游场景识别和增量学习清单。
 
-当前结论：该模块是仓库中完成度最高的业务模块，代码、schema 和固定 split 可向同学 3、4、5 交接；当前提交的下游 manifest 仍需按下面的路径注意事项重新生成后才能用于正式训练。它不负责训练场景、检测或增量模型。
+当前结论：该模块是仓库中完成度最高的业务模块，代码、schema、`base_split_v1` 和相对路径 manifest 可向同学 3、4、5 交接。成员需持有哈希匹配的受限原始数据并运行 bootstrap；它不负责训练场景、检测或增量模型。
 
 ## MVP/reference 边界
 
 - `dataset.py`、IR/SAR 参数预设和数据类工具已经是正式数据工程 v1，不属于等待正式模型后删除的 MVP 代码。
 - raw、CLAHE、denoise、sharpen 等是候选数据版本；只有实验结果支持时才能成为推荐版本，候选本身不等于默认方案。
-- 当前提交的 `scene_manifest.csv` 与 `incremental_split_manifest.csv` 含历史 `.worktrees/mvp` 绝对路径，不能作为跨机器可移植路径；在下游正式训练前必须从当前数据资产重新生成。
+- `docs/base_split_manifest.csv` 是正式 split 身份来源，不含本地路径；scene/incremental manifest 相对于自身目录解析。
 - 本模块没有在线模型 reference，不得为了配合 Demo 在这里实现 Scene、Detector 或 Incremental 算法。
 
 **退役条件：**数据工程 v1 不整体退役。单个候选处理版本只有在参数、引用和实验记录均已迁移，且没有任何下游数据版本继续使用时，才能通过数据版本评审停止维护；原始审计、冻结 split、manifest schema 和 Dataset 始终保留。
@@ -69,10 +70,10 @@ print(sample["image_path"], sample["sensor_type"], sample["scene_label"])
 ## 如何单独运行
 
 ```powershell
-# 审计原始数据，只生成 artifacts/docs 输出。
-python -m tools.audit_dataset "D:\Documents\LH\PyTorch\plan\datasets_r1_base_train\datasets_r1_base_train"
+# 普通成员：验证原始数据并严格生成 base_split_v1，不自行选择 seed。
+python -m tools.bootstrap_local_data --source "D:\path\to\datasets_r1_base_train"
 
-# 生成可复现 YOLO 划分。
+# 数据负责人研究候选划分时才直接调用；不得冒充正式 base_split_v1。
 python -m tools.prepare_yolo_dataset --source "D:\Documents\LH\PyTorch\plan\datasets_r1_base_train\datasets_r1_base_train" --output artifacts\yolo_dataset --seed 20260705 --group-span 10
 ```
 
@@ -81,7 +82,7 @@ python -m tools.prepare_yolo_dataset --source "D:\Documents\LH\PyTorch\plan\data
 ## 测试
 
 ```powershell
-python -m pytest -q tests/test_dataset_audit.py tests/test_dataset_split.py tests/test_data_engineering_manifests.py
+python -m pytest -q tests/test_dataset_audit.py tests/test_dataset_split.py tests/test_data_engineering_manifests.py tests/test_data_bootstrap.py
 ```
 
 ## 禁止事项

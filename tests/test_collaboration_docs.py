@@ -191,3 +191,35 @@ def test_member_readmes_link_to_backlog_cards_and_statuses_are_current():
     backlog = (ROOT / "docs/issue_backlog.md").read_text(encoding="utf-8")
     assert "`W1-S1-01`" in backlog and "Contracts v1 已完成" in backlog
     assert "`W2-S1-01`" in backlog and "CPU V1 reference Pipeline 已完成" in backlog
+
+
+def test_data_docs_define_canonical_bootstrap_and_restricted_asset_boundary():
+    required = {
+        "README.md": [
+            "tools.bootstrap_local_data",
+            "base_split_v1",
+            "普通成员不得自行选择 seed",
+            "Git pull 不会分发受限图片",
+        ],
+        "data_pipeline/README.md": [
+            "tools.bootstrap_local_data",
+            "docs/base_split_manifest.csv",
+            "base_split_v1",
+        ],
+        "docs/data_engineering_handoff.md": [
+            "tools.bootstrap_local_data",
+            "540/104/106",
+            "SHA256",
+        ],
+        "docs/manifest_schema.md": [
+            "base_split_manifest.csv",
+            "相对于 manifest 文件所在目录",
+        ],
+        "docs/call_examples.md": ["tools.bootstrap_local_data"],
+        "docs/issue_backlog.md": ["base_split_v1", "canonical split"],
+    }
+
+    for name, terms in required.items():
+        content = (ROOT / name).read_text(encoding="utf-8")
+        missing = [term for term in terms if term not in content]
+        assert not missing, f"{name} missing: {missing}"

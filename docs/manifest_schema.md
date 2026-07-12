@@ -2,6 +2,22 @@
 
 本文档说明 XA-202601 数据工程模块生成的 manifest 文件结构，便于其他岗位稳定读取。
 
+路径规则：Git 跟踪的 manifest 统一使用相对路径，解析基准是**相对于 manifest 文件所在目录**。`MultiModalManifestDataset` 自动按该规则解析，同时兼容历史绝对路径。Git pull 不包含 `artifacts/` 中的受限图片，成员必须先运行 `tools.bootstrap_local_data`。
+
+## 0. docs/base_split_manifest.csv
+
+用途：冻结 `base_split_v1` 的样本身份和 train/val/test，普通成员不得重新随机划分。
+
+| 字段 | 含义 |
+| --- | --- |
+| `filename` | 唯一图像文件名，不包含目录。 |
+| `split` | 固定为 `train/val/test` 之一。 |
+| `group` | `group_span=10` 对应的防泄漏分组。 |
+| `sensor_type` | `IR` 或 `SAR`。 |
+| `scene_label` | `air/sea/urban/forest`。 |
+| `image_sha256` | 原始图片 SHA256。 |
+| `label_sha256` | 原始标签 SHA256。 |
+
 ## 1. artifacts/data_manifest.csv
 
 用途：原始数据审计清单。每一行对应一张原始图像。
@@ -25,8 +41,8 @@
 
 | 字段 | 含义 |
 | --- | --- |
-| `image_path` | YOLO 数据集中的图像路径。 |
-| `label_path` | YOLO 数据集中的标签路径。 |
+| `image_path` | 相对于该 split manifest 的 YOLO 图像路径。 |
+| `label_path` | 相对于该 split manifest 的 YOLO 标签路径。 |
 | `filename` | 图像文件名。 |
 | `split` | 数据划分，取值为 `train/val/test`。 |
 | `sensor_type` | 传感器类型，当前为 `IR` 或 `SAR`。 |
@@ -41,7 +57,7 @@
 
 | 字段 | 含义 |
 | --- | --- |
-| `image_path` | 图像路径。 |
+| `image_path` | 相对于 `docs/scene_manifest.csv` 的图像路径。 |
 | `split` | 数据划分，取值为 `train/val/test`。 |
 | `scene_label` | 场景标签，当前为 `air/sea/urban/forest`。 |
 | `sensor_type` | 传感器类型，当前为 `IR` 或 `SAR`。 |
@@ -55,8 +71,8 @@
 
 | 字段 | 含义 |
 | --- | --- |
-| `image_path` | 图像路径。 |
-| `label_path` | YOLO 标签路径。 |
+| `image_path` | 相对于该 manifest 的图像路径。 |
+| `label_path` | 相对于该 manifest 的 YOLO 标签路径。 |
 | `split` | 数据划分，取值为 `train/val/test`。 |
 | `stage` | 增量阶段，当前为 `base_train/base_val/base_test`。 |
 | `class_ids` | 该图像中出现的类别 ID，多个类别用 `|` 分隔。 |

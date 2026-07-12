@@ -34,6 +34,19 @@ IR/SAR 帧 -> Preprocessor
 
 IR 与 SAR 默认独立建模和评估；项目没有空间配准或明确配对证据时，不强行做特征融合或同步增强。
 
+## 团队本地数据初始化
+
+Git pull 不会分发受限图片，也不会包含被忽略的 `artifacts/`。每位成员拿到相同的 750 样本原始数据后，先在仓库根目录运行：
+
+```powershell
+& ".\.venv\Scripts\python.exe" -m tools.bootstrap_local_data `
+  --source "D:\path\to\datasets_r1_base_train"
+```
+
+工具读取 [标准划分](docs/base_split_manifest.csv) 和 `configs/data_split_v1.yaml`，逐样本验证 SHA256，并在本机生成固定的 `base_split_v1`：train/val/test=`540/104/106`。普通成员不得自行选择 seed；`seed=20260705` 与 `group_span=10` 只记录 canonical split 的来源，由同学 2 维护。
+
+成功后，同学 3 使用 `docs/scene_manifest.csv`，同学 4 使用 `artifacts/yolo_dataset/dataset.yaml`，同学 5 使用 `docs/incremental_split_manifest.csv`。tracked manifest 使用相对于自身文件的路径，因此仓库安装目录可以不同；若原始图像或标签哈希不一致，初始化会立即失败。
+
 ## 模块作用与当前状态
 
 仓库统一使用四种状态描述，避免把可运行代码等同于正式比赛能力：
@@ -46,7 +59,7 @@ IR 与 SAR 默认独立建模和评估；项目没有空间配准或明确配对
 | 区域 | 主要作用 | 当前状态 | 负责人 |
 | --- | --- | --- | --- |
 | `common/` | 公共 Contract、Protocol、异常和安全序列化 | **正式基础**：Contracts v1 已稳定并有契约、Schema、序列化测试 | 同学 1 |
-| `data_pipeline/` | 数据审计、固定划分、YOLO 导出、增强候选和 Dataset | **正式基础**：数据工程 v1 已完成；历史绝对路径 manifest 需重新生成 | 同学 2 |
+| `data_pipeline/` | 数据审计、固定划分、YOLO 导出、增强候选和 Dataset | **正式基础**：数据工程 v1、canonical split 和可移植 bootstrap 已完成 | 同学 2 |
 | `scene_understanding/` | 场景识别与传感器信息输出 | **reference**：当前只按元数据/文件名解析；正式四类场景模型待实现 | 同学 3 |
 | `decision/` | 图像质量评估和检测策略生成 | **reference**：统计质量与规则决策已接入；正式模型和消融待实现 | 同学 3 |
 | `detection/` | IR/SAR 检测、后处理、坐标恢复和 ONNX 交接 | **混合**：YOLO adapter/后处理是正式基础，亮区检测器是 reference，正式 IR/SAR 权重待交付 | 同学 4 |
@@ -113,7 +126,7 @@ PR2 已完成参考运行时迁移：可处理单张真实图像并输出标准 
 | 同学 5 增量学习 | `incremental/` | [incremental/README.md](incremental/README.md)、[增量 manifest](docs/incremental_split_manifest.csv) |
 | 同学 6 昇腾部署 | `deployment/` | [deployment/README.md](deployment/README.md)、[模型接入指南](docs/model_integration_guide.md) |
 
-其中 `scene_manifest.csv` 和 `incremental_split_manifest.csv` 当前仍含历史 `.worktrees/mvp` 绝对路径。字段 schema 可以先阅读，但正式训练前必须由同学 2 从当前数据资产重新生成，不能直接使用失效路径。
+`scene_manifest.csv` 和 `incremental_split_manifest.csv` 使用相对于各自 manifest 的路径。成员仍须先运行 bootstrap 生成本机 `artifacts/yolo_dataset`；仅拉取 CSV 而没有受限图片时无法读取样本。
 
 ## 第一次操作步骤
 
@@ -123,10 +136,11 @@ PR2 已完成参考运行时迁移：可处理单张真实图像并输出标准 
 2. 按“岗位阅读入口”读完公共规则和自己的模块 README；
 3. 创建 `.venv`，安装 `requirements.txt` 中的公共依赖；
 4. 运行 `python -m pytest -q`，确认公共基线正常；
-5. 在 Issue 或组内领取一个任务，确认负责人、依赖、交付物和验收标准；
-6. 从最新 `develop` 创建一个短期任务分支，只修改自己的模块、关联测试和必要文档；
-7. 本地测试通过后只暂存本任务文件，push 功能分支并创建目标为 `develop` 的 PR；
-8. 根据审核意见继续推送同一分支，检查通过并获批后再合并；`master` 只接受阶段发布 PR。
+5. 持有原始数据的成员运行 `tools.bootstrap_local_data`，确认 `base_split_v1` 初始化成功；
+6. 在 Issue 或组内领取一个任务，确认负责人、依赖、交付物和验收标准；
+7. 从最新 `develop` 创建一个短期任务分支，只修改自己的模块、关联测试和必要文档；
+8. 本地测试通过后只暂存本任务文件，push 功能分支并创建目标为 `develop` 的 PR；
+9. 根据审核意见继续推送同一分支，检查通过并获批后再合并；`master` 只接受阶段发布 PR。
 
 ## 成员从本地开发到 GitHub 合并的完整流程（Windows PowerShell）
 

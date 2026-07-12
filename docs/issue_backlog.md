@@ -38,7 +38,7 @@ DecisionEngine.plan(scene: SceneResult, quality: QualityResult) -> StrategyResul
 
 **资源与报告：**权重放在 `artifacts/models/scene/<model_id>/`，Git 提交训练配置、类别来源、数据版本、混淆矩阵、Macro-F1、按 `sensor×scene` 的指标和复现命令。正式模型登记到 `configs/model_registry.yaml`，不得登记个人电脑绝对路径。
 
-**当前任务与依赖：**先完成 `W2-S3-01` 场景分类 baseline，再完成 `W3-S3-01` Decision Model 和 `W3-S3-02` 策略消融。训练前依赖同学 2 重新生成可移植的 `scene_manifest.csv`；消融依赖同学 4 的固定检测权重和相同 test split。
+**当前任务与依赖：**先运行 `tools.bootstrap_local_data` 初始化 `base_split_v1`，再完成 `W2-S3-01` 场景分类 baseline、`W3-S3-01` Decision Model 和 `W3-S3-02` 策略消融；消融依赖同学 4 的固定检测权重和相同 test split。
 
 **验收命令：**
 
@@ -177,7 +177,7 @@ docs/onnx-export-spec
 | Issue | 负责人 | 任务 | 依赖 | 交付物 | 验收 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `W2-S1-01` | 同学 1 | CPU V1 reference Pipeline 已完成 | W1-S1-01、各模块 reference | Pipeline Controller、trace_id、结构化结果 | 单图输出标准 V1 JSON，reference 不代表正式模型指标 | 已完成 |
-| `W2-S2-01` | 同学 2 | 冻结防泄漏划分和 YOLO Dataset | W1-S2-01 | split manifest、dataset.yaml、SHA256 | train/val/test=540/104/106，group 无交叉 | 已完成 |
+| `W2-S2-01` | 同学 2 | 冻结防泄漏 canonical split 和本地 bootstrap | W1-S2-01 | `base_split_v1`、相对路径 manifest、dataset.yaml、SHA256 | 任意成员本地生成 train/val/test=540/104/106，group 无交叉 | 已完成 |
 | `W2-S3-01` | 同学 3 | 训练四类场景分类 baseline | W1-S3-01、W2-S2-01 | 模型、config、混淆矩阵、Macro-F1 | 独立 test split 评估，按 sensor×scene 报告 | 可领取 |
 | `W2-S4-01` | 同学 4 | 训练 `det_ir` baseline | W2-S2-01 | det_ir 权重、config、IR mAP 表 | IR test 指标和复现命令完整 | 可领取 |
 | `W2-S4-02` | 同学 4 | 训练 `det_sar` baseline | W2-S2-01 | det_sar 权重、config、SAR mAP 表 | SAR test 指标和复现命令完整 | 可领取 |

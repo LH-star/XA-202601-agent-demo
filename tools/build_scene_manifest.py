@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 from typing import Sequence
 
+from data_pipeline.manifest_paths import path_relative_to_manifest, resolve_manifest_path
 from tools.audit_dataset import IMAGE_SUFFIXES, parse_sensor_scene
 
 
@@ -19,11 +20,14 @@ def _rows_from_split_csv(dataset_root: Path) -> list[dict[str, str]]:
         rows = list(csv.DictReader(handle))
     output: list[dict[str, str]] = []
     for row in rows:
-        image_path = row.get("image_path", "")
-        filename = Path(image_path).stem if image_path else Path(row.get("filename", "")).stem
+        image_value = row.get("image_path", "")
+        image_path = resolve_manifest_path(image_value, manifest_path) if image_value else (
+            dataset_root / "images" / row.get("split", "") / row.get("filename", "")
+        )
+        filename = image_path.stem
         sensor, scene = parse_sensor_scene(filename)
         output.append({
-            "image_path": image_path or str(dataset_root / "images" / row.get("split", "") / row.get("filename", "")),
+            "image_path": str(image_path),
             "split": row.get("split", ""),
             "scene_label": row.get("scene_label") or scene,
             "sensor_type": row.get("sensor_type") or sensor.upper(),
@@ -39,11 +43,14 @@ def _rows_from_split_json(dataset_root: Path) -> list[dict[str, str]]:
     output: list[dict[str, str]] = []
     for split, entries in manifest.get("splits", {}).items():
         for entry in entries:
-            image_path = entry.get("image_path", "")
-            stem = entry.get("stem") or Path(image_path).stem
+            image_value = entry.get("image_path", "")
+            image_path = resolve_manifest_path(image_value, manifest_path) if image_value else (
+                dataset_root / "images" / split / f"{entry.get('stem', '')}.png"
+            )
+            stem = entry.get("stem") or image_path.stem
             sensor, scene = parse_sensor_scene(stem)
             output.append({
-                "image_path": image_path or str(dataset_root / "images" / split / f"{stem}.png"),
+                "image_path": str(image_path),
                 "split": split,
                 "scene_label": entry.get("scene") or scene,
                 "sensor_type": (entry.get("sensor") or sensor).upper(),
@@ -71,10 +78,11 @@ def _rows_from_tree(dataset_root: Path) -> list[dict[str, str]]:
 def build_scene_manifest(input_root: str | Path, output_path: str | Path, process_version: str) -> list[dict[str, str]]:
     dataset_root = Path(input_root).resolve()
     rows = _rows_from_split_csv(dataset_root) or _rows_from_split_json(dataset_root) or _rows_from_tree(dataset_root)
+    output = Path(output_path).resolve()
     for row in rows:
+        row["image_path"] = path_relative_to_manifest(row["image_path"], output)
         row["process_version"] = process_version
 
-    output = Path(output_path)
     output.parent.mkdir(parents=True, exist_ok=True)
     fieldnames = ["image_path", "split", "scene_label", "sensor_type", "process_version"]
     with output.open("w", newline="", encoding="utf-8") as handle:
