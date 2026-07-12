@@ -8,7 +8,7 @@ Contracts v1 的实施分三步：
 
 1. PR1 新增 `common/contracts_v1.py`、`common/interfaces.py`、序列化规则、11 个 JSON Schema 和契约测试。
 2. PR2 已将 Pipeline、baseline、YOLO adapter、候选选择和 Demo 迁移到 v1；`common/contracts.py` 已删除 legacy dataclass 并稳定重新导出 Contracts v1。
-3. PR3 增加配置、模型注册、CPU backend、CI 与自动门禁。
+3. PR3 规划包括正式模型注册、CPU/设备 backend、CI 和自动门禁。当前模型注册基础已存在；正式 backend 与 GitHub Actions 尚未实现，不得把规划写成完成状态。
 
 业务代码在 PR2 之后只能使用：
 
@@ -175,32 +175,120 @@ ImageInput -> SceneAnalyzer -> QualityEstimator -> DecisionEngine
 -> IncrementalSelector -> DeploymentTimingResult -> PipelineResult
 ```
 
-## 4. 系统架构与集成
+## 4. 文档职责与契约真源
 
-**负责目录**：`common/`、`pipeline/`、公共配置和集成测试。
+本项目不把全部说明堆进一份 README。成员先从根 README 入门，再按任务进入详细契约和模块文档：
+
+| 位置 | 唯一职责 |
+| --- | --- |
+| `README.md` | 第一次上手、模块速查、公共命令和 Git/PR 流程 |
+| `docs/module_contracts.md` | 跨模块调用、输入输出、错误、资源交付和验收契约 |
+| `docs/model_integration_guide.md` | 正式模型代码、权重、注册表和 `PipelineComponents` 装配 |
+| `docs/issue_backlog.md` | 唯一任务状态、依赖和领取入口 |
+| 各模块 `README.md` | 模块内部文件、专项命令、reference 边界和退役条件 |
+| `common/contracts_v1.py` | Python 数据 Contract 的版本定义真源 |
+| `common/interfaces.py` | 可替换业务行为的 Python Protocol 真源 |
+| `schemas/*.schema.json` | 跨进程或落盘 JSON 的机器校验真源 |
+
+Markdown 用于解释如何使用，不得重新创造字段；业务代码统一从 `common.contracts` 导入稳定类型。Contract 字段变更先修改版本定义、Schema 和契约测试，再同步本文档与调用方。
+
+## 5. 同学 1：系统架构与集成
+
+**代码目录**：`common/`、`pipeline/`、公共配置、根文档和集成测试。
+
+### 模块定位
+
+同学 1 维护跨模块边界和在线编排，把各岗位提交的实现装配成可追踪的 `PipelineResult`，但不代替其他岗位训练模型。
 
 ### 负责
 
-- 维护公共契约、配置、随机种子、日志和模型版本规则；
-- 编排在线 Pipeline，生成 trace_id、阶段耗时、warning 和 fallback 记录；
-- 维护契约测试、集成测试与发布验收入口；
-- 维护 Router、实际预处理调用和 fallback 记录的集成测试。
+- 维护公共 Contract、Protocol、Schema、错误、序列化和版本规则；
+- 维护 `PipelineComponents`、Router、单帧 Pipeline、trace、计时和 fallback；
+- 审核模型注册记录，并把正式实现接入独立装配入口；
+- 维护契约测试、集成测试和发布验收入口。
 
 ### 不负责
 
 - 不训练场景、检测或增量学习模型；
-- 不修改数据标签和 split；
-- 不实现设备后端内部算法。
+- 不修改数据标签、classes 和 canonical split；
+- 不伪造设备 backend、板端延迟或比赛指标。
 
-## 5. 数据审计与数据工程
+### 调用关系
 
-**负责目录**：`data_pipeline/`、数据类 `tools/` 和数据文档。
+CLI 或上层应用创建 `ImageInput` 并调用 Pipeline。Pipeline 依次调用 Preprocessor、SceneAnalyzer、QualityEstimator、DecisionEngine、DetectorRouter、Detector 和 IncrementalSelector，最后返回一个结构化结果。正式组件由各岗位实现并通过 `PipelineComponents` 注入。
+
+### Protocol / 方法签名
+
+```python
+build_pipeline(components: PipelineComponents) -> V1Pipeline
+V1Pipeline.run(item: ImageInput, trace_id: str | None = None) -> PipelineResult
+DetectorRouter.resolve(detector_id: str) -> Detector
+```
+
+Router 只消费 `detector_id`，不得重新解释完整 `StrategyResult`。Detector 只消费 `ImageInput` 和 `DetectionRequest`。
+
+### 输入
+
+- 一帧带 `FrameMeta` 的 `ImageInput`；
+- 已实现公共 Protocol 的组件对象；
+- 与注册表一致的 detector ID、backend 和模型版本。
+
+### 输出
+
+- `PipelineResult`，包含 scene、quality、strategy、detections、incremental selection 和 timing；
+- `requested_detector_id`、`resolved_detector_id`、`fallback_used`、`fallback_reason`；
+- 可由 `common.serialization.dumps_json()` 安全输出的标准 JSON。
+
+### 最小调用示例
+
+```python
+from pipeline.factory import build_pipeline
+
+pipeline = build_pipeline(components)
+result = pipeline.run(item)
+```
+
+`components` 必须由已登记组件构造；完整装配示例见 [正式模型接入指南](model_integration_guide.md)。
+
+### 资源交付
+
+- 公共 Contract/Protocol 与 Schema 变更记录；
+- `configs/model_registry.yaml` 的已审核条目；
+- Pipeline 配置、集成测试、最终 JSON 样例和运行命令；
+- 不提交其他岗位的大权重或私有 tensor 输出。
+
+### 错误与 fallback
+
+- 输入缺失或坏图抛出 `InputError`，不进入模型链路；
+- Router 解析失败时由 Pipeline 明确请求默认 Detector 并记录 requested/resolved；
+- 可恢复 backend 错误只能触发有记录的 fallback，不能静默替换；
+- 非有限浮点在 Contract 或 `allow_nan=False` 序列化阶段被拒绝。
+
+### 当前状态与正式替换
+
+Contracts v1、Router、factory、模型注册基础和 reference Pipeline 已完成。默认 Scene、Quality、Decision、Detector 与 Selector 仍包含 reference；正式实现完成资源登记和集成测试后通过 `PipelineComponents` 替换，不修改 `pipeline/v1_controller.py` 的公共编排语义。GitHub Actions 尚未实现。
+
+### 验收命令
+
+```powershell
+python -m pytest -q tests/test_contracts_v1.py tests/test_pipeline_v1.py tests/test_pipeline_factory.py
+python -m tools.run_pipeline_v1 --image "D:\path\to\one_image.png"
+```
+
+## 6. 同学 2：数据审计与数据工程
+
+**代码目录**：`data_pipeline/`、数据类 `tools/`、数据资源文档和数据工程测试。
+
+### 模块定位
+
+同学 2 维护全项目的数据真源和可复现划分，把受限原始数据转换为各岗位可读取、可追踪且不泄漏的本地数据资产。
 
 ### 负责
 
 - 原始数据只读审计、标注校验、SHA256 和尺寸统计；
-- 固定 seed 的防泄漏划分、YOLO 标准目录和 manifest；
-- IR/SAR 独立候选处理、公共 Dataset、场景和增量 manifest。
+- 维护冻结的 `base_split_v1`、YOLO 标准目录和相对路径 manifest；
+- IR/SAR 独立候选处理、公共 Dataset、场景和增量清单；
+- 校验每位成员使用同一原始样本和同一 train/val/test 分配。
 
 ### 不负责
 
@@ -209,9 +297,81 @@ ImageInput -> SceneAnalyzer -> QualityEstimator -> DecisionEngine
 - 不做无证据同步增强或虚构监督标签；
 - 不修改原始数据。
 
-## 6. 场景认知、质量评估与任务决策
+### 调用关系
 
-**负责目录**：`scene_understanding/`、`decision/`。
+受限原始数据是上游；同学 3 读取 `scene_manifest.csv`，同学 4 读取本机 `dataset.yaml`，同学 5 读取 `incremental_split_manifest.csv`。在线需要预处理时，Pipeline 通过 `Preprocessor` 调用符合身份约束的实现。
+
+### Protocol / 方法签名
+
+```python
+Preprocessor.process(item: ImageInput, ops: tuple[str, ...]) -> ImageInput
+MultiModalManifestDataset(manifest_path, mode, transform=None)
+```
+
+`MultiModalManifestDataset` 不是在线 Protocol，而是离线公共读取层；`mode` 支持 `detection` 和 `classification`。
+
+### 输入
+
+- 受限原始 IR/SAR 图像、YOLO 标签和 `classes.txt`；
+- `configs/data_split_v1.yaml` 与 `docs/base_split_manifest.csv`；
+- 可选、独立的 IR/SAR 图像处理模式。
+
+### 输出
+
+- `artifacts/data_manifest.csv` 和审计报告；
+- 本机 `artifacts/yolo_dataset/`、`dataset.yaml`、split manifest；
+- `docs/scene_manifest.csv`、`docs/incremental_split_manifest.csv`；
+- Dataset 样本字典、图像数组和检测/分类目标。
+
+### 最小调用示例
+
+```python
+from data_pipeline.dataset import MultiModalManifestDataset
+
+dataset = MultiModalManifestDataset(
+    "docs/scene_manifest.csv",
+    mode="classification",
+)
+sample = dataset[0]
+```
+
+普通成员初始化固定数据：
+
+```powershell
+python -m tools.bootstrap_local_data --source "D:\path\to\datasets_r1_base_train"
+```
+
+### 资源交付
+
+- canonical manifest、数据配置、classes、字段说明和 SHA256；
+- 处理版本、增强参数、excluded 样本与标签哈希检查；
+- 本机生成大数据集不提交 Git，仓库只提交可移植配置和清单。
+
+### 错误与 fallback
+
+- 坏图、缺标签、哈希变化、样本缺失或额外样本立即失败；
+- 普通成员不得通过修改 seed 绕过 canonical split；
+- 未确认 IR/SAR 配对时不做同步增强；
+- Preprocessor 不得改变 frame_id、来源路径、split 或 sensor_type，resize 后检测框必须恢复到原图坐标。
+
+### 当前状态与正式替换
+
+数据审计、750 样本 canonical split、相对路径 manifest、bootstrap、YOLO 导出和公共 Dataset 属于正式基础。raw 是默认基准；denoise 是候选；CLAHE 和 sharpen 只保留实验记录。后续增强版本不得覆盖 raw，也不得改变标签。
+
+### 验收命令
+
+```powershell
+python -m pytest -q tests/test_dataset_audit.py tests/test_dataset_split.py tests/test_data_bootstrap.py tests/test_data_engineering_manifests.py
+python -m tools.bootstrap_local_data --source "D:\path\to\datasets_r1_base_train"
+```
+
+## 7. 同学 3：场景认知、质量评估与任务决策
+
+**代码目录**：`scene_understanding/`、`decision/`、对应测试和实验报告。
+
+### 模块定位
+
+同学 3 负责把单帧图像转换为场景、质量和检测策略，不直接执行检测。场景和质量结果是决策输入，策略只请求 detector ID、预处理操作和检测参数。
 
 ### 负责
 
@@ -227,9 +387,72 @@ ImageInput -> SceneAnalyzer -> QualityEstimator -> DecisionEngine
 - 不创建无标注依据的天气类别；
 - 不实现增量训练或部署 backend。
 
-## 7. 目标检测与 mAP
+### 调用关系
 
-**负责目录**：`detection/` 和检测训练、评估、可视化工具。
+在线 Pipeline 调用 SceneAnalyzer 和 QualityEstimator，再把两者结果交给 DecisionEngine。DecisionEngine 输出的 `detector_id` 由 Pipeline 传给 Router；同学 3 不直接导入或实例化同学 4 的具体 Detector。
+
+### Protocol / 方法签名
+
+```python
+SceneAnalyzer.analyze(item: ImageInput, trace_id: str) -> SceneResult
+QualityEstimator.assess(item: ImageInput, trace_id: str) -> QualityResult
+DecisionEngine.plan(scene: SceneResult, quality: QualityResult) -> StrategyResult
+```
+
+### 输入
+
+- `ImageInput` 及其不可变身份信息；
+- SceneAnalyzer 与 QualityEstimator 使用相同 `trace_id`；
+- DecisionEngine 只消费 `SceneResult` 和 `QualityResult`。
+
+### 输出
+
+- `SceneResult`：scene、sensor、confidence、model version；
+- `QualityResult`：blur/contrast/noise/brightness 与 quality level；
+- `StrategyResult`：detector ID、有序 preprocess ops、input size、conf/NMS 阈值。
+
+### 最小调用示例
+
+```python
+scene = scene_analyzer.analyze(item, trace_id)
+quality = quality_estimator.assess(item, trace_id)
+strategy = decision_engine.plan(scene, quality)
+```
+
+三个结果的 frame_id 和 trace_id 必须与当前帧一致。
+
+### 资源交付
+
+- 场景/质量/决策代码、配置和单元测试；
+- 场景模型权重共享位置、SHA256、`base_split_v1`、Macro-F1 和混淆矩阵；
+- 固定策略与决策策略使用同一检测权重、同一 test split 的消融结果。
+
+### 错误与 fallback
+
+- 无法确定场景时返回 `unknown` 和稳定 warning code，不虚构类别；
+- 决策未知时可以明确请求 `baseline`，这属于决策回退；
+- Router 的实际降级由 Pipeline 记录，DecisionEngine 不伪造 resolved detector；
+- 阈值和 confidence 必须有限且处于 Contract 允许范围。
+
+### 当前状态与正式替换
+
+`BaselineSceneAnalyzer`、`BasicQualityEstimator` 和 `RuleBasedPlanner` 是 reference：分别依赖元数据/文件名、图像统计和规则，不代表正式四类分类精度或学习式决策。正式实现完成固定 test 评估、资源登记和集成测试后替换 factory 装配中的对应组件。
+
+晴天、雾天、雨天、遮挡和干扰没有真实监督依据，不得写成 scene 标签或模型已完成能力。
+
+### 验收命令
+
+```powershell
+python -m pytest -q tests/test_interfaces.py tests/test_pipeline_v1.py -k "scene or quality or strategy"
+```
+
+## 8. 同学 4：目标检测与 mAP
+
+**代码目录**：`detection/`、检测训练/评估/可视化工具和检测报告。
+
+### 模块定位
+
+同学 4 维护可被 Router 选择的检测实现，把图像和精简请求转换为原图像素坐标的结构化检测结果，并向部署岗位交付可追踪的 ONNX。
 
 ### 负责
 
@@ -245,9 +468,75 @@ ImageInput -> SceneAnalyzer -> QualityEstimator -> DecisionEngine
 - 不计算增量 New-mAP/KRR；
 - 不宣称未实测设备指标。
 
-## 8. 增量学习
+### 调用关系
 
-**负责目录**：`incremental/`。
+DecisionEngine 只产生 `detector_id`；Pipeline 让 Router 解析具体 Detector，并调用 `detect()`。`DetectionResult` 返回 Pipeline 和 IncrementalSelector；ONNX 与输入输出说明交给同学 6。
+
+### Protocol / 方法签名
+
+```python
+Detector.detect(item: ImageInput, request: DetectionRequest) -> DetectionResult
+```
+
+每个实现还必须提供稳定的只读 `detector_id`。Detector 不接收完整 `StrategyResult`，也不负责解释 preprocess ops 或 fusion mode。
+
+### 输入
+
+- 已按策略完成预处理的 `ImageInput`；
+- `DetectionRequest` 中的 input size、confidence 和 NMS 阈值；
+- 从 classes 或数据配置读取的类别顺序。
+
+### 输出
+
+- `DetectionResult.boxes`：原图 `xyxy_pixels`；
+- 与 boxes 等长的 scores 和 labels；
+- model version、inference time 和稳定 warning code；
+- 合法的空检测结果，而不是 `None` 或后端私有对象。
+
+### 最小调用示例
+
+```python
+from common.interfaces import Detector
+
+def run_detector(
+    detector: Detector,
+    item: ImageInput,
+    request: DetectionRequest,
+) -> DetectionResult:
+    return detector.detect(item, request)
+```
+
+### 资源交付
+
+- `det_ir`、`det_sar` 及可靠默认 Detector 的代码、配置和权重登记；
+- 权重共享位置、SHA256、`base_split_v1`、sensor 子集、mAP50 和 mAP50-95；
+- ONNX、opset、输入名/shape/dtype、输出语义和导出命令；
+- raw 与候选预处理必须使用同一 split 和同一评估口径。
+
+### 错误与 fallback
+
+- 无目标是正常空结果并可附 `empty_detection` warning；
+- resize/letterbox 后必须恢复到 `FrameMeta` 原图坐标；
+- 后端可恢复失败抛出公共可恢复异常，由 Pipeline 决定 fallback；
+- Detector 不静默改用另一权重，也不修改 `requested_detector_id`。
+
+### 当前状态与正式替换
+
+`YoloDetector` adapter 和 `postprocess.py` 是正式基础；`baseline.py` 的亮区检测器只是 smoke reference。当前 reference Pipeline 用同类算法模拟 `baseline`、`det_ir`、`det_sar`，不代表三套正式权重已完成。正式模型通过固定 test 指标、坐标恢复测试、资源登记和 Router 集成后替换。
+
+### 验收命令
+
+```powershell
+python -m pytest -q tests/test_yolo_backend.py tests/test_pipeline_v1.py -k "detect or rout or fallback"
+```
+
+## 9. 同学 5：增量学习
+
+**代码目录**：`incremental/`、增量训练/评估工具、模型版本记录和专项报告。
+
+### 模块定位
+
+同学 5 同时维护在线候选选择和离线增量评估，但两者是不同边界：在线只选样本，离线才训练、比较并决定候选模型是否晋级。
 
 ### 负责
 
@@ -263,9 +552,78 @@ ImageInput -> SceneAnalyzer -> QualityEstimator -> DecisionEngine
 - 不实现设备 backend；
 - 不把在线 SelectionResult 当作训练评估结果。
 
-## 9. 部署与性能测试
+### 调用关系
 
-**负责目录**：`deployment/`。
+在线 Pipeline 将 `ImageInput` 和 `DetectionResult` 交给 IncrementalSelector。离线流程从 incremental manifest、基础模型和候选模型开始，调用 IncrementalEvaluator 并把晋级结果交给模型注册/同学 1；在线 Pipeline 不调用 Evaluator。
+
+### Protocol / 方法签名
+
+```python
+IncrementalSelector.select(
+    item: ImageInput,
+    detections: DetectionResult,
+) -> IncrementalSelectionResult
+
+IncrementalEvaluator.evaluate(
+    base_model_version: str,
+    candidate_model_version: str,
+    stage: str,
+) -> IncrementalEvaluationResult
+```
+
+### 输入
+
+- 在线：当前帧、检测结果和可解释的不确定性规则；
+- 离线：基础/候选模型版本、stage、固定 base/增量数据和评估配置；
+- 不自动读取或确认人工标签。
+
+### 输出
+
+- 在线 `IncrementalSelectionResult`：selected、reason、uncertainty、selector version；
+- 离线 `IncrementalEvaluationResult`：old mAP before/after、KRR、New-mAP、更新时间、是否晋级和拒绝原因。
+
+### 最小调用示例
+
+```python
+selection = selector.select(item, detections)
+
+evaluation = evaluator.evaluate(
+    base_model_version="det_ir_v1",
+    candidate_model_version="det_ir_incremental_r1",
+    stage="incremental_round_1",
+)
+```
+
+### 资源交付
+
+- stage 协议、Replay buffer、训练配置和随机种子；
+- Replay-only、Replay + KD、可选 EWC 的可复现对比；
+- 每轮基础/候选模型 ID、权重 SHA256、数据版本、New-mAP、KRR 和晋级理由。
+
+### 错误与 fallback
+
+- 选样失败不能阻塞当帧检测，可返回未选择结果和 warning；
+- 候选数据缺标签时只进入待标注池，不得自动当作真值训练；
+- 离线评估不达标时 `promoted=false`，稳定模型版本保持不变；
+- 在线 SelectionResult 不能替代离线 EvaluationResult。
+
+### 当前状态与正式替换
+
+`IncrementalEvaluationResult` 的结果 Contract 和公共 Protocol 已定义；在线 metadata Selector 是 reference，正式 Evaluator 尚未实现，Replay/KD/EWC、New-mAP 和 KRR 报告尚未交付。正式 Selector 接入后可以替换默认 metadata buffer；离线 Evaluator 不进入逐帧 Pipeline。
+
+### 验收命令
+
+```powershell
+python -m pytest -q tests/test_interfaces.py tests/test_contracts_v1.py tests/test_pipeline_v1.py -k incremental
+```
+
+## 10. 同学 6：部署与性能测试
+
+**代码目录**：`deployment/`、ONNX/OM 转换工具、板端程序、benchmark 和性能报告。
+
+### 模块定位
+
+同学 6 把同学 3/4 的已登记模型转换成可运行 backend，并将后端私有输入输出适配回现有 Contract；部署不重新定义场景、决策或检测业务语义。
 
 ### 负责
 
@@ -279,7 +637,67 @@ ImageInput -> SceneAnalyzer -> QualityEstimator -> DecisionEngine
 - 不修改场景、决策、检测算法、标签或 split；
 - 没有设备时不报告真实板端 FPS。
 
-## 10. 调用关系
+### 调用关系
+
+上游是已登记的场景/检测权重、ONNX/OM、配置和测试输入。部署 backend 位于具体 SceneAnalyzer 或 Detector adapter 内部，输出仍为 `SceneResult` 或 `DetectionResult`；单帧耗时由 Pipeline 汇总，离线 benchmark 提供给同学 1 和比赛报告。
+
+### Protocol / 方法签名
+
+当前没有冻结统一的公开 DeploymentBackend Protocol。ONNX/OM backend 必须实现其所属业务 Protocol，例如：
+
+```python
+Detector.detect(item: ImageInput, request: DetectionRequest) -> DetectionResult
+```
+
+如确需统一 backend Protocol，必须单独提交 Contracts PR，并同步实现、Schema、测试和调用方，不能在部署目录私自冻结。
+
+### 输入
+
+- 已登记 ONNX/OM、SHA256、opset、输入名、shape、dtype 和预处理说明；
+- 固定测试样本、warmup/measured runs、设备与软件版本；
+- 对应业务 `ImageInput` 与请求 Contract。
+
+### 输出
+
+- 适配后的 `SceneResult`、`DetectionResult` 等现有业务 Contract；
+- 单帧 `DeploymentTimingResult`；
+- 多轮 `DeploymentBenchmarkResult`，包含 avg/p95 latency 和 end-to-end FPS；
+- ONNX/OM 转换记录、设备信息和可复现命令。
+
+### 最小调用示例
+
+```python
+result = detector_backend.detect(item, request)
+assert isinstance(result, DetectionResult)
+```
+
+后端原始 tensor、ACL buffer 或 Ultralytics Result 不得越过 adapter 进入 Pipeline。
+
+### 资源交付
+
+- ONNX 输入输出规范、导出/检查命令和 SHA256；
+- ATC 命令、SoC 版本、CANN/ACL 版本、OM 哈希；
+- CPU 与 Ascend 分开的 benchmark JSON/CSV、warmup/measured runs 和设备说明；
+- 板端启动步骤、日志、演示视频和已知限制。
+
+### 错误与 fallback
+
+- backend 不可用时允许明确降级 CPU 或 mock，并记录 backend 和 warning；
+- fallback 结果不得标记成 Ascend 实测；
+- shape/dtype/输出数量不匹配必须失败，不静默截断；
+- 单帧 timing 与多轮 benchmark 不能混用统计口径。
+
+### 当前状态与正式替换
+
+当前只有 Contract、Schema、README 和任务规划，没有真实 Ascend 实测；任何 FPS 或延迟必须标注 backend、设备、warmup 和 measured runs。CPU/ONNX Runtime、OM/ACL 和 310B 结果仍待同学 6 交付，完成后通过对应 SceneAnalyzer/Detector adapter 接入。
+
+### 验收命令
+
+```powershell
+python -m pytest -q tests/test_contracts_v1.py tests/test_json_schemas.py -k deployment
+```
+
+## 11. 在线与离线调用关系
 
 ```text
 Data Engineering -> FrameMeta / Dataset / Manifests
@@ -296,7 +714,18 @@ Deployment backend -> Timing / Benchmark results
 
 在线 Pipeline 只编排 `Preprocessor`、`SceneAnalyzer`、`QualityEstimator`、`DecisionEngine`、`DetectorRouter`、`Detector` 与 `IncrementalSelector`。`IncrementalEvaluator` 是离线训练/晋级流程，不得由在线 Pipeline 调用。
 
-## 11. fallback 规则
+离线数据和模型晋级链路为：
+
+```text
+受限原始数据 -> audit -> canonical base_split_v1 -> 本机 YOLO/manifest
+-> 各岗位训练与固定 test 评估 -> 模型资源登记
+-> 候选增量训练 -> IncrementalEvaluator -> promoted/rejected
+-> 已验收模型进入 PipelineComponents 或部署导出
+```
+
+Dataset 和 manifest 只用于离线读取与追踪，不进入在线 `PipelineResult`；训练标签不得在单帧在线推理中读取。
+
+## 12. 统一错误、warning 与 fallback
 
 - 输入文件不存在或坏图：抛出 InputError，不进入模型链路；
 - 模型可恢复错误：Pipeline 记录 warning 后请求 default detector；
@@ -305,3 +734,47 @@ Deployment backend -> Timing / Benchmark results
 - 候选增量模型不达标：`promoted=false`，稳定模型版本不变；
 - backend 不可用：允许明确 CPU 或 mock fallback，禁止伪造 Ascend 指标；
 - 所有在线 fallback 必须保持同一 frame_id 和 trace_id。
+
+warning 是程序可聚合的稳定 code，不是自然语言日志。每项必须是唯一、非空的小写 snake_case，数组保持产生顺序。模块只报告自己发现的问题；Pipeline 汇总 warning 并记录跨模块 fallback。
+
+| 失败位置 | 负责处理者 | 对外结果 |
+| --- | --- | --- |
+| 数据哈希、标签或 canonical split 不一致 | 数据工具立即失败 | 不生成部分数据集，不自动换 seed |
+| Scene/Quality 无法确定 | 对应分析器 | 合法 `unknown`/质量结果与 warning |
+| Strategy 无匹配规则 | DecisionEngine | 明确请求 baseline，并标记决策回退 |
+| detector ID 不存在 | Pipeline + Router | requested/resolved、fallback reason |
+| Detector 可恢复后端失败 | Pipeline | 请求默认 Detector 或返回明确失败 |
+| 增量候选不达标 | IncrementalEvaluator | `promoted=false`，稳定版本不变 |
+| 设备 backend 不可用 | 部署 adapter + Pipeline | 明确 CPU/mock backend，不伪造 Ascend |
+
+## 13. 正式模型与资源交付契约
+
+正式模型必须先完成资源登记，再进入集成。完整格式和装配示例见 [正式模型接入指南](model_integration_guide.md)，注册文件参照 `configs/model_registry.example.yaml`。
+
+| 字段 | 约束 |
+| --- | --- |
+| `model_id` | 稳定、唯一、小写 snake_case，并与 Router/注册表 ID 对齐 |
+| `owner` | 明确岗位负责人 |
+| `module` | `scene/quality/decision/detection/incremental/deployment` 等实际归属 |
+| `backend` | `pytorch/onnxruntime/ascend_om` 等真实后端，不写营销名称 |
+| `artifact_path` | `artifacts/models/` 下的仓库相对路径 |
+| `sha256` | 权重确定后的 64 位小写摘要 |
+| `input_size` | `[width, height]`；无固定尺寸时省略 |
+| `dataset_version` | 训练/评估使用的冻结数据和 split 版本 |
+| `config_path` | 可提交的训练、推理或导出配置 |
+| `metrics_path` | 可提交的 JSON/CSV 指标、子集和评估口径 |
+
+此外必须提供版本号、复现命令、依赖/设备、正常结果、空结果和可恢复失败测试。Git 只提交小型配置、哈希和指标，不提交原始数据、大权重、`artifacts/`、`runs/` 或设备缓存。
+
+## 14. 模块验收矩阵
+
+| 岗位 | 详细 README | 公共接口/入口 | 必交内容 | 最小验收 |
+| --- | --- | --- | --- | --- |
+| 同学 1 | [pipeline/README.md](../pipeline/README.md) | Contracts、factory、V1 Pipeline、Router | 契约/Schema、注册、集成测试、最终 JSON | `python -m pytest -q tests/test_contracts_v1.py tests/test_pipeline_v1.py tests/test_pipeline_factory.py` |
+| 同学 2 | [data_pipeline/README.md](../data_pipeline/README.md) | Dataset、Preprocessor、bootstrap | audit、`base_split_v1`、manifest、字段和增强报告 | `python -m pytest -q tests/test_dataset_audit.py tests/test_dataset_split.py tests/test_data_bootstrap.py` |
+| 同学 3 | [scene README](../scene_understanding/README.md)、[decision README](../decision/README.md) | SceneAnalyzer、QualityEstimator、DecisionEngine | 模型/配置/指标、Strategy 和消融 | `python -m pytest -q tests/test_interfaces.py tests/test_pipeline_v1.py -k "scene or quality or strategy"` |
+| 同学 4 | [detection/README.md](../detection/README.md) | Detector、YOLO adapter | `det_ir/det_sar`、mAP、坐标恢复、ONNX | `python -m pytest -q tests/test_yolo_backend.py` |
+| 同学 5 | [incremental/README.md](../incremental/README.md) | IncrementalSelector、IncrementalEvaluator | stage、Replay/KD、New-mAP/KRR 和晋级记录 | `python -m pytest -q tests/test_interfaces.py tests/test_contracts_v1.py -k incremental` |
+| 同学 6 | [deployment/README.md](../deployment/README.md) | 业务 adapter、Timing/Benchmark Contract | ONNX/OM、环境、benchmark、板端步骤 | `python -m pytest -q tests/test_contracts_v1.py tests/test_json_schemas.py -k deployment` |
+
+每个岗位还必须满足 [任务清单](issue_backlog.md) 中对应交付卡。模块 README 说明内部实现，本文档冻结跨模块边界；两者冲突时先以 Python Contract/Protocol 和 Schema 为真源，再由同学 1 组织契约 PR 修正文档。
