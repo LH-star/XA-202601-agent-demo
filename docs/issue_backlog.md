@@ -1,6 +1,6 @@
 # XA-202601 第 1–4 周可领取任务清单
 
-本文档把六人分工拆成可独立领取、可验收、可通过 PR 合入 `develop` 的任务。每个任务对应一个短生命周期分支和一个 PR。字段、Protocol 和迁移规则只以 [模块契约](module_contracts.md) 为准，本清单不重复定义接口。
+本文档把六人分工拆成可独立领取、可验收、可通过 PR 合入 `develop` 的任务。它是项目的**唯一任务领取与进度登记入口**，每个任务对应一个短生命周期分支和一个 PR。字段、Protocol 和迁移规则只以 [模块契约](module_contracts.md) 为准，模型资源与装配方式只以 [正式模型接入指南](model_integration_guide.md) 为准；本清单引用接口，不另建一套 Contract。
 
 ## 1. 领取规则
 
@@ -18,13 +18,141 @@
 - `可领取`：尚未开始或没有完整交付；
 - `依赖阻塞`：等待明确上游产物，但可以先实现契约 Mock。
 
-## 2. 第 1 周：冻结接口、数据清单和最小 baseline
+## 2. 同学 3–6 岗位接口与验收卡
+
+以下任务卡用于领取任务和提交 PR。模块 README 说明代码用途，本节记录当前任务、验收命令和交付状态；任务状态只在本文件维护。
+
+### 同学 3：场景认知与决策交付卡
+
+**代码边界：**正式实现写入 `scene_understanding/` 和 `decision/`，测试写入 `tests/test_scene_model.py`、`tests/test_decision_model.py` 等对应文件。不得修改 `common/` 中的公共类型、`pipeline/v1_controller.py`、数据 split 或检测器实现。
+
+**必须实现的接口：**
+
+```python
+SceneAnalyzer.analyze(item: ImageInput, trace_id: str) -> SceneResult
+QualityEstimator.assess(item: ImageInput, trace_id: str) -> QualityResult
+DecisionEngine.plan(scene: SceneResult, quality: QualityResult) -> StrategyResult
+```
+
+**输入输出限制：**`SceneResult.scene_label` 只能是 `air / sea / urban / forest / unknown`，`sensor_type` 只能是 `IR / SAR / unknown`；晴天、雾天、雨天、遮挡和干扰不能伪装成监督标签。质量分数必须是 `[0, 1]` 内有限值。`StrategyResult.detector_id` 只是请求值，Decision 不解析 Router，也不运行检测器；所有在线结果必须保持同一 `frame_id` 和 `trace_id`。
+
+**资源与报告：**权重放在 `artifacts/models/scene/<model_id>/`，Git 提交训练配置、类别来源、数据版本、混淆矩阵、Macro-F1、按 `sensor×scene` 的指标和复现命令。正式模型登记到 `configs/model_registry.yaml`，不得登记个人电脑绝对路径。
+
+**当前任务与依赖：**先完成 `W2-S3-01` 场景分类 baseline，再完成 `W3-S3-01` Decision Model 和 `W3-S3-02` 策略消融。训练前依赖同学 2 重新生成可移植的 `scene_manifest.csv`；消融依赖同学 4 的固定检测权重和相同 test split。
+
+**验收命令：**
+
+```powershell
+python -m pytest -q tests/test_scene_model.py tests/test_decision_model.py tests/test_pipeline_factory.py
+python -m pytest -q
+```
+
+验收必须覆盖合法四类场景、`unknown`、IR/SAR、有限置信度、合法策略、非法输出拒绝和同一组件通过 `PipelineComponents` 注入后的单图运行。
+
+**PR 必交：**实现代码、测试、训练/推理配置、指标摘要、模型注册条目示例、复现命令、模块 README 状态更新；PR 中写明模型文件共享位置、SHA256、数据版本和仍未完成事项，不提交大权重。
+
+**同学 1 集成：**交付实现类的导入路径、构造参数、`model_id/model_version`、依赖版本和最小实例化示例。同学 1 只在正式装配入口替换 `scene_analyzer`、`quality_estimator` 和 `decision_engine`，不修改模型内部逻辑。
+
+**reference 边界：**现有文件名/元数据场景分析、统计质量评估和规则决策只用于接口联调、CI 与可解释 fallback，不能作为正式分类精度。正式实现完成固定 test split 评估、资源登记、契约测试和 Pipeline 注入后，才可停止默认使用对应 reference。
+
+### 同学 4：目标检测交付卡
+
+**代码边界：**正式训练、推理、后处理和导出代码写入 `detection/`，测试写入 `tests/test_detection_model.py` 或扩展 `tests/test_yolo_backend.py`。不得修改公共 Contract、数据 split、Decision 逻辑或增量训练代码。
+
+**必须实现的接口：**
+
+```python
+Detector.detector_id: str
+Detector.detect(item: ImageInput, request: DetectionRequest) -> DetectionResult
+```
+
+**输入输出限制：**Detector 只接收 `ImageInput + DetectionRequest`，不得接收完整 `StrategyResult`。`detector_id` 必须是稳定 ID，并与 `PipelineComponents.detectors` 的字典键一致。`boxes / scores / labels` 长度一致；框必须映射回原图 `xyxy_pixels`，不能输出 resize 后坐标；空检测返回空 tuple，不返回 `None` 或后端私有对象。
+
+**资源与报告：**`det_ir`、`det_sar` 和可靠默认模型分别放在 `artifacts/models/detection/<model_id>/`。Git 提交 YOLO 配置、类别文件来源、数据版本、Precision/Recall/mAP50/mAP50-95、按传感器指标、ONNX 导出说明和复现命令，并在模型注册表记录 SHA256 与 backend。
+
+**当前任务与依赖：**完成 `W2-S4-01`、`W2-S4-02` 的独立 IR/SAR baseline，再完成 `W3-S4-01` 坐标恢复、NMS 和可视化。所有对比使用同学 2 冻结的同一 split；raw 为主基准，denoise 只作为候选，不默认替换 raw。
+
+**验收命令：**
+
+```powershell
+python -m pytest -q tests/test_yolo_backend.py tests/test_detection_model.py tests/test_pipeline_v1.py
+python -m pytest -q
+```
+
+验收必须覆盖正常检测、空检测、原图坐标边界、类别 ID、阈值传递、IR/SAR 独立实例、未知 detector 请求和后端可恢复失败时的 Pipeline fallback 追踪。
+
+**PR 必交：**实现与测试、训练/推理/导出配置、指标 CSV 或 Markdown、可视化样例路径、模型注册条目示例、复现命令和 README 状态更新；权重与 `runs/` 不提交 Git。
+
+**同学 1 集成：**交付每个 Detector 的导入路径、构造参数、稳定 `detector_id`、权重 SHA256、backend 和最小实例化代码。同学 1 将实例注册到 `PipelineComponents.detectors`，并配置 `default_detector_id` 验证 requested/resolved ID 与 fallback 原因。
+
+**reference 边界：**亮区检测器仅验证 Detection Contract、空结果和路由；同一个 reference 模拟出的 `baseline / det_ir / det_sar` 不代表三套正式模型。三个正式检测器完成指标、登记、坐标恢复和 fallback 集成前，不得删除默认 reference 联调能力。
+
+### 同学 5：增量学习交付卡
+
+**代码边界：**在线选样、离线训练、Replay/KD/EWC 和评估代码写入 `incremental/`，测试写入 `tests/test_incremental_selector.py`、`tests/test_incremental_evaluator.py`。不得修改基础检测训练、原始数据、Pipeline 调用顺序或部署 backend。
+
+**必须实现的接口：**
+
+```python
+IncrementalSelector.select(item: ImageInput, detections: DetectionResult) -> IncrementalSelectionResult
+IncrementalEvaluator.evaluate(base_model_version: str, candidate_model_version: str, stage: str) -> IncrementalEvaluationResult
+```
+
+**输入输出限制：**在线 Selector 只判断样本是否进入候选池，返回 `selected`、稳定 reason code 和 `[0, 1]` 不确定度；不得在逐帧 Pipeline 中训练。离线 Evaluator 返回 old mAP before/after、KRR、New-mAP、更新时间、晋级结论和拒绝原因；不得退化成 `consider() -> bool`，也不得放入 `PipelineResult`。
+
+**资源与报告：**候选模型放在 `artifacts/models/incremental/<model_id>/`，候选样本和 replay buffer 放在被 Git 忽略的 artifacts 目录。Git 提交阶段配置、随机种子、base/candidate 版本、每轮样本清单摘要、New-mAP/KRR、更新时间、晋级门槛和 Replay/KD 消融报告。
+
+**当前任务与依赖：**先完成 `W1-S5-01` 数据阶段协议，再在同学 4 基础检测器可复现后完成 `W2-S5-01` Replay baseline 和 `W3-S5-01` Replay + KD。不得随意创建新类别；阶段先使用已有 `base_train/base_val/base_test` 结构。
+
+**验收命令：**
+
+```powershell
+python -m pytest -q tests/test_incremental_selector.py tests/test_incremental_evaluator.py tests/test_pipeline_v1.py
+python -m pytest -q
+```
+
+验收必须覆盖选中/不选中、稳定 reason、候选可追溯、晋级/拒绝、指标有限值、版本身份和“在线 Pipeline 不调用 Evaluator”。
+
+**PR 必交：**Selector/Evaluator 实现、测试、阶段配置、指标与消融摘要、模型版本记录、复现命令和 README 状态更新；候选权重、缓存图像和 replay 原始内容不提交 Git。
+
+**同学 1 集成：**只交付在线 Selector 的导入路径、构造参数和版本，供 `PipelineComponents.incremental_selector` 注入；Evaluator 的命令、输入版本和结构化结果交给同学 1 做离线晋级审查，不接入逐帧 Pipeline。
+
+**reference 边界：**当前 metadata buffer 只验证在线结构化选样，不代表 Replay、KD、EWC、New-mAP 或 KRR 已完成。正式 Selector 接入后可停止默认使用该 buffer；若仍作为消融基线则保留，Evaluator 完成不自动意味着在线 reference 必须删除。
+
+### 同学 6：部署与工程化交付卡
+
+**代码边界：**ONNX/OM 转换、模型检查、CANN/ATC/ACL、板端程序和 benchmark 写入 `deployment/`，测试写入 `tests/test_deployment_backend.py`、`tests/test_deployment_benchmark.py`。不得修改训练算法、场景/检测策略、数据标签或 split。
+
+**必须实现的接口：**Contracts v1 当前不冻结统一部署 backend Protocol。部署适配器必须在对应 `SceneAnalyzer` 或 `Detector` 内把 ONNX/OM 私有输出转换为公共结果；离线设备评估返回 `DeploymentBenchmarkResult`，不得把 ACL 缓冲区传给 Pipeline。若确需新增 Protocol，必须先提交独立契约 PR，由同学 1 和直接上下游评审。
+
+**输入输出限制：**逐帧结果继续使用原模块 Contract，阶段耗时由 Pipeline 汇总为 `DeploymentTimingResult`。离线 benchmark 必须记录 backend、模型版本、warmup 次数、measured 次数、平均/P95 延迟和端到端 FPS；所有数值必须有限。CPU、ONNX Runtime 和昇腾 310B 数据必须分开标注，未上板不得声称 310B 实测。
+
+**资源与报告：**ONNX/OM 和设备侧资源放在 `artifacts/models/deployment/<model_id>/` 或对应模型目录，Git 提交导出配置、输入输出 schema、opset、ATC 命令模板、环境版本、SHA256、benchmark JSON/CSV 和设备测试说明。
+
+**当前任务与依赖：**先完成 `W1-S6-01` 导出规范，再基于同学 4 的 ONNX 样例完成 `W2-S6-01` 检查脚本；随后完成 `W3-S6-01` CPU backend 与计时，最后在可用硬件上补 OM、ACL 和 310B 实测。
+
+**验收命令：**
+
+```powershell
+python -m pytest -q tests/test_deployment_backend.py tests/test_deployment_benchmark.py tests/test_pipeline_v1.py
+python -m pytest -q
+```
+
+验收必须覆盖模型可加载、输入输出 schema、私有输出适配、warmup/测量口径、有限耗时、空结果和 backend 失败；有硬件时附实际 ATC/ACL 命令及设备日志摘要。
+
+**PR 必交：**导出/检查/benchmark 代码、测试、环境与转换配置、benchmark 结果、模型资源摘要、复现命令和 README 状态更新；ONNX/OM 大文件、设备缓存和日志全集不提交 Git。
+
+**同学 1 集成：**交付 backend 适配器导入路径、构造参数、模型版本、设备/运行时依赖、CPU fallback 和最小实例化示例。同学 1 负责把适配器装配到正式入口并核对 Pipeline 阶段耗时，不把设备细节写入控制器。
+
+**reference 边界：**当前仓库没有可宣称为正式部署成果的 backend。CPU/mock 只能用于 CI 与接口联调；只有真实后端通过一致性测试、资源登记、设备实测和 Pipeline 装配后，才能更新为正式状态。
+
+## 3. 第 1 周：冻结接口、数据清单和最小 baseline
 
 目标：所有岗位知道输入输出，数据清单冻结，CPU MVP 链路可运行。
 
 | Issue | 负责人 | 任务 | 依赖 | 交付物 | 验收 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `W1-S1-01` | 同学 1 | 冻结公共契约和错误语义 | 无 | `docs/module_contracts.md`、契约变更流程 | `python -m pytest -q tests/test_contracts.py tests/test_errors.py` | 进行中 |
+| `W1-S1-01` | 同学 1 | Contracts v1 已完成：冻结公共契约和错误语义 | 无 | `docs/module_contracts.md`、契约变更流程 | `python -m pytest -q tests/test_contracts_v1.py tests/test_errors.py` | 已完成 |
 | `W1-S2-01` | 同学 2 | 生成原始数据审计清单 | 原始数据、classes.txt | `artifacts/data_manifest.csv`、`docs/label_check_report.md` | 750 图、750 标签、2957 框、无 fatal issue | 已完成 |
 | `W1-S3-01` | 同学 3 | 场景与质量接口 baseline | 场景 manifest、公共契约 | Scene/Quality Mock 与 baseline 调用 | 单图返回合法 SceneResult 和 QualityResult | 进行中 |
 | `W1-S4-01` | 同学 4 | YOLO 最小训练和推理链路 | raw dataset.yaml | smoke 权重、配置、`DetectionResult` 示例 | 一轮训练完成，权重可被 `YoloDetector` 加载 | 已完成 |
@@ -42,13 +170,13 @@ docs/incremental-protocol
 docs/onnx-export-spec
 ```
 
-## 3. 第 2 周：冻结 split，形成三个真实模型入口
+## 4. 第 2 周：冻结 split，形成三个真实模型入口
 
 目标：数据 split 不再随意变化；Scene、IR Detector、SAR Detector 和 Replay baseline 都有可运行入口。
 
 | Issue | 负责人 | 任务 | 依赖 | 交付物 | 验收 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `W2-S1-01` | 同学 1 | 完成 CPU Pipeline v1 | W1-S1-01、各模块 Mock | Pipeline Controller、trace_id、结构化结果 | `python -m tools.run_demo ...` 成功并生成 JSON/图像 | 进行中 |
+| `W2-S1-01` | 同学 1 | CPU V1 reference Pipeline 已完成 | W1-S1-01、各模块 reference | Pipeline Controller、trace_id、结构化结果 | 单图输出标准 V1 JSON，reference 不代表正式模型指标 | 已完成 |
 | `W2-S2-01` | 同学 2 | 冻结防泄漏划分和 YOLO Dataset | W1-S2-01 | split manifest、dataset.yaml、SHA256 | train/val/test=540/104/106，group 无交叉 | 已完成 |
 | `W2-S3-01` | 同学 3 | 训练四类场景分类 baseline | W1-S3-01、W2-S2-01 | 模型、config、混淆矩阵、Macro-F1 | 独立 test split 评估，按 sensor×scene 报告 | 可领取 |
 | `W2-S4-01` | 同学 4 | 训练 `det_ir` baseline | W2-S2-01 | det_ir 权重、config、IR mAP 表 | IR test 指标和复现命令完整 | 可领取 |
@@ -56,7 +184,7 @@ docs/onnx-export-spec
 | `W2-S5-01` | 同学 5 | Replay baseline | W1-S5-01、基础检测器 | replay_buffer、训练入口、版本记录 | 输出 old mAP before/after、KRR、New-mAP | 依赖阻塞 |
 | `W2-S6-01` | 同学 6 | ONNX 检查脚本 | W1-S6-01、检测 ONNX 样例 | `deployment/check_onnx.py` | ONNX 可加载并打印输入输出 schema | 依赖阻塞 |
 
-## 4. 第 3 周：决策、独立增强、增量蒸馏和部署 backend
+## 5. 第 3 周：决策、独立增强、增量蒸馏和部署 backend
 
 目标：把“场景认知→任务决策→检测器路由”变成独立模型链路，补齐端到端 backend。
 
@@ -70,7 +198,7 @@ docs/onnx-export-spec
 | `W3-S5-01` | 同学 5 | Replay + KD | W2-S5-01 | distillation、候选版本和消融表 | 与 Replay-only 使用同一增量轮次比较 | 依赖阻塞 |
 | `W3-S6-01` | 同学 6 | CPU backend 与全链路 Timer | W2-S6-01、W3-S1-01 | CPU backend、timer、benchmark | 分阶段耗时之和与总耗时口径一致 | 依赖阻塞 |
 
-## 5. 第 4 周：第一阶段报告和接口冻结
+## 6. 第 4 周：第一阶段报告和接口冻结
 
 目标：形成可答辩的第一版闭环、实验表、部署准备说明和下一阶段风险清单。
 
@@ -83,7 +211,7 @@ docs/onnx-export-spec
 | `W4-S5-01` | 同学 5 | New-mAP/KRR 报告 v1 | W3-S5-01 | Replay/KD 对比和版本决策 | 每轮指标和晋级原因完整 | 依赖阻塞 |
 | `W4-S6-01` | 同学 6 | 部署准备报告 v1 | W3-S6-01 | ONNX 检查、CPU benchmark、ATC 模板 | CPU 数据和 310B 实测声明严格区分 | 依赖阻塞 |
 
-## 6. 第 4 周阶段验收
+## 7. 第 4 周阶段验收
 
 必须同时满足：
 

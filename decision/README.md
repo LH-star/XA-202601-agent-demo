@@ -12,6 +12,8 @@
 
 `decision/`；其上游 `scene_understanding/`，下游是同学 1 的 Pipeline 与同学 4 的 DetectorRouter。
 
+任务领取、接口交付和验收命令统一见 [同学 3：场景认知与决策交付卡](../docs/issue_backlog.md#同学-3场景认知与决策交付卡)。任务状态只在 backlog 更新，本 README 只说明模块边界和使用方式。
+
 ## 当前状态
 
 `reference`：`BasicQualityEstimator` 和 `RuleBasedPlanner` 已按 v1 接口接入；正式学习式质量/决策模型与策略消融尚待实现。

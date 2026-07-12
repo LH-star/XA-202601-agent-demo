@@ -156,3 +156,38 @@ def test_module_readmes_define_reference_boundaries_and_use_stable_imports():
         assert "## MVP/reference 边界" in content, f"{name} missing reference boundary"
         assert "退役条件" in content, f"{name} missing retirement criteria"
         assert "from common.contracts_v1 import" not in content, f"{name} uses versioned business import"
+
+
+def test_backlog_is_the_single_task_source_and_defines_member_acceptance_cards():
+    root = (ROOT / "README.md").read_text(encoding="utf-8")
+    backlog = (ROOT / "docs/issue_backlog.md").read_text(encoding="utf-8")
+
+    assert "唯一任务领取与进度登记入口" in root
+    for heading in [
+        "### 同学 3：场景认知与决策交付卡",
+        "### 同学 4：目标检测交付卡",
+        "### 同学 5：增量学习交付卡",
+        "### 同学 6：部署与工程化交付卡",
+    ]:
+        assert heading in backlog
+
+    for term in ["必须实现的接口", "资源与报告", "验收命令", "PR 必交", "同学 1 集成"]:
+        assert backlog.count(term) >= 4
+
+
+def test_member_readmes_link_to_backlog_cards_and_statuses_are_current():
+    links = {
+        "scene_understanding/README.md": "../docs/issue_backlog.md#同学-3场景认知与决策交付卡",
+        "decision/README.md": "../docs/issue_backlog.md#同学-3场景认知与决策交付卡",
+        "detection/README.md": "../docs/issue_backlog.md#同学-4目标检测交付卡",
+        "incremental/README.md": "../docs/issue_backlog.md#同学-5增量学习交付卡",
+        "deployment/README.md": "../docs/issue_backlog.md#同学-6部署与工程化交付卡",
+    }
+
+    for name, link in links.items():
+        content = (ROOT / name).read_text(encoding="utf-8")
+        assert link in content, f"{name} missing task-card link"
+
+    backlog = (ROOT / "docs/issue_backlog.md").read_text(encoding="utf-8")
+    assert "`W1-S1-01`" in backlog and "Contracts v1 已完成" in backlog
+    assert "`W2-S1-01`" in backlog and "CPU V1 reference Pipeline 已完成" in backlog

@@ -14,6 +14,8 @@ ONNX/OM backend 放在对应 `SceneAnalyzer` 或 `Detector` 封装内部，并�
 
 `deployment/`；模型导出由同学 3、4 提供，Pipeline 调用由同学 1 集成。
 
+任务领取、接口交付和验收命令统一见 [同学 6：部署与工程化交付卡](../docs/issue_backlog.md#同学-6部署与工程化交付卡)。任务状态只在 backlog 更新，本 README 只说明模块边界和使用方式。
+
 ## 当前状态
 
 `todo`：仅有接口与验收规划，尚无正式 CLI、CPU backend 或真实设备 benchmark。

@@ -12,6 +12,8 @@
 
 `scene_understanding/`；训练数据入口为同学 2 维护的 `docs/scene_manifest.csv` 与 `data_pipeline/`。
 
+任务领取、接口交付和验收命令统一见 [同学 3：场景认知与决策交付卡](../docs/issue_backlog.md#同学-3场景认知与决策交付卡)。任务状态只在 backlog 更新，本 README 只说明模块边界和使用方式。
+
 ## 当前状态
 
 `reference`：已有元数据/文件名解析的参考实现；正式场景分类模型、训练入口与独立评估尚待实现。
