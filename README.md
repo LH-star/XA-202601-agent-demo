@@ -47,6 +47,27 @@ Git pull 不会分发受限图片，也不会包含被忽略的 `artifacts/`。�
 
 成功后，同学 3 使用 `docs/scene_manifest.csv`，同学 4 使用 `artifacts/yolo_dataset/dataset.yaml`，同学 5 使用 `docs/incremental_split_manifest.csv`。tracked manifest 使用相对于自身文件的路径，因此仓库安装目录可以不同；若原始图像或标签哈希不一致，初始化会立即失败。
 
+## 公共运行与验收入口
+
+下面三条命令分别验证公共代码、固定数据划分和单帧 Contracts v1 链路。命令中的示例路径必须替换为本机实际路径；只运行 reference Pipeline 不需要正式模型权重。
+
+```powershell
+# 公共契约、数据工具和集成测试
+& ".\.venv\Scripts\python.exe" -m pytest -q
+
+# 固定 base_split_v1；替换为本机受限原始数据目录
+& ".\.venv\Scripts\python.exe" -m tools.bootstrap_local_data `
+  --source "D:\path\to\datasets_r1_base_train"
+
+# 单帧 Contracts v1 reference Pipeline；替换为本机 IR 或 SAR 图像
+& ".\.venv\Scripts\python.exe" -m tools.run_pipeline_v1 `
+  --image "D:\path\to\one_ir_or_sar_image.png"
+```
+
+第三条命令成功只证明数据对象、场景/质量/决策 reference、路由、检测 reference、候选选择、计时和最终 JSON 可以按统一接口串通；它不证明正式场景精度、检测 mAP、增量 New-mAP/KRR 或 Ascend FPS。各岗位的正式验收命令和交付物见 [模块接口契约](docs/module_contracts.md) 与 [任务清单](docs/issue_backlog.md)。
+
+已经激活 `.venv` 时，对应的通用入口是 `python -m tools.run_pipeline_v1 --image "D:\path\to\one_ir_or_sar_image.png"`。
+
 ## 模块作用与当前状态
 
 仓库统一使用四种状态描述，避免把可运行代码等同于正式比赛能力：
@@ -74,16 +95,20 @@ Git pull 不会分发受限图片，也不会包含被忽略的 `artifacts/`。�
 
 PR2 已完成参考运行时迁移：可处理单张真实图像并输出标准 V1 JSON。场景、检测、增量与 Ascend 的正式比赛模型和指标仍需由对应岗位继续交付。
 
-## 六人岗位分工
+## 模块交接速查
 
-| 负责人 | 正式岗位 | 代码边界 | 核心责任与评分对应 |
-| --- | --- | --- | --- |
-| 同学 1 | 项目总负责人 / 系统架构设计师 | `common/`、`pipeline/`、根文档、集成测试 | 统一架构和接口、进度协调、材料与答辩统筹、最终集成 |
-| 同学 2 | 多模态数据工程师 | `data_pipeline/`、数据类 `tools/`、数据文档 | 全项目数据源头；审计、划分、格式、增强、Dataset 与数据资源说明 |
-| 同学 3 | 场景认知模型负责人（Scene Agent） | `scene_understanding/`、`decision/` | 场景模型、质量评估和场景指令；对应场景理解与多模态创新 |
-| 同学 4 | 目标检测模型负责人（Detector Agent） | `detection/` | 基础检测 mAP（30 分）、场景自适应检测、推理与 ONNX 导出 |
-| 同学 5 | 增量学习负责人 | `incremental/` | New-mAP + KRR（20 分）、Replay/KD/EWC 对比与增量报告 |
-| 同学 6 | 昇腾 310B 部署与工程化负责人 | `deployment/` | 端侧 FPS（10 分）、ONNX/OM、CANN/ATC/ACL、硬件 Demo 与性能报告 |
+这张表用于第一次定位接口；字段、错误语义、资源交付和完整验收命令以 [模块接口契约](docs/module_contracts.md) 为准，任务状态只在 [任务清单](docs/issue_backlog.md) 更新。
+
+| 岗位 | 主目录 | 上游/调用方 | 下游/调用对象 | 主要输入 | 主要输出 | 当前状态 | 最小验收入口 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 同学 1：系统架构与集成 | `common/`、`pipeline/` | CLI、数据读取层、同学 3–6 的实现 | `Preprocessor`、Scene/Quality/Decision、Router/Detector、Selector | `ImageInput`、`PipelineComponents` | `PipelineResult`、标准 JSON、fallback 与耗时 | **正式基础 + reference 装配** | `python -m pytest -q tests/test_contracts_v1.py tests/test_pipeline_v1.py` |
+| 同学 2：多模态数据工程 | `data_pipeline/`、数据类 `tools/` | 受限原始 IR/SAR、YOLO 标签、classes | 同学 3 场景、同学 4 检测、同学 5 增量 | 原始图像、标签、`classes.txt`、canonical split 配置 | `base_split_v1`、manifest、Dataset、`dataset.yaml` | **正式基础** | `python -m tools.bootstrap_local_data --source "D:\path\to\datasets_r1_base_train"` |
+| 同学 3：场景认知与决策 | `scene_understanding/`、`decision/` | 在线 Pipeline | `DetectorRouter`（仅通过 `detector_id` 请求） | `ImageInput`、`SceneResult`、`QualityResult` | `SceneResult`、`QualityResult`、`StrategyResult` | **reference，正式模型待交付** | `python -m pytest -q tests/test_interfaces.py tests/test_pipeline_v1.py -k "scene or quality or strategy"` |
+| 同学 4：目标检测 | `detection/` | `DetectorRouter`、在线 Pipeline | `IncrementalSelector`、同学 6 导出/部署 | `ImageInput`、`DetectionRequest` | `DetectionResult`、模型资源、ONNX | **适配层正式基础 + 检测器 reference** | `python -m pytest -q tests/test_yolo_backend.py` |
+| 同学 5：增量学习 | `incremental/` | 在线 Pipeline；离线模型晋级流程 | 模型注册与同学 1 集成 | `ImageInput`、`DetectionResult`、基础/候选模型版本 | `IncrementalSelectionResult`、`IncrementalEvaluationResult` | **Selector reference，正式 Evaluator 待实现** | `python -m pytest -q tests/test_pipeline_v1.py -k incremental` |
+| 同学 6：部署与性能 | `deployment/` | 已登记 ONNX/OM、测试输入、同学 4 导出 | 同学 1 集成与比赛报告 | 模型资源、输入输出规范、设备环境 | 模块 Contract、`DeploymentTimingResult`、`DeploymentBenchmarkResult` | **待实现，无真实 Ascend 实测** | `python -m pytest -q tests/test_json_schemas.py -k deployment` |
+
+评分责任不因接口分层而改变：同学 4 对检测 mAP 负责，同学 5 对 New-mAP/KRR 负责，同学 6 对真实板端 FPS 负责；同学 1 负责统一集成但不代替其他岗位训练模型。
 
 `pipeline/` 是跨模块编排层；`tools/` 是公共命令入口。任何跨边界字段都以 [Contracts v1](docs/module_contracts.md) 为准，不得在模块内重新定义 `FrameMeta`、`ImageInput`、`SceneResult`、`QualityResult`、`StrategyResult`、`DetectionRequest`、`DetectionResult`、`IncrementalSelectionResult`、`IncrementalEvaluationResult`、`DeploymentTimingResult` 或 `PipelineResult`。
 
@@ -103,6 +128,24 @@ PR2 已完成参考运行时迁移：可处理单张真实图像并输出标准 
 `tools/` 的归属按用途确定：数据审计、划分、manifest、图像处理由同学 2 维护；`tools/run_demo.py` 是同学 1 的公共演示入口。任何人都不要为了方便在别人的目录中添加算法实现；跨目录需求先在 Issue 和 PR 中写清楚调用关系。
 
 分工文档中涉及“IR/SAR 空间对齐、同步增强、天气/遮挡监督标签、多模态特征融合”的内容均为候选技术路线。当前数据没有明确配对或监督证据时，不得直接作为默认实现；先由同学 2 审计配对关系和标签依据，再由同学 1 组织接口评审。
+
+## 正式模型与资源交付
+
+模型岗位不通过 Git 提交大权重，而是提交可追踪的资源登记、配置、指标和复现方法。完整接入流程见 [正式模型接入指南](docs/model_integration_guide.md)，登记格式参照 [模型注册样例](configs/model_registry.example.yaml)。
+
+| 字段 | 要求 |
+| --- | --- |
+| `model_id` | 稳定、唯一、小写 snake_case；必须与 Router 或注册表使用的 ID 对齐 |
+| `version` | 可追踪版本，不使用含义不稳定的 `latest` 代替 |
+| `owner` | 对应岗位负责人，例如 `student_4` |
+| `artifact_path` | `artifacts/models/` 下的仓库相对路径，不写个人电脑绝对路径 |
+| `sha256` | 权重确定后的 64 位小写摘要，用于确认成员拿到同一资源 |
+| `dataset_version` | 训练和评估使用的冻结数据/split 版本，例如 `base_split_v1` |
+| `config_path` | 可提交的训练、推理或导出配置路径 |
+| `metrics_path` | 可提交的 JSON/CSV 指标、评估口径和数据子集说明 |
+| `reproduce_command` | 可复制的训练、评估或导出命令，注明必要依赖和设备 |
+
+原始数据、权重文件、本机 `artifacts/`、`runs/`、缓存和设备日志不提交 Git。正式模型必须先通过本模块单元测试、固定 test split 评估、资源哈希核对和 Pipeline 集成测试，才能替换默认 reference。
 
 ## 岗位阅读入口
 

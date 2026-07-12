@@ -24,12 +24,20 @@ DOCUMENTS = [
 def _heading_lines(lines: list[str], level: int) -> list[tuple[int, str]]:
     marker = f"{'#' * level} "
     headings = []
-    in_fence = False
+    fence_character = None
+    fence_length = 0
     for index, line in enumerate(lines):
-        if line.strip().startswith(("```", "~~~")):
-            in_fence = not in_fence
+        fence_match = re.match(r"^\s*(`{3,}|~{3,})", line)
+        if fence_match:
+            delimiter = fence_match.group(1)
+            if fence_character is None:
+                fence_character = delimiter[0]
+                fence_length = len(delimiter)
+            elif delimiter[0] == fence_character and len(delimiter) >= fence_length:
+                fence_character = None
+                fence_length = 0
             continue
-        if not in_fence and line.startswith(marker):
+        if fence_character is None and line.startswith(marker):
             headings.append((index, line[len(marker) :]))
     return headings
 
