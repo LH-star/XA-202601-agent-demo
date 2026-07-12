@@ -6,6 +6,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 DOCUMENTS = [
     "README.md",
+    ".github/pull_request_template.md",
     "docs/team_collaboration.md",
     "docs/module_contracts.md",
     "docs/issue_backlog.md",
@@ -51,7 +52,12 @@ def test_documented_json_examples_are_parseable():
 
 def test_collaboration_rules_cover_branches_roles_and_weeks():
     required_terms = {
-        "README.md": ["git switch develop", "团队协作入口"],
+        "README.md": [
+            "成员从本地开发到 GitHub 合并",
+            "git switch develop",
+            "git push -u origin HEAD",
+            "base: develop",
+        ],
         "docs/team_collaboration.md": ["master", "develop", "Pull Request", "短生命周期"],
         "docs/module_contracts.md": [
             "系统架构与集成",
@@ -69,6 +75,28 @@ def test_collaboration_rules_cover_branches_roles_and_weeks():
         content = (ROOT / name).read_text(encoding="utf-8")
         missing_terms = [term for term in terms if term not in content]
         assert not missing_terms, f"{name} missing: {missing_terms}"
+
+
+def test_root_readme_describes_actual_pipeline_and_copyable_upload_example():
+    content = (ROOT / "README.md").read_text(encoding="utf-8")
+    required_terms = [
+        "离线数据工程链路",
+        "在线推理链路",
+        "Preprocessor",
+        "SceneAnalyzer",
+        "QualityEstimator",
+        "DecisionEngine",
+        "DetectorRouter",
+        "Detector",
+        "IncrementalSelector",
+        "基础与测试依赖",
+        "可直接复制的完整示例",
+    ]
+
+    missing_terms = [term for term in required_terms if term not in content]
+    assert not missing_terms, f"README.md missing: {missing_terms}"
+    assert "xa-202601-current-architecture.png" not in content
+    assert "xa-202601-two-layer-architecture.png" not in content
 
 
 def test_module_contracts_document_the_v1_transition_and_routing_fields():

@@ -1,0 +1,298 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2400" height="1800" viewBox="0 0 2400 1800">
+  <defs>
+    <style>
+      text { font-family: "Microsoft YaHei", "Noto Sans CJK SC", Arial, sans-serif; fill: #111827; }
+      .title { font-size: 40px; font-weight: 700; }
+      .panel-title { font-size: 29px; font-weight: 700; }
+      .node-title { font-size: 23px; font-weight: 700; }
+      .body { font-size: 19px; }
+      .small { font-size: 16px; fill: #374151; }
+      .edge-label { font-size: 16px; fill: #1f2937; }
+      .panel { fill: #ffffff; stroke: #9ca3af; stroke-width: 2; rx: 10; }
+      .done { fill: #eaf6ec; stroke: #3d7a52; stroke-width: 2; rx: 7; }
+      .partial { fill: #fff4d6; stroke: #a66b12; stroke-width: 2; rx: 7; }
+      .contract { fill: #e8f1fc; stroke: #376da6; stroke-width: 2; rx: 7; }
+      .pending { fill: #ffffff; stroke: #6b7280; stroke-width: 2; stroke-dasharray: 9 7; rx: 7; }
+      .asset { fill: #f5f3ff; stroke: #72509a; stroke-width: 2; rx: 7; }
+      .flow { fill: none; stroke: #111827; stroke-width: 2.2; marker-end: url(#arrow); }
+      .flow-dashed { fill: none; stroke: #4b5563; stroke-width: 2; stroke-dasharray: 8 6; marker-end: url(#arrow-gray); }
+      .bus-link { fill: none; stroke: #376da6; stroke-width: 1.7; stroke-dasharray: 6 5; marker-end: url(#arrow-blue); }
+      .divider { stroke: #d1d5db; stroke-width: 2; }
+    </style>
+    <marker id="arrow" markerWidth="12" markerHeight="12" refX="10" refY="5" orient="auto" markerUnits="strokeWidth">
+      <path d="M0,0 L10,5 L0,10 z" fill="#111827"/>
+    </marker>
+    <marker id="arrow-gray" markerWidth="12" markerHeight="12" refX="10" refY="5" orient="auto" markerUnits="strokeWidth">
+      <path d="M0,0 L10,5 L0,10 z" fill="#4b5563"/>
+    </marker>
+    <marker id="arrow-blue" markerWidth="12" markerHeight="12" refX="10" refY="5" orient="auto" markerUnits="strokeWidth">
+      <path d="M0,0 L10,5 L0,10 z" fill="#376da6"/>
+    </marker>
+  </defs>
+
+  <rect width="2400" height="1800" fill="#ffffff"/>
+  <text x="1200" y="58" text-anchor="middle" class="title">XA-202601 时变场景快速学习智能体：业务流程与模块交互</text>
+
+  <!-- Status legend -->
+  <rect x="55" y="78" width="92" height="31" class="done"/><text x="160" y="101" class="small">已完成</text>
+  <rect x="270" y="78" width="92" height="31" class="partial"/><text x="375" y="101" class="small">旧 MVP / 部分实现</text>
+  <rect x="570" y="78" width="92" height="31" class="contract"/><text x="675" y="101" class="small">接口定义完成</text>
+  <rect x="865" y="78" width="92" height="31" class="pending"/><text x="970" y="101" class="small">待实现</text>
+
+  <!-- Panel 1 -->
+  <rect x="35" y="125" width="2330" height="535" class="panel"/>
+  <text x="65" y="166" class="panel-title">第一层：业务流程图</text>
+
+  <rect x="430" y="185" width="1540" height="62" class="contract"/>
+  <text x="1200" y="213" text-anchor="middle" class="node-title">同学 1：项目总负责人 / 系统架构 / Contracts v1 / Pipeline / 进度与材料统筹</text>
+  <text x="1200" y="237" text-anchor="middle" class="small">统一接口与集成，不替代同学 2—6 实现模型算法</text>
+
+  <rect x="70" y="300" width="240" height="80" class="asset"/>
+  <text x="190" y="333" text-anchor="middle" class="node-title">IR 红外数据</text>
+  <text x="190" y="361" text-anchor="middle" class="body">图像 + YOLO 标签</text>
+  <rect x="70" y="405" width="240" height="80" class="asset"/>
+  <text x="190" y="438" text-anchor="middle" class="node-title">SAR 雷达数据</text>
+  <text x="190" y="466" text-anchor="middle" class="body">图像 + YOLO 标签</text>
+
+  <rect x="365" y="320" width="315" height="145" class="done"/>
+  <text x="522" y="350" text-anchor="middle" class="node-title">同学 2：数据工程</text>
+  <text x="522" y="380" text-anchor="middle" class="body">审计、清洗、固定划分</text>
+  <text x="522" y="408" text-anchor="middle" class="body">增强候选、YOLO 数据集</text>
+  <text x="522" y="436" text-anchor="middle" class="body">manifest、Dataset</text>
+
+  <rect x="745" y="320" width="265" height="145" class="pending"/>
+  <text x="877" y="350" text-anchor="middle" class="node-title">同学 3：Scene Agent</text>
+  <text x="877" y="380" text-anchor="middle" class="body">正式场景模型</text>
+  <text x="877" y="408" text-anchor="middle" class="body">→ SceneResult / QualityResult</text>
+  <text x="877" y="436" text-anchor="middle" class="small">当前仅文件名/统计 baseline</text>
+
+  <rect x="1060" y="320" width="250" height="145" class="pending"/>
+  <text x="1185" y="350" text-anchor="middle" class="node-title">同学 3：决策模块</text>
+  <text x="1185" y="380" text-anchor="middle" class="body">场景自适应策略</text>
+  <text x="1185" y="408" text-anchor="middle" class="body">→ StrategyResult</text>
+  <text x="1185" y="436" text-anchor="middle" class="small">当前仅旧规则 RuleBasedPlanner</text>
+
+  <rect x="1360" y="320" width="290" height="145" class="pending"/>
+  <text x="1505" y="350" text-anchor="middle" class="node-title">同学 4：Detector Agent</text>
+  <text x="1505" y="380" text-anchor="middle" class="body">det_ir / det_sar</text>
+  <text x="1505" y="408" text-anchor="middle" class="body">→ DetectionResult / ONNX</text>
+  <text x="1505" y="436" text-anchor="middle" class="small">当前有 YOLO adapter 与实验基线</text>
+
+  <rect x="1710" y="320" width="270" height="145" class="pending"/>
+  <text x="1845" y="350" text-anchor="middle" class="node-title">同学 6：昇腾部署</text>
+  <text x="1845" y="380" text-anchor="middle" class="body">ONNX → ATC → OM</text>
+  <text x="1845" y="408" text-anchor="middle" class="body">CANN/ACL、FPS、硬件 Demo</text>
+  <text x="1845" y="436" text-anchor="middle" class="small">当前无可运行部署代码</text>
+
+  <rect x="2040" y="320" width="270" height="145" class="pending"/>
+  <text x="2175" y="350" text-anchor="middle" class="node-title">硬件输出</text>
+  <text x="2175" y="380" text-anchor="middle" class="body">场景、目标框、类别</text>
+  <text x="2175" y="408" text-anchor="middle" class="body">置信度、告警、FPS</text>
+  <text x="2175" y="436" text-anchor="middle" class="small">目标状态：待实现</text>
+
+  <path d="M310 340 L365 365" class="flow"/>
+  <path d="M310 445 L365 420" class="flow"/>
+  <path d="M680 392 L745 392" class="flow"/>
+  <path d="M1010 392 L1060 392" class="flow"/>
+  <path d="M1310 392 L1360 392" class="flow"/>
+  <path d="M1650 392 L1710 392" class="flow"/>
+  <path d="M1980 392 L2040 392" class="flow"/>
+
+  <rect x="1050" y="515" width="330" height="100" class="pending"/>
+  <text x="1215" y="548" text-anchor="middle" class="node-title">同学 5：增量学习</text>
+  <text x="1215" y="577" text-anchor="middle" class="body">Replay / KD / EWC</text>
+  <text x="1215" y="602" text-anchor="middle" class="small">当前仅候选元数据 buffer</text>
+  <rect x="1465" y="515" width="300" height="100" class="pending"/>
+  <text x="1615" y="548" text-anchor="middle" class="node-title">离线评估与晋级</text>
+  <text x="1615" y="577" text-anchor="middle" class="body">New-mAP / KRR</text>
+  <text x="1615" y="602" text-anchor="middle" class="small">IncrementalEvaluationResult</text>
+  <path d="M1505 465 L1505 490 L1215 490 L1215 515" class="flow-dashed"/>
+  <path d="M1380 565 L1465 565" class="flow-dashed"/>
+  <path d="M1615 515 L1615 490 L1555 490 L1555 465" class="flow-dashed"/>
+  <text x="1365" y="487" text-anchor="middle" class="edge-label">基础检测模型 + incremental_manifest</text>
+
+  <rect x="65" y="525" width="755" height="85" class="partial"/>
+  <text x="442" y="555" text-anchor="middle" class="node-title">当前旧 MVP 可运行链</text>
+  <text x="442" y="583" text-anchor="middle" class="body">文件名场景解析 → 旧规则决策 → Baseline/YOLO adapter → 元数据 buffer → JSON/可视化</text>
+  <text x="442" y="605" text-anchor="middle" class="small">使用 common/contracts.py，仅用于演示和回归测试</text>
+
+  <!-- Panel 2 -->
+  <rect x="35" y="690" width="2330" height="1035" class="panel"/>
+  <text x="65" y="732" class="panel-title">第二层：模块交互图（Contracts v1 目标接口）</text>
+
+  <rect x="300" y="755" width="1800" height="64" class="contract"/>
+  <text x="1200" y="783" text-anchor="middle" class="node-title">common/：Contracts v1 + Protocol + JSON Schema + 安全序列化</text>
+  <text x="1200" y="808" text-anchor="middle" class="small">接口定义与测试已完成；业务模块尚未整体迁移</text>
+
+  <!-- Online chain -->
+  <text x="65" y="870" class="node-title">在线推理链</text>
+  <rect x="145" y="850" width="190" height="95" class="asset"/>
+  <text x="240" y="883" text-anchor="middle" class="node-title">ImageInput</text>
+  <text x="240" y="911" text-anchor="middle" class="small">FrameMeta + ndarray</text>
+  <text x="240" y="935" text-anchor="middle" class="small">来源：data_pipeline / Pipeline</text>
+
+  <rect x="390" y="850" width="190" height="95" class="pending"/>
+  <text x="485" y="883" text-anchor="middle" class="node-title">Preprocessor</text>
+  <text x="485" y="911" text-anchor="middle" class="small">process(item, ops)</text>
+  <text x="485" y="935" text-anchor="middle" class="small">目录：pipeline/</text>
+
+  <rect x="635" y="825" width="220" height="95" class="pending"/>
+  <text x="745" y="858" text-anchor="middle" class="node-title">SceneAnalyzer</text>
+  <text x="745" y="886" text-anchor="middle" class="small">ImageInput + trace_id</text>
+  <text x="745" y="910" text-anchor="middle" class="small">→ SceneResult</text>
+  <rect x="635" y="945" width="220" height="95" class="pending"/>
+  <text x="745" y="978" text-anchor="middle" class="node-title">QualityEstimator</text>
+  <text x="745" y="1006" text-anchor="middle" class="small">ImageInput + trace_id</text>
+  <text x="745" y="1030" text-anchor="middle" class="small">→ QualityResult</text>
+
+  <rect x="920" y="850" width="220" height="95" class="pending"/>
+  <text x="1030" y="883" text-anchor="middle" class="node-title">DecisionEngine</text>
+  <text x="1030" y="911" text-anchor="middle" class="small">SceneResult + QualityResult</text>
+  <text x="1030" y="935" text-anchor="middle" class="small">→ StrategyResult</text>
+
+  <rect x="1200" y="850" width="210" height="95" class="pending"/>
+  <text x="1305" y="883" text-anchor="middle" class="node-title">DetectorRouter</text>
+  <text x="1305" y="911" text-anchor="middle" class="small">resolve(detector_id)</text>
+  <text x="1305" y="935" text-anchor="middle" class="small">→ Detector</text>
+
+  <rect x="1470" y="850" width="210" height="95" class="pending"/>
+  <text x="1575" y="883" text-anchor="middle" class="node-title">Detector</text>
+  <text x="1575" y="911" text-anchor="middle" class="small">ImageInput + DetectionRequest</text>
+  <text x="1575" y="935" text-anchor="middle" class="small">→ DetectionResult</text>
+
+  <rect x="1740" y="850" width="225" height="95" class="pending"/>
+  <text x="1852" y="883" text-anchor="middle" class="node-title">IncrementalSelector</text>
+  <text x="1852" y="911" text-anchor="middle" class="small">ImageInput + DetectionResult</text>
+  <text x="1852" y="935" text-anchor="middle" class="small">→ SelectionResult</text>
+
+  <rect x="2025" y="850" width="260" height="95" class="pending"/>
+  <text x="2155" y="883" text-anchor="middle" class="node-title">PipelineResult</text>
+  <text x="2155" y="911" text-anchor="middle" class="small">scene + quality + strategy + detection</text>
+  <text x="2155" y="935" text-anchor="middle" class="small">routing + selection + timing</text>
+
+  <path d="M335 897 L390 897" class="flow-dashed"/>
+  <path d="M580 897 L610 897 L610 872 L635 872" class="flow-dashed"/>
+  <path d="M580 897 L610 897 L610 992 L635 992" class="flow-dashed"/>
+  <path d="M855 872 L885 872 L885 887 L920 887" class="flow-dashed"/>
+  <path d="M855 992 L885 992 L885 925 L920 925" class="flow-dashed"/>
+  <path d="M1140 897 L1200 897" class="flow-dashed"/>
+  <path d="M1410 897 L1470 897" class="flow-dashed"/>
+  <path d="M1680 897 L1740 897" class="flow-dashed"/>
+  <path d="M1965 897 L2025 897" class="flow-dashed"/>
+
+  <rect x="2025" y="975" width="260" height="70" class="pending"/>
+  <text x="2155" y="1003" text-anchor="middle" style="font-size:19px;font-weight:700">DeploymentTimingResult</text>
+  <text x="2155" y="1030" text-anchor="middle" class="small">stage_times_ms + total_time_ms</text>
+  <path d="M2155 975 L2155 945" class="flow-dashed"/>
+
+  <!-- Contract bus links -->
+  <path d="M485 819 L485 850" class="bus-link"/>
+  <path d="M745 819 L745 825" class="bus-link"/>
+  <path d="M1030 819 L1030 850" class="bus-link"/>
+  <path d="M1305 819 L1305 850" class="bus-link"/>
+  <path d="M1575 819 L1575 850" class="bus-link"/>
+  <path d="M1852 819 L1852 850" class="bus-link"/>
+  <path d="M2155 819 L2155 850" class="bus-link"/>
+
+  <line x1="65" y1="1080" x2="2335" y2="1080" class="divider"/>
+
+  <!-- Routing and aggregation details -->
+  <text x="65" y="1125" class="node-title">Pipeline 编排责任</text>
+  <rect x="145" y="1140" width="420" height="130" class="pending"/>
+  <text x="355" y="1172" text-anchor="middle" class="node-title">预处理与检测请求拆分</text>
+  <text x="355" y="1202" text-anchor="middle" class="body">StrategyResult.preprocess_ops → Preprocessor</text>
+  <text x="355" y="1230" text-anchor="middle" class="body">阈值与 input_size → DetectionRequest</text>
+  <text x="355" y="1256" text-anchor="middle" class="small">Detector 不接收完整 StrategyResult</text>
+  <rect x="620" y="1140" width="420" height="130" class="pending"/>
+  <text x="830" y="1172" text-anchor="middle" class="node-title">路由与 fallback 追踪</text>
+  <text x="830" y="1202" text-anchor="middle" class="body">requested_detector_id</text>
+  <text x="830" y="1230" text-anchor="middle" class="body">resolved_detector_id / fallback_reason</text>
+  <text x="830" y="1256" text-anchor="middle" class="small">由 PipelineResult 统一记录</text>
+  <rect x="1095" y="1140" width="420" height="130" class="pending"/>
+  <text x="1305" y="1172" text-anchor="middle" class="node-title">身份与坐标约束</text>
+  <text x="1305" y="1202" text-anchor="middle" class="body">预处理保持 frame_id / sensor / source</text>
+  <text x="1305" y="1230" text-anchor="middle" class="body">检测框恢复为原图 xyxy_pixels</text>
+  <text x="1305" y="1256" text-anchor="middle" class="small">同一帧保持同一 trace_id</text>
+  <rect x="1570" y="1140" width="420" height="130" class="pending"/>
+  <text x="1780" y="1172" text-anchor="middle" class="node-title">在线 / 离线增量分离</text>
+  <text x="1780" y="1202" text-anchor="middle" class="body">在线：IncrementalSelector 仅选样</text>
+  <text x="1780" y="1230" text-anchor="middle" class="body">离线：IncrementalEvaluator 评估晋级</text>
+  <text x="1780" y="1256" text-anchor="middle" class="small">在线 Pipeline 不触发训练</text>
+  <rect x="2045" y="1140" width="240" height="130" class="pending"/>
+  <text x="2165" y="1172" text-anchor="middle" class="node-title">计时输出</text>
+  <text x="2165" y="1202" text-anchor="middle" class="body">stage_times_ms</text>
+  <text x="2165" y="1230" text-anchor="middle" class="body">total_time_ms</text>
+  <text x="2165" y="1256" text-anchor="middle" class="small">DeploymentTimingResult</text>
+
+  <line x1="65" y1="1280" x2="2335" y2="1280" class="divider"/>
+
+  <!-- Offline chain -->
+  <text x="65" y="1325" class="node-title">离线训练、增量评估与硬件部署</text>
+  <rect x="145" y="1335" width="300" height="130" class="done"/>
+  <text x="295" y="1367" text-anchor="middle" class="node-title">data_pipeline/</text>
+  <text x="295" y="1397" text-anchor="middle" class="body">YOLO dataset</text>
+  <text x="295" y="1425" text-anchor="middle" class="body">scene / incremental manifest</text>
+  <text x="295" y="1452" text-anchor="middle" class="small">已完成</text>
+
+  <rect x="520" y="1315" width="300" height="92" class="pending"/>
+  <text x="670" y="1348" text-anchor="middle" class="node-title">场景模型训练</text>
+  <text x="670" y="1377" text-anchor="middle" class="body">→ 场景模型 ONNX</text>
+  <text x="670" y="1400" text-anchor="middle" class="small">同学 3：待实现</text>
+  <rect x="520" y="1430" width="300" height="92" class="pending"/>
+  <text x="670" y="1463" text-anchor="middle" class="node-title">检测模型训练</text>
+  <text x="670" y="1492" text-anchor="middle" class="body">→ det_ir / det_sar ONNX</text>
+  <text x="670" y="1515" text-anchor="middle" class="small">同学 4：待正式交付</text>
+  <rect x="520" y="1545" width="300" height="105" class="pending"/>
+  <text x="670" y="1578" text-anchor="middle" class="node-title">增量训练 Replay / KD</text>
+  <text x="670" y="1607" text-anchor="middle" class="body">→ IncrementalEvaluator</text>
+  <text x="670" y="1637" text-anchor="middle" class="small">New-mAP / KRR → 候选模型晋级</text>
+
+  <path d="M445 1375 L520 1361" class="flow-dashed"/>
+  <path d="M445 1400 L480 1400 L480 1476 L520 1476" class="flow-dashed"/>
+  <path d="M445 1425 L470 1425 L470 1598 L520 1598" class="flow-dashed"/>
+
+  <rect x="900" y="1345" width="230" height="110" class="pending"/>
+  <text x="1015" y="1378" text-anchor="middle" class="node-title">ONNX 检查</text>
+  <text x="1015" y="1408" text-anchor="middle" class="body">输入名 / shape / dtype</text>
+  <text x="1015" y="1437" text-anchor="middle" class="small">deployment/</text>
+  <rect x="1190" y="1345" width="190" height="110" class="pending"/>
+  <text x="1285" y="1380" text-anchor="middle" class="node-title">ATC 转换</text>
+  <text x="1285" y="1410" text-anchor="middle" class="body">ONNX → OM</text>
+  <text x="1285" y="1438" text-anchor="middle" class="small">有环境后实现</text>
+  <rect x="1440" y="1345" width="210" height="110" class="pending"/>
+  <text x="1545" y="1380" text-anchor="middle" class="node-title">CANN / ACL</text>
+  <text x="1545" y="1410" text-anchor="middle" class="body">多模型串行推理</text>
+  <text x="1545" y="1438" text-anchor="middle" class="small">昇腾 310B</text>
+  <rect x="1710" y="1345" width="230" height="110" class="pending"/>
+  <text x="1825" y="1380" text-anchor="middle" class="node-title">板端测试</text>
+  <text x="1825" y="1410" text-anchor="middle" class="body">FPS / mAP / P95</text>
+  <text x="1825" y="1438" text-anchor="middle" class="small">真实设备实测</text>
+  <rect x="2000" y="1345" width="285" height="110" class="pending"/>
+  <text x="2142" y="1380" text-anchor="middle" class="node-title">硬件工程交付</text>
+  <text x="2142" y="1410" text-anchor="middle" class="body">可执行 Demo + 视频</text>
+  <text x="2142" y="1438" text-anchor="middle" class="small">环境、模型、指标可追溯</text>
+
+  <path d="M820 1361 L860 1361 L860 1385 L900 1385" class="flow-dashed"/>
+  <path d="M820 1476 L860 1476 L860 1415 L900 1415" class="flow-dashed"/>
+  <path d="M1130 1400 L1190 1400" class="flow-dashed"/>
+  <path d="M1380 1400 L1440 1400" class="flow-dashed"/>
+  <path d="M1650 1400 L1710 1400" class="flow-dashed"/>
+  <path d="M1940 1400 L2000 1400" class="flow-dashed"/>
+
+  <!-- Status audit -->
+  <rect x="900" y="1505" width="1385" height="145" class="partial"/>
+  <text x="1592" y="1538" text-anchor="middle" class="node-title">当前仓库完成度审计</text>
+  <text x="1592" y="1570" text-anchor="middle" class="body">已完成：数据审计 / 固定划分 / YOLO 数据集 / 候选处理 / manifest / Dataset</text>
+  <text x="1592" y="1600" text-anchor="middle" class="body">已完成定义：Contracts v1 / Protocol / Schema / 安全序列化 / 契约测试</text>
+  <text x="1592" y="1630" text-anchor="middle" class="body">仅 MVP：文件名场景解析 / 旧规则决策 / Baseline 与 YOLO adapter / 元数据 buffer</text>
+
+  <!-- Collaboration strip -->
+  <rect x="65" y="1670" width="2270" height="72" fill="#f9fafb" stroke="#9ca3af" stroke-width="1.7" rx="7"/>
+  <text x="85" y="1714" class="node-title">协作：</text>
+  <text x="225" y="1714" class="body">develop 公共基线</text>
+  <text x="485" y="1714" class="body">→ 个人任务分支</text>
+  <text x="760" y="1714" class="body">→ 模块测试 + 全量测试</text>
+  <text x="1110" y="1714" class="body">→ Pull Request 合入 develop</text>
+  <text x="1545" y="1714" class="body">→ 接口与上下游评审</text>
+  <text x="1885" y="1714" class="body">→ 阶段验收后发布 master</text>
+</svg>
