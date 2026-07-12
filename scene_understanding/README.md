@@ -14,7 +14,7 @@
 
 ## 当前状态
 
-`baseline`：已有元数据/图像统计辅助 baseline；正式场景分类模型、训练入口与独立评估尚待实现。
+`reference`：已有元数据/文件名解析的参考实现；正式场景分类模型、训练入口与独立评估尚待实现。
 
 ### 当前代码与实际作用
 
@@ -25,6 +25,15 @@
 当前结论：参考 `SceneAnalyzer` 已接入 V1 Pipeline；正式训练场景模型尚未实现。
 
 正式实现必须实现 `common.interfaces.SceneAnalyzer`，接收 `ImageInput` 并返回 `SceneResult`。模型代码留在本目录，权重放在 `artifacts/models/scene/<model_id>/`，由同学 1 通过 `PipelineComponents.scene_analyzer` 注册；详见 [正式模型接入指南](../docs/model_integration_guide.md)。
+
+## MVP/reference 边界
+
+- `BaselineSceneAnalyzer` 是 reference：它读取元数据和文件名，不是训练得到的分类器。
+- 当前 reference Pipeline 正在使用它，因此在正式 SceneAnalyzer 接入前不能直接删除。
+- 它不得用于计算 Accuracy、Macro-F1、混淆矩阵或证明模型泛化能力。
+- 正式模型必须读取图像内容，并通过同一 `SceneAnalyzer` Protocol 接入。
+
+**退役条件：**正式场景模型完成固定 test split 评估、登记模型版本、通过契约测试并由 `PipelineComponents.scene_analyzer` 接入后，默认 Pipeline 才能停止使用该 reference。仍需保留的烟雾测试逻辑应迁入测试夹具或明确的 reference 区。
 
 ### 负责人接下来要完成的事项
 
@@ -52,7 +61,7 @@ class SceneAnalyzer(Protocol):
 ## 最小实现模板
 
 ```python
-from common.contracts_v1 import SceneResult
+from common.contracts import SceneResult
 
 class MySceneAnalyzer:
     def analyze(self, item, trace_id):

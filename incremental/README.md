@@ -16,7 +16,7 @@
 
 ## 当前状态
 
-`baseline`：仅保存候选元数据的 buffer；在线 Selector 和离线 Evaluator 的 v1 实现、Replay/KD/EWC 均未完成。
+`reference`：在线 `IncrementalBuffer.select()` 已实现 v1 `IncrementalSelector` 并返回结构化结果；正式选样策略、离线 `IncrementalEvaluator`、Replay/KD/EWC 均未完成。
 
 ### 当前代码与实际作用
 
@@ -25,6 +25,15 @@
 - 当前没有 Replay、KD、KRR、New-mAP、候选模型评估或稳定版本晋级实现。
 
 当前结论：该模块是 V1 在线候选元数据选择器，不等于增量学习系统。
+
+## MVP/reference 边界
+
+- `IncrementalBuffer` 是在线 reference Selector，只保存候选元数据，不复制图像、不确认标签、不训练模型。
+- 它当前被 reference Pipeline 使用，但不代表 Replay、KD、EWC、New-mAP 或 KRR 已实现。
+- 离线 `IncrementalEvaluator` 不进入逐帧在线 Pipeline。
+- 后续正式 Selector 可以替换选样规则，离线训练和模型晋级仍保持独立。
+
+**退役条件：**正式 Selector 完成选样协议、候选可追溯测试并通过 `PipelineComponents.incremental_selector` 接入后，可以停止默认使用该 buffer。若它仍作为简单选样基线，应保留用于消融；只有默认装配、测试和实验均不再引用时才可删除。Evaluator、Replay 和 KD 的完成不自动意味着在线 Selector 必须删除。
 
 ### 负责人接下来要完成的事项
 
@@ -57,7 +66,7 @@ class IncrementalEvaluator(Protocol):
 ## 最小实现模板
 
 ```python
-from common.contracts_v1 import IncrementalSelectionResult
+from common.contracts import IncrementalSelectionResult
 
 class NeverSelect:
     def select(self, item, detections):

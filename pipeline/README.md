@@ -18,10 +18,19 @@ Pipeline 将单帧输入编排为 `SceneResult`、`QualityResult`、`StrategyRes
 - `controller.py`：加载单图为 `FrameMeta/ImageInput`，装配参考场景、质量、决策、检测、增量选择组件。
 - `preprocessing.py`：只支持 `raw` 的 Identity Preprocessor，保证不修改 `FrameMeta`。
 - `router.py`：精确 ID Router；找不到请求检测器时抛出可恢复错误，由 Pipeline 显式切换默认检测器并写入最终结果。
-- `tools/run_pipeline_v1.py`：正式 V1 单图 JSON 入口。
+- `tools/run_pipeline_v1.py`：V1 reference 单图 JSON 联调入口；输出契约正式，但默认组件不是正式比赛模型。
 - `tools/run_demo.py`：V1 结果的可视化演示包装器。
 
 当前参考组件包括元数据场景 baseline、图像质量统计、规则决策、亮区检测和仅记录元数据的候选选择；同学 3、4、5、6 的正式模型/硬件后端后续通过同一 Protocol 替换。
+
+## MVP/reference 边界
+
+- `V1Pipeline`、`PipelineComponents`、Router、模型注册和序列化是正式系统基础，不属于待删除 MVP。
+- `build_v1_demo_pipeline()`、`IdentityPreprocessor` 及其默认装配的 Scene/Quality/Decision/Detector/Selector 是 reference 运行链。
+- reference 链只用于 CI、接口联调和 Demo；它输出合法 `PipelineResult`，但不代表模型精度或设备性能。
+- 正式模型不得修改 `V1Pipeline` 调用顺序，应通过 `PipelineComponents` 替换组件。
+
+**退役条件：**只有 Scene、Quality/Decision、默认 Detector、IR/SAR Detector、IncrementalSelector 和部署 backend 均完成登记与集成验收，且正式装配入口覆盖正常、空结果和 fallback 后，才能停止默认使用 `build_v1_demo_pipeline()`。V1 编排器、Router、factory 和模型注册继续保留；reference 测试如仍有价值，应迁入测试夹具或独立 reference 区。
 
 ## 在线顺序
 

@@ -14,7 +14,7 @@
 
 ## 当前状态
 
-`baseline`：规则策略存在；QualityEstimator 的 v1 接入和训练/策略消融尚待实现。
+`reference`：`BasicQualityEstimator` 和 `RuleBasedPlanner` 已按 v1 接口接入；正式学习式质量/决策模型与策略消融尚待实现。
 
 ### 当前代码与实际作用
 
@@ -25,6 +25,15 @@
 当前结论：质量统计和规则决策已接入 V1 Pipeline，正式学习式质量/决策模型尚未实现。
 
 正式实现分别实现 `common.interfaces.QualityEstimator` 与 `DecisionEngine`，输出 `QualityResult` 和 `StrategyResult`。DecisionEngine 只选择稳定的 `detector_id`，不加载检测权重；注册与资源规则见 [正式模型接入指南](../docs/model_integration_guide.md)。
+
+## MVP/reference 边界
+
+- `BasicQualityEstimator` 是非监督统计 reference，不是天气识别器或学习式质量模型。
+- `RuleBasedPlanner` 是可解释规则 baseline，可用于固定策略对照和 fallback，但不能宣称为训练得到的 Decision Model。
+- 两者当前被 reference Pipeline 使用；Router fallback 仍由 Pipeline 负责记录。
+- YOLO 推理、NMS 和检测器加载不属于本模块。
+
+**退役条件：**学习式实现完成契约测试、策略消融、模型登记并通过 `PipelineComponents` 接入后，可以停止把统计/规则组件作为默认装配。`RuleBasedPlanner` 若仍承担可解释 fallback 或消融基线，应继续保留并明确用途；只有无默认、fallback、测试和实验引用时才可删除。
 
 ### 负责人接下来要完成的事项
 
@@ -54,7 +63,7 @@ class DecisionEngine(Protocol):
 ## 最小实现模板
 
 ```python
-from common.contracts_v1 import QualityResult, QualityLevel
+from common.contracts import QualityLevel, QualityResult
 
 class MyQualityEstimator:
     def assess(self, item, trace_id):
