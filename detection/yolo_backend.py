@@ -1,4 +1,4 @@
-"""Ultralytics YOLO adapter implementing the shared detector contract."""
+"""Ultralytics YOLO adapter implementing the Contracts v1 detector interface."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from typing import Any
 
 import numpy as np
 
-from common.contracts import DetectionResult, ImageInput, StrategyResult
+from common.contracts import DetectionRequest, DetectionResult, ImageInput
 from common.errors import BackendUnavailable, RecoverableModelError
 
 
@@ -23,8 +23,16 @@ def _to_numpy(value: Any, dtype: np.dtype) -> np.ndarray:
 
 
 class YoloDetector:
-    def __init__(self, weights: str | Path, device: str = "cpu", model: Any | None = None) -> None:
+    def __init__(
+        self,
+        weights: str | Path,
+        *,
+        detector_id: str = "yolo",
+        device: str = "cpu",
+        model: Any | None = None,
+    ) -> None:
         self.weights = Path(weights)
+        self.detector_id = detector_id
         self.device = device
         if model is not None:
             self.model = model
@@ -34,40 +42,46 @@ class YoloDetector:
         try:
             from ultralytics import YOLO
         except ImportError as exc:
-            raise BackendUnavailable("Ultralytics is not installed; install requirements-train.txt") from exc
+            raise BackendUnavailable("Ultralytics is not installed") from exc
         try:
             self.model = YOLO(str(self.weights))
         except Exception as exc:
             raise BackendUnavailable(f"unable to load YOLO weights: {exc}") from exc
 
-    def detect(self, item: ImageInput, strategy: StrategyResult) -> DetectionResult:
+    def detect(self, item: ImageInput, request: DetectionRequest) -> DetectionResult:
         started = perf_counter()
         try:
             predictions = self.model.predict(
                 source=item.image,
-                imgsz=(strategy.input_size[1], strategy.input_size[0]),
-                conf=strategy.confidence_threshold,
-                iou=strategy.nms_threshold,
+                imgsz=(request.input_size[1], request.input_size[0]),
+                conf=request.conf_threshold,
+                iou=request.nms_threshold,
                 device=self.device,
                 verbose=False,
             )
             boxes_object = predictions[0].boxes
             if boxes_object is None:
-                boxes = np.empty((0, 4), dtype=np.float32)
-                scores = np.empty((0,), dtype=np.float32)
-                labels = np.empty((0,), dtype=np.int64)
+                boxes: tuple[tuple[float, float, float, float], ...] = ()
+                scores: tuple[float, ...] = ()
+                labels: tuple[int, ...] = ()
             else:
-                boxes = _to_numpy(boxes_object.xyxy, np.float32).reshape(-1, 4)
-                scores = _to_numpy(boxes_object.conf, np.float32).reshape(-1)
-                labels = _to_numpy(boxes_object.cls, np.int64).reshape(-1)
+                raw_boxes = _to_numpy(boxes_object.xyxy, np.float32).reshape(-1, 4)
+                raw_scores = _to_numpy(boxes_object.conf, np.float32).reshape(-1)
+                raw_labels = _to_numpy(boxes_object.cls, np.int64).reshape(-1)
+                boxes = tuple(tuple(float(value) for value in box) for box in raw_boxes)
+                scores = tuple(float(value) for value in raw_scores)
+                labels = tuple(int(value) for value in raw_labels)
         except RecoverableModelError:
             raise
         except Exception as exc:
-            raise RecoverableModelError(f"YOLO inference failed: {exc}") from exc
+            raise RecoverableModelError(f"yolo_inference_failed: {exc}") from exc
         return DetectionResult(
+            frame_id=item.meta.frame_id,
+            trace_id=request.trace_id,
             boxes=boxes,
             scores=scores,
             labels=labels,
-            inference_time=perf_counter() - started,
+            coordinate_format="xyxy_pixels",
             model_version=self.weights.stem or "yolo",
+            inference_time_ms=(perf_counter() - started) * 1000.0,
         )

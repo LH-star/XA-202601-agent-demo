@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Protocol, runtime_checkable
 
-from common.contracts_v1 import (
+from common.contracts import (
     DetectionRequest,
     DetectionResult,
     ImageInput,

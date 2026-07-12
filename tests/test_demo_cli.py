@@ -24,7 +24,7 @@ def test_demo_cli_outputs_json_and_visualization(tmp_path: Path, capsys):
 
     payload = json.loads(capsys.readouterr().out)
     assert code == 0
-    assert payload["scene"]["sensor_type"] == "sar"
-    assert payload["scene"]["scene_type"] == "sea"
-    assert payload["incremental"]["buffer_size"] >= 0
+    assert payload["result"]["contract_version"] == "1.0"
+    assert payload["result"]["scene"]["sensor_type"] == "SAR"
+    assert payload["result"]["scene"]["scene_label"] == "sea"
     assert output.is_file()

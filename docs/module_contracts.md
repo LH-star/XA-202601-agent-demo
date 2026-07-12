@@ -4,10 +4,10 @@
 
 ## 1. Contracts v1 状态
 
-当前仓库有可运行 MVP，旧运行类型位于 `common/contracts.py`。Contracts v1 的实施分三步：
+Contracts v1 的实施分三步：
 
-1. PR1 新增 `common/contracts_v1.py`、`common/interfaces.py`、序列化规则、11 个 JSON Schema 和契约测试；当前 Pipeline 行为保持不变。
-2. PR2 将 Pipeline、baseline、YOLO adapter 和 Demo 一次性迁移到 v1；`common/contracts.py` 删除 legacy dataclass 并稳定重新导出 Contracts v1。
+1. PR1 新增 `common/contracts_v1.py`、`common/interfaces.py`、序列化规则、11 个 JSON Schema 和契约测试。
+2. PR2 已将 Pipeline、baseline、YOLO adapter、候选选择和 Demo 迁移到 v1；`common/contracts.py` 已删除 legacy dataclass 并稳定重新导出 Contracts v1。
 3. PR3 增加配置、模型注册、CPU backend、CI 与自动门禁。
 
 业务代码在 PR2 之后只能使用：
@@ -18,24 +18,17 @@ from common.contracts import PipelineResult
 
 `common/contracts_v1.py` 保留为版本定义文件；业务模块不长期直接导入它。
 
-## Contracts v1 过渡期导入规则
+## Contracts v1 公共导入规则
 
-- `common/contracts.py` 是当前可运行 MVP 的旧类型入口；`common/contracts_v1.py` 是已冻结的 v1 定义入口。
-- Pipeline、baseline、YOLO adapter 与 demo 尚未迁移到 v1；这项系统迁移属于 PR2，不在 Contracts v1 PR1 范围内。
-- 在 PR1 到 PR2 的短暂过渡期，新建的、仅面向 v1 的模块可以显式导入定义，例如：
-
-  ```python
-  from common.contracts_v1 import DetectionResult
-  ```
-
-  这只是临时规则。禁止复制 dataclass、重新声明同名类型，或维护 legacy/v1 的双重字段映射。
-- PR2 完成后，业务模块统一改为稳定公共入口，例如：
+- `common/contracts.py` 是所有业务模块的稳定公共类型入口；`common/contracts_v1.py` 是版本定义、Schema 和契约测试入口。
+- Pipeline、baseline、YOLO adapter、候选选择与 demo 已迁移到 v1。禁止恢复 legacy dataclass、复制同名类型或维护 legacy/v1 的双重字段映射。
+- 业务模块统一使用稳定公共入口：
 
   ```python
   from common.contracts import DetectionResult
   ```
 
-- 届时 `common/contracts.py` 负责稳定再导出，`common/contracts_v1.py` 继续只承担版本定义；业务代码不再长期依赖版本定义文件。
+- `common/contracts.py` 负责稳定再导出，`common/contracts_v1.py` 继续只承担版本定义；业务代码不长期依赖版本定义文件。
 
 ## 2. 通用约定
 
@@ -191,7 +184,7 @@ ImageInput -> SceneAnalyzer -> QualityEstimator -> DecisionEngine
 - 维护公共契约、配置、随机种子、日志和模型版本规则；
 - 编排在线 Pipeline，生成 trace_id、阶段耗时、warning 和 fallback 记录；
 - 维护契约测试、集成测试与发布验收入口；
-- 在 PR2 实现 Router、实际预处理调用和 fallback 记录。
+- 维护 Router、实际预处理调用和 fallback 记录的集成测试。
 
 ### 不负责
 
@@ -306,7 +299,7 @@ Deployment backend -> Timing / Benchmark results
 ## 11. fallback 规则
 
 - 输入文件不存在或坏图：抛出 InputError，不进入模型链路；
-- 模型可恢复错误：PR2 记录 warning 后请求 default detector；
+- 模型可恢复错误：Pipeline 记录 warning 后请求 default detector；
 - Router 不静默替换 detector；Pipeline 记录 requested_detector_id、resolved_detector_id 和 fallback_reason；
 - 决策未知时可请求 baseline，但这属于 StrategyResult 的决策回退；
 - 候选增量模型不达标：`promoted=false`，稳定模型版本不变；

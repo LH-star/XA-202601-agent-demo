@@ -1,5 +1,7 @@
 # 昇腾 310B 部署与工程化模块
 
+ONNX/OM backend 放在对应 `SceneAnalyzer` 或 `Detector` 封装内部，并把私有输出适配成公共 Contract。逐帧耗时由 Pipeline 汇总为 `DeploymentTimingResult`，离线硬件测试返回 `DeploymentBenchmarkResult`；资源位置与边界见 [正式模型接入指南](../docs/model_integration_guide.md)。
+
 ## 负责人
 
 同学 6，昇腾 310B 部署与工程化负责人；端侧 FPS 对应赛事 10 分性能指标。

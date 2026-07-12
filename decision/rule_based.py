@@ -1,24 +1,31 @@
-"""Independent task-decision model producing detector strategy."""
+"""Reference task decision engine using Contracts v1."""
 
-from common.contracts import SceneResult, StrategyResult
+from __future__ import annotations
+
+from common.contracts import QualityResult, SceneLabel, SceneResult, SensorType, StrategyResult
 
 
 class RuleBasedPlanner:
-    def __init__(self, detector_name: str = "baseline") -> None:
-        self.detector_name = detector_name
+    """Choose a reference detector ID without claiming learned policy behavior."""
 
-    def plan(self, scene: SceneResult) -> StrategyResult:
-        fallback = scene.confidence < 0.5
-        mode = "contrast" if scene.sensor_type == "ir" else "normalize"
-        if fallback:
-            mode = "safe_resize"
-        confidence = 0.20 if scene.scene_type in {"forest", "urban"} else 0.25
+    def plan(self, scene: SceneResult, quality: QualityResult) -> StrategyResult:
+        detector_id = {
+            SensorType.IR: "det_ir",
+            SensorType.SAR: "det_sar",
+        }.get(scene.sensor_type, "baseline")
+        decision_fallback = scene.sensor_type is SensorType.UNKNOWN or scene.scene_label is SceneLabel.UNKNOWN
+        confidence = 0.20 if scene.scene_label in {SceneLabel.FOREST, SceneLabel.URBAN} else 0.25
+        warnings = ("unknown_scene",) if decision_fallback else ()
         return StrategyResult(
-            preprocessing_mode=mode,
-            detector_name=self.detector_name,
+            frame_id=scene.frame_id,
+            trace_id=scene.trace_id,
+            detector_id=detector_id,
+            preprocess_ops=("raw",),
             input_size=(640, 512),
-            confidence_threshold=confidence,
+            conf_threshold=confidence,
             nms_threshold=0.45,
-            sensor_weight=0.5 if scene.sensor_type == "unknown" else 1.0,
-            fallback_used=fallback,
+            fusion_mode="none",
+            fallback_used=decision_fallback,
+            strategy_version="rule_decision_v1",
+            warnings=warnings,
         )

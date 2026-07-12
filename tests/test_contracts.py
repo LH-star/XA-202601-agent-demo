@@ -1,21 +1,8 @@
-import numpy as np
-import pytest
-
-from common.contracts import DetectionResult, SceneResult
-from common.errors import ContractError
+from common import contracts
+from common.contracts_v1 import DetectionResult, ImageInput, PipelineResult
 
 
-def test_detection_result_rejects_mismatched_lengths():
-    with pytest.raises(ContractError, match="same length"):
-        DetectionResult(
-            boxes=np.zeros((2, 4)),
-            scores=np.ones(1),
-            labels=np.zeros(2),
-            inference_time=0.1,
-            model_version="baseline-0.1.0",
-        )
-
-
-def test_scene_result_rejects_out_of_range_quality():
-    with pytest.raises(ContractError, match=r"\[0, 1\]"):
-        SceneResult("air", "ir", 1.2, 0, 0, 0, 0.8)
+def test_public_contract_module_reexports_v1_types():
+    assert contracts.DetectionResult is DetectionResult
+    assert contracts.ImageInput is ImageInput
+    assert contracts.PipelineResult is PipelineResult

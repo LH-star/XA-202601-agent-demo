@@ -1,5 +1,7 @@
 # 增量学习模块
 
+在线实现 `common.interfaces.IncrementalSelector` 并返回 `IncrementalSelectionResult`；离线模型比较实现 `IncrementalEvaluator` 并返回 `IncrementalEvaluationResult`。两者不得退回单一 `bool consider()`；资源与接入示例见 [正式模型接入指南](../docs/model_integration_guide.md)。
+
 ## 负责人
 
 同学 5，增量学习负责人；New-mAP 与 KRR 对应赛事 20 分增量指标。
@@ -18,15 +20,15 @@
 
 ### 当前代码与实际作用
 
-- `buffer.py` 中的 `IncrementalBuffer` 在检测为空或最高置信度低于阈值时，保存 `image_id` 和图像路径元数据。
-- 它不复制受限图像、不确认标签、不训练模型，返回值仍是旧式 `bool`。
+- `buffer.py` 中的 `IncrementalBuffer` 在检测为空或最高置信度低于阈值时，保存 `frame_id` 和图像路径元数据。
+- 它不复制受限图像、不确认标签、不训练模型，返回结构化 v1 `IncrementalSelectionResult`。
 - 当前没有 Replay、KD、KRR、New-mAP、候选模型评估或稳定版本晋级实现。
 
-当前结论：该模块目前只是旧 MVP 的候选元数据缓冲区，不等于增量学习系统。
+当前结论：该模块是 V1 在线候选元数据选择器，不等于增量学习系统。
 
 ### 负责人接下来要完成的事项
 
-- 将在线选样实现为 v1 `IncrementalSelector`，返回结构化 `IncrementalSelectionResult`。
+- 保持在线选样符合 v1 `IncrementalSelector`，并继续返回结构化 `IncrementalSelectionResult`。
 - 将离线评估实现为 `IncrementalEvaluator`，返回 `IncrementalEvaluationResult`；在线 Pipeline 不调用 Evaluator。
 - 先实现 Replay，再实现 Replay+KD；只有旧类保持不足时再评估 EWC。
 - 统一记录 base/candidate 版本、old mAP、KRR、New-mAP、更新时间和晋级/拒绝原因。
