@@ -81,6 +81,11 @@ def test_collaboration_rules_cover_branches_roles_and_weeks():
 def test_root_readme_describes_actual_pipeline_and_copyable_upload_example():
     content = (ROOT / "README.md").read_text(encoding="utf-8")
     required_terms = [
+        "在线与离线双链路",
+        "在线不等于联网",
+        "模块作用与当前状态",
+        "岗位阅读入口",
+        "第一次操作步骤",
         "离线数据工程链路",
         "在线推理链路",
         "Preprocessor",

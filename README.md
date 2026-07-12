@@ -2,6 +2,10 @@
 
 XA-202601 是六人协作的 Python 单仓库项目，目标是在 IR/SAR 图像上形成可审计、可替换、可部署准备的智能体闭环。岗位分工以队内《XA-202601 时变场景快速学习智能体项目小组分工》为组织依据，以本仓库 Contracts v1 和真实数据审计结果为技术边界。
 
+## 在线与离线双链路
+
+在线不等于联网。在线表示系统收到单帧或连续 IR/SAR 图像后的实时推理过程；离线表示数据准备、模型训练、评估和模型晋级过程。在线链路通常没有真实标签，不能在推理时读取 test 标签或临时训练模型。
+
 项目分为离线数据工程链路和在线推理链路，两者通过固定数据版本、模型版本和 Contracts v1 衔接：
 
 ```text
@@ -17,11 +21,20 @@ IR/SAR 帧 -> Preprocessor
 -> IncrementalSelector -> Deployment 计时/昇腾硬件输出
 ```
 
+| 对比项 | 离线链路 | 在线链路 |
+| --- | --- | --- |
+| 主要输入 | 批量图像、YOLO 标签、classes、manifest | 单帧或连续 IR/SAR 图像 |
+| 是否使用真实标签 | 训练和评估阶段按固定 split 使用 | 不使用真实标签 |
+| 主要工作 | 审计、划分、增强、训练、评估、模型登记 | 场景识别、质量评估、决策、预处理、检测、候选选择 |
+| 时间要求 | 可运行分钟或小时，强调可复现 | 逐帧运行，强调延迟、稳定和 fallback |
+| 主要输出 | 数据版本、模型权重、配置、指标与报告 | `PipelineResult`、检测结果、warning 和阶段耗时 |
+| 模型更新 | 允许训练候选模型并离线验收 | 只加载已登记和已验收模型，不边推理边训练 |
+
 `IncrementalEvaluator` 用于离线比较基础模型和候选增量模型，不放进逐帧在线推理链路。Pipeline 只负责编排和追踪，不替代各岗位的模型算法。
 
 IR 与 SAR 默认独立建模和评估；项目没有空间配准或明确配对证据时，不强行做特征融合或同步增强。
 
-## 当前状态
+## 模块作用与当前状态
 
 仓库统一使用四种状态描述，避免把可运行代码等同于正式比赛能力：
 
@@ -30,20 +43,21 @@ IR 与 SAR 默认独立建模和评估；项目没有空间配准或明确配对
 - **正式模型**：由岗位负责人训练、评估、登记版本并通过 Pipeline 集成验收的实现。
 - **待实现**：只有接口、说明或占位结构，尚无可验证实现。
 
-| 区域 | 状态 | 负责人 |
-| --- | --- | --- |
-| `common/` | Contracts v1 已成为稳定公共导入层，并有契约、Schema、序列化测试 | 同学 1 |
-| `data_pipeline/` | 数据审计、固定划分、YOLO 数据集、候选处理、manifest、Dataset 已较成熟 | 同学 2 |
-| `tools/` | 数据工具、V1 JSON 入口和 V1 可视化演示入口可用 | 同学 1、2 |
-| `scene_understanding/` | 元数据 baseline 已接入 V1；尚无正式训练场景模型 | 同学 3 |
-| `decision/` | 质量统计与规则策略 baseline 已接入 V1；尚无正式决策模型 | 同学 3 |
-| `detection/` | 参考检测器、YOLO adapter 与后处理已使用 V1；需补独立 IR/SAR 正式检测器 | 同学 4 |
-| `incremental/` | 结构化候选选择已接入 V1；尚未实现 Replay、KD 或 EWC | 同学 5 |
-| `pipeline/` | PR2 V1 Pipeline、Router fallback、计时、CLI 与集成测试已完成；等待正式模型替换 | 同学 1 |
-| `deployment/` | 部署与计时接口规划中；无真实 Ascend 成果声明 | 同学 6 |
-| `schemas/` | Contracts v1 JSON Schema 已定义 | 同学 1 |
-| `tests/` | 契约、序列化、数据工程和 reference 运行时测试存在 | 全体，集成由同学 1 维护 |
-| `datasets_r1_base_train/` | 受限原始数据，只读，不提交、不修改 | 同学 2 管理使用规则 |
+| 区域 | 主要作用 | 当前状态 | 负责人 |
+| --- | --- | --- | --- |
+| `common/` | 公共 Contract、Protocol、异常和安全序列化 | **正式基础**：Contracts v1 已稳定并有契约、Schema、序列化测试 | 同学 1 |
+| `data_pipeline/` | 数据审计、固定划分、YOLO 导出、增强候选和 Dataset | **正式基础**：数据工程 v1 已完成；历史绝对路径 manifest 需重新生成 | 同学 2 |
+| `scene_understanding/` | 场景识别与传感器信息输出 | **reference**：当前只按元数据/文件名解析；正式四类场景模型待实现 | 同学 3 |
+| `decision/` | 图像质量评估和检测策略生成 | **reference**：统计质量与规则决策已接入；正式模型和消融待实现 | 同学 3 |
+| `detection/` | IR/SAR 检测、后处理、坐标恢复和 ONNX 交接 | **混合**：YOLO adapter/后处理是正式基础，亮区检测器是 reference，正式 IR/SAR 权重待交付 | 同学 4 |
+| `incremental/` | 在线候选选择和离线增量训练/评估 | **reference/待实现**：在线元数据 Selector 可用；Replay、KD、Evaluator 待实现 | 同学 5 |
+| `pipeline/` | 跨模块编排、路由、fallback、计时和最终 JSON | **正式基础 + reference 装配**：V1 编排已完成，等待真实模型替换默认组件 | 同学 1 |
+| `deployment/` | ONNX/OM、CANN/ACL、昇腾推理和性能评测 | **待实现**：当前只有契约和验收规划，无真实 Ascend 结果 | 同学 6 |
+| `tools/` | 数据命令和 reference Pipeline/Demo CLI | **可用**：按工具用途由同学 1、2 分别维护 | 同学 1、2 |
+| `configs/` | 模型资源、后端和数据版本登记 | **正式基础**：已有 registry 样例，正式模型交付后补真实条目 | 同学 1 与模型负责人 |
+| `schemas/` | Contracts v1 JSON Schema | **正式基础**：已定义并测试 | 同学 1 |
+| `tests/` | 契约、数据、模块和端到端回归测试 | **正式基础**：当前全量测试通过 | 全体，集成由同学 1 维护 |
+| `datasets_r1_base_train/` | 受限原始数据源 | **只读资产**：不提交、不修改 | 同学 2 管理使用规则 |
 
 PR2 已完成参考运行时迁移：可处理单张真实图像并输出标准 V1 JSON。场景、检测、增量与 Ascend 的正式比赛模型和指标仍需由对应岗位继续交付。
 
@@ -76,6 +90,41 @@ PR2 已完成参考运行时迁移：可处理单张真实图像并输出标准 
 `tools/` 的归属按用途确定：数据审计、划分、manifest、图像处理由同学 2 维护；`tools/run_demo.py` 是同学 1 的公共演示入口。任何人都不要为了方便在别人的目录中添加算法实现；跨目录需求先在 Issue 和 PR 中写清楚调用关系。
 
 分工文档中涉及“IR/SAR 空间对齐、同步增强、天气/遮挡监督标签、多模态特征融合”的内容均为候选技术路线。当前数据没有明确配对或监督证据时，不得直接作为默认实现；先由同学 2 审计配对关系和标签依据，再由同学 1 组织接口评审。
+
+## 岗位阅读入口
+
+所有成员开始开发前都要按顺序阅读：
+
+1. 本 README：了解在线/离线链路、模块状态、代码边界和 Git 流程；
+2. [模块接口契约](docs/module_contracts.md)：确认跨模块输入输出、错误和 JSON 规则；
+3. [正式模型接入指南](docs/model_integration_guide.md)：确认模型代码、权重、注册和 Pipeline 装配位置；
+4. [团队协作说明](docs/team_collaboration.md)：确认分支、PR、评审和发布规则；
+5. [任务清单](docs/issue_backlog.md)：确认任务状态、依赖和验收标准；
+6. 自己模块的 README：确认当前文件作用、reference 边界和退役条件。
+
+| 岗位 | 主要目录 | 必须补充阅读 |
+| --- | --- | --- |
+| 同学 1 总负责人 | `common/`、`pipeline/` | [pipeline/README.md](pipeline/README.md)、[模块接口契约](docs/module_contracts.md) |
+| 同学 2 数据工程 | `data_pipeline/`、数据类 `tools/` | [data_pipeline/README.md](data_pipeline/README.md)、[manifest 字段说明](docs/manifest_schema.md)、[数据交接说明](docs/data_engineering_handoff.md) |
+| 同学 3 Scene Agent | `scene_understanding/`、`decision/` | [场景 README](scene_understanding/README.md)、[决策 README](decision/README.md)、[场景 manifest](docs/scene_manifest.csv) |
+| 同学 4 Detector Agent | `detection/` | [detection/README.md](detection/README.md)、各数据版本的 `dataset.yaml` |
+| 同学 5 增量学习 | `incremental/` | [incremental/README.md](incremental/README.md)、[增量 manifest](docs/incremental_split_manifest.csv) |
+| 同学 6 昇腾部署 | `deployment/` | [deployment/README.md](deployment/README.md)、[模型接入指南](docs/model_integration_guide.md) |
+
+其中 `scene_manifest.csv` 和 `incremental_split_manifest.csv` 当前仍含历史 `.worktrees/mvp` 绝对路径。字段 schema 可以先阅读，但正式训练前必须由同学 2 从当前数据资产重新生成，不能直接使用失效路径。
+
+## 第一次操作步骤
+
+新成员第一次开始任务时按下面顺序执行；后文提供完整 PowerShell 命令：
+
+1. 接受仓库协作者邀请，克隆仓库并切换到最新 `develop`；
+2. 按“岗位阅读入口”读完公共规则和自己的模块 README；
+3. 创建 `.venv`，安装 `requirements.txt` 中的公共依赖；
+4. 运行 `python -m pytest -q`，确认公共基线正常；
+5. 在 Issue 或组内领取一个任务，确认负责人、依赖、交付物和验收标准；
+6. 从最新 `develop` 创建一个短期任务分支，只修改自己的模块、关联测试和必要文档；
+7. 本地测试通过后只暂存本任务文件，push 功能分支并创建目标为 `develop` 的 PR；
+8. 根据审核意见继续推送同一分支，检查通过并获批后再合并；`master` 只接受阶段发布 PR。
 
 ## 成员从本地开发到 GitHub 合并的完整流程（Windows PowerShell）
 
@@ -115,16 +164,7 @@ git switch -c develop --track origin/develop
 
 ### 2. 先确认职责、接口和当前基线
 
-开始编码前依次阅读本 README、[模块接口契约](docs/module_contracts.md)、[正式模型接入指南](docs/model_integration_guide.md)、自己的模块 README 和 [任务清单](docs/issue_backlog.md)。先在 Issue 或组内确认自己领取的任务，再开始创建分支。
-
-| 岗位 | 只负责的主目录 | 开发前重点阅读 |
-| --- | --- | --- |
-| 同学 1 总负责人 | `common/`、`pipeline/` | [pipeline/README.md](pipeline/README.md)、[模块接口契约](docs/module_contracts.md) |
-| 同学 2 数据工程 | `data_pipeline/`、数据类 `tools/` | [data_pipeline/README.md](data_pipeline/README.md)、[manifest 字段说明](docs/manifest_schema.md) |
-| 同学 3 Scene Agent | `scene_understanding/`、`decision/` | [scene_understanding/README.md](scene_understanding/README.md)、[decision/README.md](decision/README.md) |
-| 同学 4 Detector Agent | `detection/` | [detection/README.md](detection/README.md) |
-| 同学 5 增量学习 | `incremental/` | [incremental/README.md](incremental/README.md) |
-| 同学 6 昇腾部署 | `deployment/` | [deployment/README.md](deployment/README.md) |
+开始编码前按上面的“岗位阅读入口”完成公共文档和本模块 README 阅读，并在 Issue 或组内确认自己领取的任务、依赖和验收标准。没有明确任务时不要先创建分支或跨目录试写实现。
 
 建立本机 Python 环境、安装基础与测试依赖，并确认公共基线正常：
 

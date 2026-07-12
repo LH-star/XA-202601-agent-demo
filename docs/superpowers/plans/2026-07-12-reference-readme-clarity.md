@@ -90,7 +90,7 @@ Run: `python -m pytest -q -p no:cacheprovider`
 
 Expected: 全部通过。
 
-- [ ] **Step 3: 检查变更并提交**
+- [x] **Step 3: 检查变更并提交**
 
 ```powershell
 git diff --check
