@@ -64,6 +64,27 @@ def test_processed_dataset_preserves_metadata_and_labels(tmp_path: Path):
     )
 
 
+def test_raw_jpeg_is_copied_byte_for_byte_and_reported_as_copy(tmp_path: Path):
+    dataset = tmp_path / "minimal"
+    image_dir = dataset / "images" / "train"
+    label_dir = dataset / "labels" / "train"
+    image_dir.mkdir(parents=True)
+    label_dir.mkdir(parents=True)
+    source_image = image_dir / "ir_r1_base_air_000001.jpg"
+    pixels = np.random.default_rng(17).integers(0, 256, size=(17, 19, 3), dtype=np.uint8)
+    Image.fromarray(pixels).save(source_image, quality=93, subsampling=0, progressive=True)
+    (label_dir / "ir_r1_base_air_000001.txt").write_text("0 0.5 0.5 0.2 0.2\n", encoding="utf-8")
+    output = tmp_path / "raw"
+
+    make_processed_dataset(dataset, output, mode="raw")
+
+    target_image = output / "images" / "train" / source_image.name
+    report = (output / "augmentation_report.md").read_text(encoding="utf-8")
+    assert target_image.read_bytes() == source_image.read_bytes()
+    assert "### IR / raw" in report
+    assert "- backend: copy" in report
+
+
 def test_denoise_strength_modes_are_supported_and_recorded(tmp_path: Path):
     dataset = make_yolo_dataset(tmp_path)
     output = tmp_path / "denoise_light"
@@ -138,7 +159,8 @@ def test_sensor_presets_drive_different_clahe_parameters(monkeypatch):
     assert calls == [(2.0, (8, 8)), (1.5, (8, 8))]
 
 
-def test_clahe_preserves_rgba_alpha(monkeypatch):
+@pytest.mark.parametrize("mode", ["clahe", "clahe_denoise"])
+def test_clahe_preserves_rgba_alpha(monkeypatch, mode: str):
     class FakeClahe:
         def apply(self, array):
             return np.clip(array.astype(np.uint16) + 1, 0, 255).astype(np.uint8)
@@ -157,7 +179,7 @@ def test_clahe_preserves_rgba_alpha(monkeypatch):
     array[:, :, 3] = np.arange(36, dtype=np.uint8).reshape(6, 6)
     image = Image.fromarray(array, mode="RGBA")
 
-    processed = process_image(image, "clahe", sensor="IR")
+    processed = process_image(image, mode, sensor="IR")
 
     assert processed.mode == "RGBA"
     assert np.array_equal(np.asarray(processed)[:, :, 3], array[:, :, 3])
@@ -185,8 +207,45 @@ def test_brightness_uses_sensor_default_and_explicit_override():
     assert np.all(overridden == 120)
 
 
+def test_tool_process_image_supports_legacy_raw_call():
+    image = Image.new("L", (4, 4), 64)
+
+    processed = process_image(image, "raw")
+
+    assert processed is not image
+    assert np.array_equal(np.asarray(processed), np.asarray(image))
+
+
+def test_tool_process_image_supports_legacy_positional_brightness_override():
+    image = Image.new("L", (4, 4), 100)
+
+    processed = process_image(image, "brightness", 1.2)
+
+    assert np.all(np.asarray(processed) == 120)
+
+
+@pytest.mark.parametrize(
+    "mode",
+    ["denoise", "denoise_light", "denoise_medium", "denoise_strong", "sharpen", "brightness"],
+)
+def test_pillow_processing_preserves_rgba_alpha(mode: str):
+    array = np.random.default_rng(29).integers(24, 232, size=(9, 9, 4), dtype=np.uint8)
+    image = Image.fromarray(array, mode="RGBA")
+
+    processed = process_image(image, mode, sensor="IR")
+
+    assert processed.mode == "RGBA"
+    assert np.array_equal(np.asarray(processed)[:, :, 3], array[:, :, 3])
+
+
 @pytest.mark.parametrize("brightness_factor", [0.0, -1.0, float("inf"), float("nan")])
 def test_brightness_override_must_be_positive_and_finite(brightness_factor: float):
+    with pytest.raises(ConfigError, match="positive finite"):
+        get_process_parameters("brightness", "IR", brightness_factor)
+
+
+@pytest.mark.parametrize("brightness_factor", [True, np.bool_(True)])
+def test_brightness_override_rejects_boolean(brightness_factor: object):
     with pytest.raises(ConfigError, match="positive finite"):
         get_process_parameters("brightness", "IR", brightness_factor)
 

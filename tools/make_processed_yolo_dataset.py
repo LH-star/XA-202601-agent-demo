@@ -17,12 +17,30 @@ from data_pipeline.image_processing import (
     PROCESS_MODES,
     get_process_parameters,
     processing_backend,
-    process_image,
+    process_image as _process_image,
     sensor_from_filename,
 )
 
 
 IMG_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff"}
+_SENSOR_UNSET = object()
+
+
+def process_image(
+    image: Image.Image,
+    mode: str,
+    brightness_factor: float | None = None,
+    *,
+    sensor: str | object = _SENSOR_UNSET,
+) -> Image.Image:
+    """Delegate processing while preserving the tool's legacy IR-like calls."""
+    effective_sensor = "IR" if sensor is _SENSOR_UNSET else sensor
+    return _process_image(
+        image,
+        mode,
+        sensor=effective_sensor,
+        brightness_factor=brightness_factor,
+    )
 
 
 def _effective_mode_for_sensor(sensor: str, mode: str, ir_mode: str | None, sar_mode: str | None) -> str:
@@ -121,16 +139,20 @@ def make_processed_dataset(
         count = 0
         if in_dir.is_dir():
             for image_path in sorted(path for path in in_dir.iterdir() if path.suffix.lower() in IMG_EXTS):
-                with Image.open(image_path) as image:
-                    sensor = sensor_from_filename(image_path)
-                    effective_mode = _effective_mode_for_sensor(sensor, mode, ir_mode, sar_mode)
-                    processed = process_image(
-                        image,
-                        effective_mode,
-                        sensor=sensor,
-                        brightness_factor=brightness_factor,
-                    )
-                    processed.save(out_dir / image_path.name)
+                sensor = sensor_from_filename(image_path)
+                effective_mode = _effective_mode_for_sensor(sensor, mode, ir_mode, sar_mode)
+                target_path = out_dir / image_path.name
+                if effective_mode == "raw":
+                    shutil.copy2(image_path, target_path)
+                else:
+                    with Image.open(image_path) as image:
+                        processed = _process_image(
+                            image,
+                            effective_mode,
+                            sensor=sensor,
+                            brightness_factor=brightness_factor,
+                        )
+                        processed.save(target_path)
                 mode_counts[effective_mode] = mode_counts.get(effective_mode, 0) + 1
                 sensor_counts[sensor] = sensor_counts.get(sensor, 0) + 1
                 count += 1

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -49,10 +50,13 @@ def get_process_parameters(
         raise ConfigError(f"unknown process mode: {mode}") from exc
 
     if mode == "brightness" and brightness_factor is not None:
-        try:
-            valid_override = math.isfinite(brightness_factor) and brightness_factor > 0
-        except TypeError:
+        if isinstance(brightness_factor, (bool, np.bool_)):
             valid_override = False
+        else:
+            try:
+                valid_override = math.isfinite(brightness_factor) and brightness_factor > 0
+            except TypeError:
+                valid_override = False
         if not valid_override:
             raise ConfigError("brightness_factor must be a positive finite number")
         parameters["factor"] = brightness_factor
@@ -69,6 +73,18 @@ def processing_backend(mode: str) -> str:
     return "pillow"
 
 
+def _apply_preserving_rgba_alpha(
+    image: Image.Image,
+    transform: Callable[[Image.Image], Image.Image],
+) -> Image.Image:
+    if image.mode != "RGBA":
+        return transform(image)
+    alpha = image.getchannel("A").copy()
+    processed = transform(image.convert("RGB"))
+    processed.putalpha(alpha)
+    return processed
+
+
 def _apply_clahe(image: Image.Image, parameters: dict[str, object]) -> Image.Image:
     try:
         import cv2  # type: ignore
@@ -80,19 +96,19 @@ def _apply_clahe(image: Image.Image, parameters: dict[str, object]) -> Image.Ima
         clipLimit=float(parameters["clip_limit"]),
         tileGridSize=(tile_grid_size, tile_grid_size),
     )
-    if image.mode == "L":
-        return Image.fromarray(clahe.apply(np.asarray(image)))
     if image.mode not in {"RGB", "RGBA"}:
-        raise ConfigError(f"unsupported image mode for CLAHE processing: {image.mode}")
+        if image.mode != "L":
+            raise ConfigError(f"unsupported image mode for CLAHE processing: {image.mode}")
 
-    rgb = np.asarray(image.convert("RGB"))
-    lab = cv2.cvtColor(rgb, cv2.COLOR_RGB2LAB)
-    l_channel, a_channel, b_channel = cv2.split(lab)
-    merged = cv2.merge((clahe.apply(l_channel), a_channel, b_channel))
-    processed = Image.fromarray(cv2.cvtColor(merged, cv2.COLOR_LAB2RGB))
-    if image.mode == "RGBA":
-        processed.putalpha(image.getchannel("A"))
-    return processed
+    def transform(working_image: Image.Image) -> Image.Image:
+        if working_image.mode == "L":
+            return Image.fromarray(clahe.apply(np.asarray(working_image)))
+        lab = cv2.cvtColor(np.asarray(working_image), cv2.COLOR_RGB2LAB)
+        l_channel, a_channel, b_channel = cv2.split(lab)
+        merged = cv2.merge((clahe.apply(l_channel), a_channel, b_channel))
+        return Image.fromarray(cv2.cvtColor(merged, cv2.COLOR_LAB2RGB))
+
+    return _apply_preserving_rgba_alpha(image, transform)
 
 
 def process_image(
@@ -112,22 +128,31 @@ def process_image(
         return _apply_clahe(image, parameters)
     if mode in {"denoise", "denoise_light", "denoise_medium", "denoise_strong"}:
         size = int(parameters["median_filter_size"])
-        return image.filter(ImageFilter.MedianFilter(size=size))
+        return _apply_preserving_rgba_alpha(
+            image,
+            lambda working_image: working_image.filter(ImageFilter.MedianFilter(size=size)),
+        )
     if mode == "sharpen":
-        return image.filter(
-            ImageFilter.UnsharpMask(
-                radius=float(parameters["radius"]),
-                percent=int(parameters["percent"]),
-                threshold=int(parameters["threshold"]),
-            )
+        unsharp_mask = ImageFilter.UnsharpMask(
+            radius=float(parameters["radius"]),
+            percent=int(parameters["percent"]),
+            threshold=int(parameters["threshold"]),
+        )
+        return _apply_preserving_rgba_alpha(
+            image,
+            lambda working_image: working_image.filter(unsharp_mask),
         )
     if mode == "brightness":
-        return ImageEnhance.Brightness(image).enhance(float(parameters["factor"]))
+        return _apply_preserving_rgba_alpha(
+            image,
+            lambda working_image: ImageEnhance.Brightness(working_image).enhance(float(parameters["factor"])),
+        )
     if mode == "clahe_denoise":
-        processed = _apply_clahe(image, parameters)
         size = int(parameters["median_filter_size"])
-        processed = processed.filter(ImageFilter.MedianFilter(size=size))
-        if image.mode == "RGBA":
-            processed.putalpha(image.getchannel("A"))
-        return processed
+        return _apply_preserving_rgba_alpha(
+            image,
+            lambda working_image: _apply_clahe(working_image, parameters).filter(
+                ImageFilter.MedianFilter(size=size)
+            ),
+        )
     raise AssertionError(f"unhandled process mode: {mode}")
