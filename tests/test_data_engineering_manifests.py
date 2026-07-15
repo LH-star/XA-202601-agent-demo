@@ -4,9 +4,11 @@ from collections import Counter
 from pathlib import Path
 
 import numpy as np
+import pytest
 import yaml
 from PIL import Image
 
+from common.errors import InputError
 from data_pipeline.dataset import MultiModalManifestDataset, pil_to_chw_float32
 from tools.build_incremental_manifest import build_incremental_manifest
 from tools.build_scene_manifest import build_scene_manifest
@@ -118,6 +120,15 @@ def test_incremental_manifest_uses_existing_splits_and_class_ids(tmp_path: Path)
     assert all(row["class_ids"] == "0" for row in rows)
 
 
+def test_incremental_manifest_rejects_missing_label(tmp_path: Path):
+    dataset = make_yolo_dataset(tmp_path)
+    label = next((dataset / "labels").rglob("*.txt"))
+    label.unlink()
+
+    with pytest.raises(InputError, match=label.name):
+        build_incremental_manifest(dataset, tmp_path / "incremental.csv")
+
+
 def test_split_manifest_csv_matches_json_counts(tmp_path: Path):
     dataset = make_yolo_dataset(tmp_path)
     manifest = json.loads((dataset / "split_manifest.json").read_text(encoding="utf-8"))
@@ -143,6 +154,61 @@ def test_dataset_optional_transform_can_return_normalized_chw_array(tmp_path: Pa
     assert image.dtype == np.float32
     assert image.shape == (3, 16, 16)
     assert 0.0 <= float(image.min()) <= float(image.max()) <= 1.0
+
+
+def test_dataset_accepts_present_empty_label_file(tmp_path: Path):
+    label = tmp_path / "empty.txt"
+    label.write_text("", encoding="utf-8")
+    dataset = object.__new__(MultiModalManifestDataset)
+    dataset.manifest_path = tmp_path / "manifest.csv"
+
+    labels = dataset._read_detection_labels({"label_path": label.name})
+
+    assert labels.shape == (0, 5)
+    assert labels.dtype == np.float32
+
+
+@pytest.mark.parametrize(
+    "content, message",
+    [
+        ("0 0.5 0.5 0.2\n", "expected 5 columns"),
+        ("x 0.5 0.5 0.2 0.2\n", "class id"),
+        ("0 nan 0.5 0.2 0.2\n", "finite"),
+        ("0 1.2 0.5 0.2 0.2\n", "outside image bounds"),
+    ],
+)
+def test_dataset_rejects_malformed_labels(tmp_path: Path, content: str, message: str):
+    label = tmp_path / "bad.txt"
+    label.write_text(content, encoding="utf-8")
+    dataset = object.__new__(MultiModalManifestDataset)
+    dataset.manifest_path = tmp_path / "manifest.csv"
+
+    with pytest.raises(InputError, match=message):
+        dataset._read_detection_labels({"label_path": label.name})
+
+
+def test_dataset_rejects_missing_label(tmp_path: Path):
+    dataset = object.__new__(MultiModalManifestDataset)
+    dataset.manifest_path = tmp_path / "manifest.csv"
+
+    with pytest.raises(InputError, match="missing.txt"):
+        dataset._read_detection_labels({"label_path": "missing.txt"})
+
+
+def test_classification_dataset_rejects_unknown_scene(tmp_path: Path):
+    image = tmp_path / "ir_r1_base_unknown_000001.png"
+    Image.fromarray(np.zeros((8, 8), dtype=np.uint8)).save(image)
+    manifest = tmp_path / "scene.csv"
+    manifest.write_text(
+        "image_path,scene_label,sensor_type,split\n"
+        f"{image.name},unknown,IR,test\n",
+        encoding="utf-8",
+    )
+
+    dataset = MultiModalManifestDataset(manifest, mode="classification")
+
+    with pytest.raises(InputError, match=rf"unknown scene_label .*{manifest.name}"):
+        dataset[0]
 
 
 def test_canonical_base_split_is_path_free_and_frozen():

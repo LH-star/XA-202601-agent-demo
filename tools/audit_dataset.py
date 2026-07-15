@@ -13,6 +13,8 @@ from typing import Sequence
 
 from PIL import Image, UnidentifiedImageError
 
+from data_pipeline.yolo_labels import YoloLabelError, parse_yolo_label
+
 
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff"}
 
@@ -92,48 +94,13 @@ def _sha256(path: Path) -> str:
 
 
 def read_yolo_label(label_path: Path, class_count: int | None = None) -> tuple[list[int], list[AuditIssue]]:
-    issues: list[AuditIssue] = []
-    class_ids: list[int] = []
-    if not label_path.is_file():
-        issues.append(AuditIssue("missing_label", str(label_path), "label file does not exist"))
-        return class_ids, issues
-
-    lines = label_path.read_text(encoding="utf-8-sig").splitlines()
-    non_empty_lines = [line for line in lines if line.strip()]
-    if not non_empty_lines:
-        issues.append(AuditIssue("empty_label", label_path.name, "label file has no boxes", fatal=False))
-        return class_ids, issues
-
-    for line_number, line in enumerate(lines, 1):
-        if not line.strip():
-            continue
-        fields = line.split()
-        if len(fields) != 5:
-            issues.append(AuditIssue("invalid_columns", label_path.name, f"line {line_number}: expected 5 columns"))
-            continue
-        try:
-            class_id = int(fields[0])
-            values = [float(value) for value in fields[1:]]
-        except ValueError:
-            issues.append(AuditIssue("invalid_number", label_path.name, f"line {line_number}: non-numeric value"))
-            continue
-        if class_count is not None and not 0 <= class_id < class_count:
-            issues.append(AuditIssue("invalid_class_id", label_path.name, f"line {line_number}: {class_id}"))
-            continue
-        x, y, width, height = values
-        eps = 1e-6
-        fields_in_range = -eps <= x <= 1 + eps and -eps <= y <= 1 + eps and 0 < width <= 1 + eps and 0 < height <= 1 + eps
-        edges_in_range = (
-            -eps <= x - width / 2
-            and x + width / 2 <= 1 + eps
-            and -eps <= y - height / 2
-            and y + height / 2 <= 1 + eps
-        )
-        if not (fields_in_range and edges_in_range):
-            issues.append(AuditIssue("invalid_box", label_path.name, f"line {line_number}: {values}"))
-            continue
-        class_ids.append(class_id)
-    return class_ids, issues
+    try:
+        boxes = parse_yolo_label(label_path, class_count)
+    except YoloLabelError as exc:
+        return [], [AuditIssue(exc.code, str(exc.path), exc.detail)]
+    if not boxes:
+        return [], [AuditIssue("empty_label", label_path.name, "label file has no boxes", fatal=False)]
+    return [box.class_id for box in boxes], []
 
 
 def audit_dataset(root: str | Path) -> AuditReport:

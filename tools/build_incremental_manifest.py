@@ -9,7 +9,8 @@ from pathlib import Path
 from typing import Sequence
 
 from data_pipeline.manifest_paths import path_relative_to_manifest, resolve_manifest_path
-from tools.audit_dataset import IMAGE_SUFFIXES, parse_sensor_scene, read_yolo_label
+from data_pipeline.yolo_labels import parse_yolo_label
+from tools.audit_dataset import IMAGE_SUFFIXES, parse_sensor_scene
 
 
 def _read_split_rows(dataset_root: Path) -> list[dict[str, str]]:
@@ -66,13 +67,14 @@ def build_incremental_manifest(input_root: str | Path, output_path: str | Path) 
         image_path = Path(split_row.get("image_path", ""))
         label_path = Path(split_row.get("label_path", ""))
         sensor, scene = parse_sensor_scene(image_path.stem or Path(split_row.get("filename", "")).stem)
-        class_ids, _ = read_yolo_label(label_path)
+        boxes = parse_yolo_label(label_path)
+        class_ids = {box.class_id for box in boxes}
         rows.append({
             "image_path": path_relative_to_manifest(image_path, output),
             "label_path": path_relative_to_manifest(label_path, output),
             "split": split_row.get("split", ""),
             "stage": f"base_{split_row.get('split', '')}",
-            "class_ids": "|".join(str(class_id) for class_id in sorted(set(class_ids))),
+            "class_ids": "|".join(str(class_id) for class_id in sorted(class_ids)),
             "sensor_type": split_row.get("sensor_type") or sensor.upper(),
             "scene_label": split_row.get("scene_label") or scene,
         })
