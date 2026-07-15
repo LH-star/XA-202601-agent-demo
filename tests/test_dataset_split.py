@@ -1,12 +1,15 @@
 import csv
 import hashlib
 import json
+import os
+import stat
 from pathlib import Path
 
 import numpy as np
 import pytest
 from PIL import Image
 
+import tools.prepare_yolo_dataset as prepare_yolo_dataset
 from tools.prepare_yolo_dataset import (
     DatasetRecord,
     materialize_dataset,
@@ -148,6 +151,103 @@ def test_materialize_verifies_matching_existing_destinations_and_metadata(tmp_pa
     }
     written_manifest = json.loads((output / "split_manifest.json").read_text(encoding="utf-8"))
     assert written_manifest == manifest
+
+
+@pytest.mark.parametrize("target_kind", ["image", "label"])
+def test_materialize_migrates_legacy_hard_links_to_independent_copies(
+    tmp_path: Path,
+    target_kind: str,
+):
+    source = tmp_path / "source"
+    source.mkdir()
+    records = make_records(source)
+    split = split_records(records, seed=7, group_span=5)
+    output = tmp_path / "output"
+    record = split.train[0]
+    source_file = getattr(record, target_kind)
+    destination = output / f"{target_kind}s" / "train" / source_file.name
+    destination.parent.mkdir(parents=True)
+    try:
+        os.link(source_file, destination)
+    except (NotImplementedError, OSError) as exc:
+        pytest.skip(f"hard links are not supported on this platform: {exc}")
+    assert source_file.samefile(destination)
+    source_hash = file_sha256(source_file)
+
+    materialize_dataset(split, ["soldier"], output, seed=7, group_span=5)
+    same_file_after_materialization = source_file.samefile(destination)
+    destination.write_bytes(b"changed migrated destination")
+
+    assert not same_file_after_materialization
+    assert file_sha256(source_file) == source_hash
+
+
+def test_failed_rerun_invalidates_prior_success_metadata(tmp_path: Path):
+    source = tmp_path / "source"
+    source.mkdir()
+    records = make_records(source)
+    split = split_records(records, seed=7, group_span=5)
+    output = tmp_path / "output"
+    materialize_dataset(split, ["soldier"], output, seed=7, group_span=5)
+    record = split.train[0]
+    target = output / "images" / "train" / record.image.name
+    target.write_bytes(b"corrupt materialized image")
+
+    with pytest.raises(ValueError, match="hash mismatch"):
+        materialize_dataset(split, ["soldier"], output, seed=7, group_span=5)
+
+    for name in ("dataset.yaml", "split_manifest.json", "split_manifest.csv"):
+        assert not (output / name).exists()
+
+
+def test_materialize_rejects_non_file_success_metadata(tmp_path: Path):
+    source = tmp_path / "source"
+    source.mkdir()
+    records = make_records(source)
+    split = split_records(records, seed=7, group_span=5)
+    output = tmp_path / "output"
+    invalid_metadata = output / "dataset.yaml"
+    invalid_metadata.mkdir(parents=True)
+
+    with pytest.raises(ValueError, match="metadata.*regular file"):
+        materialize_dataset(split, ["soldier"], output, seed=7, group_span=5)
+
+    assert invalid_metadata.is_dir()
+
+
+def test_reparse_detection_helper_honors_windows_file_attribute():
+    helper = getattr(prepare_yolo_dataset, "_is_reparse_point", None)
+    assert helper is not None, "reparse-point detection helper is missing"
+    reparse_attribute = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+
+    class ReparsePath:
+        def lstat(self):
+            return type("Metadata", (), {"st_file_attributes": reparse_attribute})()
+
+    assert helper(ReparsePath()) is True
+
+
+@pytest.mark.parametrize("target_kind", ["images", "labels"])
+def test_materialize_rejects_redirected_output_directory(tmp_path: Path, target_kind: str):
+    source = tmp_path / "source"
+    source.mkdir()
+    records = make_records(source)
+    split = split_records(records, seed=7, group_span=5)
+    output = tmp_path / "output"
+    redirected_parent = output / target_kind
+    redirected_parent.mkdir(parents=True)
+    redirected = redirected_parent / "train"
+    outside = tmp_path / f"outside-{target_kind}"
+    outside.mkdir()
+    try:
+        redirected.symlink_to(outside, target_is_directory=True)
+    except (NotImplementedError, OSError) as exc:
+        pytest.skip(f"directory symlinks are not supported on this platform: {exc}")
+
+    with pytest.raises(ValueError, match="unsafe output directory"):
+        materialize_dataset(split, ["soldier"], output, seed=7, group_span=5)
+
+    assert not any(outside.iterdir())
 
 
 def test_canonical_manifest_controls_assignment_independent_of_record_order(tmp_path: Path):

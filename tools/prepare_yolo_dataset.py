@@ -5,9 +5,12 @@ from __future__ import annotations
 import argparse
 import csv
 import hashlib
+import io
 import json
 import random
 import shutil
+import stat
+import tempfile
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,6 +19,9 @@ from typing import Sequence
 import yaml
 
 from tools.audit_dataset import IMAGE_SUFFIXES, audit_dataset, parse_sensor_scene, read_classes
+
+
+SUCCESS_METADATA_NAMES = ("dataset.yaml", "split_manifest.json", "split_manifest.csv")
 
 
 @dataclass(frozen=True)
@@ -180,10 +186,85 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _lstat_if_exists(path: Path):
+    try:
+        return path.lstat()
+    except FileNotFoundError:
+        return None
+
+
+def _is_reparse_point(path: Path) -> bool:
+    metadata = path.lstat()
+    reparse_attribute = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+    return bool(getattr(metadata, "st_file_attributes", 0) & reparse_attribute)
+
+
+def _metadata_is_link_or_reparse(path: Path, metadata) -> bool:
+    return stat.S_ISLNK(metadata.st_mode) or _is_reparse_point(path)
+
+
+def _validate_output_directory(directory: Path, output_root: Path) -> None:
+    metadata = _lstat_if_exists(directory)
+    if metadata is None:
+        raise ValueError(f"{directory}: unsafe output directory is missing")
+    if _metadata_is_link_or_reparse(directory, metadata):
+        raise ValueError(f"{directory}: unsafe output directory link or reparse point")
+    if not stat.S_ISDIR(metadata.st_mode):
+        raise ValueError(f"{directory}: unsafe output directory is not a directory")
+    resolved = directory.resolve(strict=True)
+    if resolved != output_root and not resolved.is_relative_to(output_root):
+        raise ValueError(f"{directory}: unsafe output directory escapes {output_root}")
+
+
+def _prepare_output_root(output: str | Path) -> Path:
+    requested = Path(output).absolute()
+    metadata = _lstat_if_exists(requested)
+    if metadata is None:
+        requested.mkdir(parents=True)
+    elif _metadata_is_link_or_reparse(requested, metadata) or not stat.S_ISDIR(metadata.st_mode):
+        raise ValueError(f"{requested}: unsafe output directory root")
+    output_root = requested.resolve(strict=True)
+    _validate_output_directory(requested, output_root)
+    return output_root
+
+
+def _ensure_safe_output_directory(directory: Path, output_root: Path) -> None:
+    directory = directory.absolute()
+    try:
+        relative = directory.relative_to(output_root)
+    except ValueError as exc:
+        raise ValueError(f"{directory}: unsafe output directory escapes {output_root}") from exc
+
+    current = output_root
+    _validate_output_directory(current, output_root)
+    for component in relative.parts:
+        current = current / component
+        metadata = _lstat_if_exists(current)
+        if metadata is None:
+            current.mkdir()
+        _validate_output_directory(current, output_root)
+
+
+def _preflight_success_metadata(output_root: Path) -> tuple[Path, ...]:
+    metadata_paths = tuple(output_root / name for name in SUCCESS_METADATA_NAMES)
+    existing: list[Path] = []
+    for path in metadata_paths:
+        metadata = _lstat_if_exists(path)
+        if metadata is None:
+            continue
+        if _metadata_is_link_or_reparse(path, metadata) or not stat.S_ISREG(metadata.st_mode):
+            raise ValueError(f"{path}: metadata must be a regular file")
+        existing.append(path)
+    for path in existing:
+        path.unlink()
+    return metadata_paths
+
+
 def _validate_destination(source: Path, destination: Path, source_hash: str | None = None) -> None:
-    if not destination.exists():
+    metadata = _lstat_if_exists(destination)
+    if metadata is None:
         raise ValueError(f"{destination}: destination is missing")
-    if destination.is_symlink() or not destination.is_file():
+    if _metadata_is_link_or_reparse(destination, metadata) or not stat.S_ISREG(metadata.st_mode):
         raise ValueError(f"{destination}: destination is not a regular file")
     expected_hash = source_hash or _sha256(source)
     actual_hash = _sha256(destination)
@@ -195,14 +276,91 @@ def _validate_destination(source: Path, destination: Path, source_hash: str | No
         )
 
 
+def _validate_source(source: Path) -> None:
+    try:
+        metadata = source.stat()
+    except FileNotFoundError as exc:
+        raise ValueError(f"{source}: source is missing") from exc
+    if not stat.S_ISREG(metadata.st_mode):
+        raise ValueError(f"{source}: source is not a regular file")
+
+
+def _validate_independent_destination(
+    source: Path,
+    destination: Path,
+    source_hash: str | None = None,
+) -> None:
+    _validate_source(source)
+    _validate_destination(source, destination, source_hash)
+    if source.samefile(destination):
+        raise ValueError(f"{destination}: destination is not independent from source {source}")
+
+
+def _migrate_hard_link(source: Path, destination: Path, source_hash: str) -> None:
+    temporary: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            dir=destination.parent,
+            prefix=f".{destination.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            temporary = Path(handle.name)
+        shutil.copy2(source, temporary)
+        _validate_independent_destination(source, temporary, source_hash)
+        temporary.replace(destination)
+        temporary = None
+        _validate_independent_destination(source, destination, source_hash)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
 def _copy_or_verify(source: Path, destination: Path) -> str:
+    _validate_source(source)
     source_hash = _sha256(source)
-    if destination.exists() or destination.is_symlink():
+    if _lstat_if_exists(destination) is not None:
         _validate_destination(source, destination, source_hash)
+        if source.samefile(destination):
+            _migrate_hard_link(source, destination, source_hash)
+            return "copy"
         return "verified"
     shutil.copy2(source, destination)
-    _validate_destination(source, destination, source_hash)
+    _validate_independent_destination(source, destination, source_hash)
     return "copy"
+
+
+def _atomic_write_text(destination: Path, content: str, newline: str | None = None) -> None:
+    temporary: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            newline=newline,
+            dir=destination.parent,
+            prefix=f".{destination.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            temporary = Path(handle.name)
+            handle.write(content)
+        metadata = temporary.lstat()
+        if _metadata_is_link_or_reparse(temporary, metadata) or not stat.S_ISREG(metadata.st_mode):
+            raise ValueError(f"{temporary}: metadata temporary file is not a regular file")
+        temporary.replace(destination)
+        temporary = None
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def _remove_regular_metadata(metadata_paths: Sequence[Path]) -> None:
+    for path in metadata_paths:
+        metadata = _lstat_if_exists(path)
+        if metadata is None:
+            continue
+        if not _metadata_is_link_or_reparse(path, metadata) and stat.S_ISREG(metadata.st_mode):
+            path.unlink()
 
 
 def materialize_dataset(
@@ -214,8 +372,8 @@ def materialize_dataset(
     split_version: str | None = None,
     canonical_manifest: str | None = None,
 ) -> dict:
-    output_root = Path(output).resolve()
-    output_root.mkdir(parents=True, exist_ok=True)
+    output_root = _prepare_output_root(output)
+    metadata_paths = _preflight_success_metadata(output_root)
     methods: dict[str, int] = defaultdict(int)
     entries: dict[str, list[dict]] = {}
     csv_rows: list[dict[str, str | int]] = []
@@ -224,8 +382,8 @@ def materialize_dataset(
     for split_name, records in (("train", split.train), ("val", split.val), ("test", split.test)):
         image_dir = output_root / "images" / split_name
         label_dir = output_root / "labels" / split_name
-        image_dir.mkdir(parents=True, exist_ok=True)
-        label_dir.mkdir(parents=True, exist_ok=True)
+        _ensure_safe_output_directory(image_dir, output_root)
+        _ensure_safe_output_directory(label_dir, output_root)
         entries[split_name] = []
         counts[split_name] = len(records)
         for record in records:
@@ -259,7 +417,7 @@ def materialize_dataset(
             })
 
     for source, destination in intended_files:
-        _validate_destination(source, destination)
+        _validate_independent_destination(source, destination)
 
     dataset_yaml = {
         "path": str(output_root),
@@ -268,9 +426,6 @@ def materialize_dataset(
         "test": "images/test",
         "names": {index: name for index, name in enumerate(classes)},
     }
-    (output_root / "dataset.yaml").write_text(
-        yaml.safe_dump(dataset_yaml, allow_unicode=True, sort_keys=False), encoding="utf-8"
-    )
     manifest = {
         "seed": seed,
         "group_span": group_span,
@@ -281,24 +436,33 @@ def materialize_dataset(
         "materialization": dict(methods),
         "splits": entries,
     }
-    (output_root / "split_manifest.json").write_text(
-        json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
+    fieldnames = [
+        "image_path",
+        "label_path",
+        "filename",
+        "split",
+        "sensor_type",
+        "scene_label",
+        "group",
+        "image_sha256",
+        "label_sha256",
+    ]
+    csv_buffer = io.StringIO(newline="")
+    writer = csv.DictWriter(csv_buffer, fieldnames=fieldnames)
+    writer.writeheader()
+    writer.writerows(csv_rows)
+    metadata_contents = (
+        yaml.safe_dump(dataset_yaml, allow_unicode=True, sort_keys=False),
+        json.dumps(manifest, ensure_ascii=False, indent=2),
+        csv_buffer.getvalue(),
     )
-    with (output_root / "split_manifest.csv").open("w", newline="", encoding="utf-8") as handle:
-        fieldnames = [
-            "image_path",
-            "label_path",
-            "filename",
-            "split",
-            "sensor_type",
-            "scene_label",
-            "group",
-            "image_sha256",
-            "label_sha256",
-        ]
-        writer = csv.DictWriter(handle, fieldnames=fieldnames)
-        writer.writeheader()
-        writer.writerows(csv_rows)
+    _ensure_safe_output_directory(output_root, output_root)
+    try:
+        for path, content in zip(metadata_paths, metadata_contents):
+            _atomic_write_text(path, content, newline="" if path.suffix == ".csv" else None)
+    except BaseException:
+        _remove_regular_metadata(metadata_paths)
+        raise
     return manifest
 
 
