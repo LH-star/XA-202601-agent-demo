@@ -50,8 +50,8 @@ def test_audit_allows_tiny_bbox_rounding_at_image_edge(tmp_path: Path):
 def test_read_yolo_label_maps_first_parser_error_to_one_audit_issue(tmp_path: Path):
     label = tmp_path / "bad.txt"
     label.write_text(
-        "x 0.5 0.5 0.2 0.2\n"
-        "0 1.2 0.5 0.2 0.2\n",
+        "0 0.5 0.5 0.2 0.2\n"
+        "x 0.5 0.5 0.2 0.2\n",
         encoding="utf-8",
     )
 
@@ -60,8 +60,8 @@ def test_read_yolo_label_maps_first_parser_error_to_one_audit_issue(tmp_path: Pa
     assert class_ids == []
     assert len(issues) == 1
     assert issues[0].code == "invalid_class_id"
-    assert issues[0].path == str(label)
-    assert issues[0].detail == "class id must be an integer"
+    assert issues[0].path == label.name
+    assert issues[0].detail == "line 2: class id must be an integer"
 
 
 def test_read_yolo_label_reports_present_empty_file_as_nonfatal(tmp_path: Path):

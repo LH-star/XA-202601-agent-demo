@@ -97,6 +97,14 @@ def read_yolo_label(label_path: Path, class_count: int | None = None) -> tuple[l
     try:
         boxes = parse_yolo_label(label_path, class_count)
     except YoloLabelError as exc:
+        if exc.line_number is not None:
+            return [], [
+                AuditIssue(
+                    exc.code,
+                    exc.path.name,
+                    f"line {exc.line_number}: {exc.detail}",
+                )
+            ]
         return [], [AuditIssue(exc.code, str(exc.path), exc.detail)]
     if not boxes:
         return [], [AuditIssue("empty_label", label_path.name, "label file has no boxes", fatal=False)]
