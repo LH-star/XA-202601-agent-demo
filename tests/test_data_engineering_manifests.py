@@ -1,15 +1,24 @@
+import builtins
 import csv
 import json
+import sys
 from collections import Counter
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 import yaml
 from PIL import Image
 
-from common.errors import InputError
+from common.errors import ConfigError, InputError
 from data_pipeline.dataset import MultiModalManifestDataset, pil_to_chw_float32
+from data_pipeline.image_processing import (
+    PROCESS_MODES,
+    get_process_parameters,
+    processing_backend,
+    sensor_from_filename,
+)
 from tools.build_incremental_manifest import build_incremental_manifest
 from tools.build_scene_manifest import build_scene_manifest
 from tools.make_processed_yolo_dataset import make_processed_dataset, process_image
@@ -67,6 +76,136 @@ def test_denoise_strength_modes_are_supported_and_recorded(tmp_path: Path):
     assert "median_filter_size: 3" in report
 
 
+def test_processing_modes_and_backends_are_explicit():
+    assert PROCESS_MODES == {
+        "raw",
+        "clahe",
+        "denoise",
+        "denoise_light",
+        "denoise_medium",
+        "denoise_strong",
+        "sharpen",
+        "brightness",
+        "clahe_denoise",
+    }
+    assert processing_backend("raw") == "copy"
+    assert processing_backend("clahe") == "opencv"
+    assert processing_backend("clahe_denoise") == "opencv"
+    assert processing_backend("denoise") == "pillow"
+    with pytest.raises(ConfigError, match="unknown process mode"):
+        processing_backend("not-a-mode")
+
+
+def test_sensor_from_filename_recognizes_supported_prefixes():
+    assert sensor_from_filename("ir_r1_base_air_000001.png") == "IR"
+    assert sensor_from_filename(Path("SAR_R1_BASE_SEA_000001.PNG")) == "SAR"
+    assert sensor_from_filename("visual_r1_base_air_000001.png") == "UNKNOWN"
+
+
+def test_clahe_requires_opencv(monkeypatch):
+    real_import = builtins.__import__
+    monkeypatch.delitem(sys.modules, "cv2", raising=False)
+
+    def blocked_import(name, *args, **kwargs):
+        if name == "cv2":
+            raise ImportError("blocked for test")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", blocked_import)
+    with pytest.raises(ConfigError, match="OpenCV"):
+        process_image(Image.new("L", (8, 8), 64), "clahe", sensor="IR")
+
+
+def test_sensor_presets_drive_different_clahe_parameters(monkeypatch):
+    calls = []
+
+    class FakeClahe:
+        def apply(self, array):
+            return array
+
+    def create_clahe(*, clipLimit, tileGridSize):
+        calls.append((clipLimit, tileGridSize))
+        return FakeClahe()
+
+    monkeypatch.setitem(sys.modules, "cv2", SimpleNamespace(createCLAHE=create_clahe))
+    image = Image.new("L", (8, 8), 64)
+
+    process_image(image, "clahe", sensor="IR")
+    process_image(image, "clahe", sensor="SAR")
+
+    assert get_process_parameters("clahe", "IR")["clip_limit"] == 2.0
+    assert get_process_parameters("clahe", "SAR")["clip_limit"] == 1.5
+    assert calls == [(2.0, (8, 8)), (1.5, (8, 8))]
+
+
+def test_clahe_preserves_rgba_alpha(monkeypatch):
+    class FakeClahe:
+        def apply(self, array):
+            return np.clip(array.astype(np.uint16) + 1, 0, 255).astype(np.uint8)
+
+    fake_cv2 = SimpleNamespace(
+        COLOR_RGB2LAB=1,
+        COLOR_LAB2RGB=2,
+        createCLAHE=lambda **kwargs: FakeClahe(),
+        cvtColor=lambda array, code: array.copy(),
+        split=lambda array: tuple(array[:, :, index] for index in range(array.shape[2])),
+        merge=lambda channels: np.stack(channels, axis=2),
+    )
+    monkeypatch.setitem(sys.modules, "cv2", fake_cv2)
+    array = np.zeros((6, 6, 4), dtype=np.uint8)
+    array[:, :, :3] = 64
+    array[:, :, 3] = np.arange(36, dtype=np.uint8).reshape(6, 6)
+    image = Image.fromarray(array, mode="RGBA")
+
+    processed = process_image(image, "clahe", sensor="IR")
+
+    assert processed.mode == "RGBA"
+    assert np.array_equal(np.asarray(processed)[:, :, 3], array[:, :, 3])
+
+
+def test_clahe_does_not_hide_opencv_runtime_errors(monkeypatch):
+    def create_clahe(**kwargs):
+        raise RuntimeError("invalid OpenCV operation")
+
+    monkeypatch.setitem(sys.modules, "cv2", SimpleNamespace(createCLAHE=create_clahe))
+
+    with pytest.raises(RuntimeError, match="invalid OpenCV operation"):
+        process_image(Image.new("L", (8, 8), 64), "clahe", sensor="IR")
+
+
+def test_brightness_uses_sensor_default_and_explicit_override():
+    image = Image.new("L", (4, 4), 100)
+
+    ir = np.asarray(process_image(image, "brightness", sensor="IR"))
+    sar = np.asarray(process_image(image, "brightness", sensor="SAR"))
+    overridden = np.asarray(process_image(image, "brightness", sensor="SAR", brightness_factor=1.2))
+
+    assert np.all(ir == 112)
+    assert np.all(sar == 104)
+    assert np.all(overridden == 120)
+
+
+@pytest.mark.parametrize("brightness_factor", [0.0, -1.0, float("inf"), float("nan")])
+def test_brightness_override_must_be_positive_and_finite(brightness_factor: float):
+    with pytest.raises(ConfigError, match="positive finite"):
+        get_process_parameters("brightness", "IR", brightness_factor)
+
+
+def test_unknown_sensor_and_mode_are_rejected_for_processing():
+    image = Image.new("L", (4, 4), 64)
+
+    with pytest.raises(ConfigError, match="unsupported sensor"):
+        process_image(image, "denoise", sensor="UNKNOWN")
+    with pytest.raises(ConfigError, match="unknown process mode"):
+        process_image(image, "not-a-mode", sensor="IR")
+    with pytest.raises(ConfigError, match="unsupported sensor"):
+        get_process_parameters("raw", "UNKNOWN")
+
+    raw = process_image(image, "raw", sensor="UNKNOWN")
+    assert raw is not image
+    assert np.array_equal(np.asarray(raw), np.asarray(image))
+
+
 def test_modality_specific_processing_keeps_ir_raw_and_processes_sar(tmp_path: Path):
     dataset = make_yolo_dataset(tmp_path)
     sar_image_path = next((dataset / "images" / "train").glob("sar_*.png"))
@@ -90,10 +229,24 @@ def test_modality_specific_processing_keeps_ir_raw_and_processes_sar(tmp_path: P
 def test_process_image_denoise_strengths_use_different_parameters():
     image = Image.fromarray(np.eye(9, dtype=np.uint8) * 255)
 
-    light = np.asarray(process_image(image, "denoise_light"))
-    strong = np.asarray(process_image(image, "denoise_strong"))
+    light = np.asarray(process_image(image, "denoise_light", sensor="IR"))
+    strong = np.asarray(process_image(image, "denoise_strong", sensor="SAR"))
 
     assert not np.array_equal(light, strong)
+
+
+def test_report_records_backend_and_sensor_specific_parameters(tmp_path: Path):
+    dataset = make_yolo_dataset(tmp_path)
+    output = tmp_path / "brightness"
+
+    make_processed_dataset(dataset, output, mode="brightness")
+
+    report = (output / "augmentation_report.md").read_text(encoding="utf-8")
+    assert "### IR / brightness" in report
+    assert "### SAR / brightness" in report
+    assert report.count("- backend: pillow") == 2
+    assert "- factor: 1.12" in report
+    assert "- factor: 1.05" in report
 
 
 def test_scene_manifest_has_expected_fields(tmp_path: Path):

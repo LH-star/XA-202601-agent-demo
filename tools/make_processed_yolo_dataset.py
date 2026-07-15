@@ -10,80 +10,22 @@ from pathlib import Path
 from typing import Sequence
 
 import yaml
-from PIL import Image, ImageEnhance, ImageFilter, ImageOps
+from PIL import Image
+
+from common.errors import ConfigError
+from data_pipeline.image_processing import (
+    PROCESS_MODES,
+    get_process_parameters,
+    processing_backend,
+    process_image,
+    sensor_from_filename,
+)
 
 
 IMG_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff"}
-PROCESS_PARAMS: dict[str, dict[str, object]] = {
-    "raw": {"operation": "copy"},
-    "clahe": {"operation": "clahe", "clip_limit": 2.0, "tile_grid_size": 8},
-    "denoise": {"operation": "median_filter", "median_filter_size": 3},
-    "denoise_light": {"operation": "median_filter", "median_filter_size": 3},
-    "denoise_medium": {"operation": "median_filter", "median_filter_size": 5},
-    "denoise_strong": {"operation": "median_filter", "median_filter_size": 7},
-    "sharpen": {"operation": "unsharp_mask", "radius": 1.2, "percent": 150, "threshold": 3},
-    "brightness": {"operation": "brightness", "factor": 1.12},
-    "clahe_denoise": {"operation": "clahe_then_median_filter", "clip_limit": 2.0, "median_filter_size": 3},
-}
-PROCESS_MODES = set(PROCESS_PARAMS)
 
 
-def _apply_clahe_like(image: Image.Image) -> Image.Image:
-    try:
-        import cv2  # type: ignore
-        import numpy as np
-
-        array = np.array(image)
-        if array.ndim == 2:
-            clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
-            return Image.fromarray(clahe.apply(array))
-        if array.ndim == 3:
-            rgb = array[:, :, :3]
-            lab = cv2.cvtColor(rgb, cv2.COLOR_RGB2LAB)
-            l_channel, a_channel, b_channel = cv2.split(lab)
-            clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
-            merged = cv2.merge((clahe.apply(l_channel), a_channel, b_channel))
-            out = cv2.cvtColor(merged, cv2.COLOR_LAB2RGB)
-            if array.shape[2] == 4:
-                out = np.dstack([out, array[:, :, 3]])
-            return Image.fromarray(out)
-    except Exception:
-        pass
-
-    if image.mode in {"L", "RGB"}:
-        return ImageOps.equalize(image)
-    converted = ImageOps.equalize(image.convert("RGB"))
-    return converted.convert(image.mode) if image.mode != "RGBA" else Image.merge("RGBA", (*converted.split(), image.getchannel("A")))
-
-
-def process_image(image: Image.Image, mode: str, brightness_factor: float = 1.12) -> Image.Image:
-    if mode == "raw":
-        return image.copy()
-    if mode == "clahe":
-        return _apply_clahe_like(image)
-    if mode in {"denoise", "denoise_light", "denoise_medium", "denoise_strong"}:
-        size = int(PROCESS_PARAMS[mode]["median_filter_size"])
-        return image.filter(ImageFilter.MedianFilter(size=size))
-    if mode == "sharpen":
-        return image.filter(ImageFilter.UnsharpMask(radius=1.2, percent=150, threshold=3))
-    if mode == "brightness":
-        return ImageEnhance.Brightness(image).enhance(brightness_factor)
-    if mode == "clahe_denoise":
-        return process_image(process_image(image, "clahe", brightness_factor), "denoise", brightness_factor)
-    raise ValueError(f"unknown process mode: {mode}")
-
-
-def _sensor_from_filename(image_path: Path) -> str:
-    first_part = image_path.stem.lower().split("_", 1)[0]
-    if first_part == "ir":
-        return "IR"
-    if first_part == "sar":
-        return "SAR"
-    return "unknown"
-
-
-def _effective_mode_for_image(image_path: Path, mode: str, ir_mode: str | None, sar_mode: str | None) -> str:
-    sensor = _sensor_from_filename(image_path)
+def _effective_mode_for_sensor(sensor: str, mode: str, ir_mode: str | None, sar_mode: str | None) -> str:
     if sensor == "IR" and ir_mode is not None:
         return ir_mode
     if sensor == "SAR" and sar_mode is not None:
@@ -153,16 +95,16 @@ def make_processed_dataset(
     input_root: str | Path,
     output_root: str | Path,
     mode: str = "raw",
-    brightness_factor: float = 1.12,
+    brightness_factor: float | None = None,
     ir_mode: str | None = None,
     sar_mode: str | None = None,
 ) -> dict[str, object]:
     if mode not in PROCESS_MODES:
-        raise ValueError(f"mode must be one of {sorted(PROCESS_MODES)}")
+        raise ConfigError(f"mode must be one of {sorted(PROCESS_MODES)}")
     if ir_mode is not None and ir_mode not in PROCESS_MODES:
-        raise ValueError(f"ir_mode must be one of {sorted(PROCESS_MODES)}")
+        raise ConfigError(f"ir_mode must be one of {sorted(PROCESS_MODES)}")
     if sar_mode is not None and sar_mode not in PROCESS_MODES:
-        raise ValueError(f"sar_mode must be one of {sorted(PROCESS_MODES)}")
+        raise ConfigError(f"sar_mode must be one of {sorted(PROCESS_MODES)}")
     src = Path(input_root).resolve()
     dst = Path(output_root).resolve()
     if not src.is_dir():
@@ -180,10 +122,15 @@ def make_processed_dataset(
         if in_dir.is_dir():
             for image_path in sorted(path for path in in_dir.iterdir() if path.suffix.lower() in IMG_EXTS):
                 with Image.open(image_path) as image:
-                    effective_mode = _effective_mode_for_image(image_path, mode, ir_mode, sar_mode)
-                    processed = process_image(image, effective_mode, brightness_factor)
+                    sensor = sensor_from_filename(image_path)
+                    effective_mode = _effective_mode_for_sensor(sensor, mode, ir_mode, sar_mode)
+                    processed = process_image(
+                        image,
+                        effective_mode,
+                        sensor=sensor,
+                        brightness_factor=brightness_factor,
+                    )
                     processed.save(out_dir / image_path.name)
-                sensor = _sensor_from_filename(image_path)
                 mode_counts[effective_mode] = mode_counts.get(effective_mode, 0) + 1
                 sensor_counts[sensor] = sensor_counts.get(sensor, 0) + 1
                 count += 1
@@ -202,16 +149,18 @@ def make_processed_dataset(
         f"Mode: `{mode}`",
         f"IR mode: `{effective_modes['IR']}`",
         f"SAR mode: `{effective_modes['SAR']}`",
-        f"Brightness factor: {brightness_factor}",
+        f"Brightness factor override: {brightness_factor}",
         "",
         "Labels were copied without modification. No IR/SAR paired or synchronized augmentation was applied.",
         "",
         "## Parameters",
         "",
     ]
-    for process_mode in sorted(set(effective_modes.values()) | {mode}):
-        report.append(f"### {process_mode}")
-        for key, value in PROCESS_PARAMS[process_mode].items():
+    for sensor, process_mode in effective_modes.items():
+        report.append(f"### {sensor} / {process_mode}")
+        report.append(f"- backend: {processing_backend(process_mode)}")
+        parameters = get_process_parameters(process_mode, sensor, brightness_factor)
+        for key, value in parameters.items():
             report.append(f"- {key}: {value}")
         report.append("")
     report.extend([
@@ -244,7 +193,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--mode", default="raw", choices=sorted(PROCESS_MODES))
     parser.add_argument("--ir-mode", choices=sorted(PROCESS_MODES), default=None)
     parser.add_argument("--sar-mode", choices=sorted(PROCESS_MODES), default=None)
-    parser.add_argument("--brightness-factor", type=float, default=1.12)
+    parser.add_argument("--brightness-factor", type=float, default=None)
     args = parser.parse_args(argv)
     summary = make_processed_dataset(args.input, args.output, args.mode, args.brightness_factor, args.ir_mode, args.sar_mode)
     print(json.dumps(summary, ensure_ascii=False, indent=2))

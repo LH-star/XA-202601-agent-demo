@@ -12,7 +12,12 @@ IR_PROCESS_PRESETS = {
     "denoise_strong": {"mode": "denoise_strong", "median_filter_size": 7},
     "sharpen": {"mode": "sharpen", "radius": 1.2, "percent": 150, "threshold": 3},
     "brightness": {"mode": "brightness", "factor": 1.12},
-    "clahe_denoise": {"mode": "clahe_denoise", "clip_limit": 2.0, "median_filter_size": 3},
+    "clahe_denoise": {
+        "mode": "clahe_denoise",
+        "clip_limit": 2.0,
+        "tile_grid_size": 8,
+        "median_filter_size": 3,
+    },
 }
 
 

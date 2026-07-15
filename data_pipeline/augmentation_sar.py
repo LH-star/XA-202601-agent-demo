@@ -12,7 +12,12 @@ SAR_PROCESS_PRESETS = {
     "denoise_strong": {"mode": "denoise_strong", "median_filter_size": 7},
     "sharpen": {"mode": "sharpen", "radius": 1.0, "percent": 125, "threshold": 4},
     "brightness": {"mode": "brightness", "factor": 1.05},
-    "clahe_denoise": {"mode": "clahe_denoise", "clip_limit": 1.5, "median_filter_size": 3},
+    "clahe_denoise": {
+        "mode": "clahe_denoise",
+        "clip_limit": 1.5,
+        "tile_grid_size": 8,
+        "median_filter_size": 3,
+    },
 }
 
 
