@@ -1,8 +1,10 @@
 import csv
 import hashlib
+import json
 from pathlib import Path
 
 import numpy as np
+import pytest
 from PIL import Image
 
 from tools.prepare_yolo_dataset import (
@@ -85,6 +87,67 @@ def test_materialize_writes_yolo_tree_and_manifest(tmp_path: Path):
     for name, values in (("train", split.train), ("val", split.val), ("test", split.test)):
         assert len(list((output / "images" / name).glob("*.png"))) == len(values)
         assert len(list((output / "labels" / name).glob("*.txt"))) == len(values)
+
+
+def test_materialized_files_are_independent_copies(tmp_path: Path):
+    source = tmp_path / "source"
+    source.mkdir()
+    records = make_records(source)
+    split = split_records(records, seed=7, group_span=5)
+    output = tmp_path / "output"
+    record = split.train[0]
+    source_image_hash = file_sha256(record.image)
+    source_label_hash = file_sha256(record.label)
+
+    materialize_dataset(split, ["soldier"], output, seed=7, group_span=5)
+    image_target = output / "images" / "train" / record.image.name
+    label_target = output / "labels" / "train" / record.label.name
+    image_target.write_bytes(b"changed materialized image")
+    label_target.write_bytes(b"changed materialized label")
+
+    assert file_sha256(record.image) == source_image_hash
+    assert file_sha256(record.label) == source_label_hash
+
+
+def test_materialize_rejects_existing_destination_with_hash_mismatch(tmp_path: Path):
+    source = tmp_path / "source"
+    source.mkdir()
+    records = make_records(source)
+    split = split_records(records, seed=7, group_span=5)
+    output = tmp_path / "output"
+    record = split.train[0]
+    stale = output / "images" / "train" / record.image.name
+    stale.parent.mkdir(parents=True)
+    stale.write_bytes(b"stale image content")
+
+    with pytest.raises(ValueError, match="hash mismatch") as exc_info:
+        materialize_dataset(split, ["soldier"], output, seed=7, group_span=5)
+
+    assert str(stale) in str(exc_info.value)
+    assert not (output / "dataset.yaml").exists()
+    assert not (output / "split_manifest.json").exists()
+    assert not (output / "split_manifest.csv").exists()
+
+
+def test_materialize_verifies_matching_existing_destinations_and_metadata(tmp_path: Path):
+    source = tmp_path / "source"
+    source.mkdir()
+    records = make_records(source)
+    split = split_records(records, seed=7, group_span=5)
+    output = tmp_path / "output"
+    materialize_dataset(split, ["soldier"], output, seed=7, group_span=5)
+
+    manifest = materialize_dataset(split, ["soldier"], output, seed=7, group_span=5)
+
+    file_count = 2 * sum(len(values) for values in (split.train, split.val, split.test))
+    assert manifest["materialization"] == {"verified": file_count}
+    assert manifest["counts"] == {
+        "train": len(split.train),
+        "val": len(split.val),
+        "test": len(split.test),
+    }
+    written_manifest = json.loads((output / "split_manifest.json").read_text(encoding="utf-8"))
+    assert written_manifest == manifest
 
 
 def test_canonical_manifest_controls_assignment_independent_of_record_order(tmp_path: Path):

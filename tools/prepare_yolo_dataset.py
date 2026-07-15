@@ -6,7 +6,6 @@ import argparse
 import csv
 import hashlib
 import json
-import os
 import random
 import shutil
 from collections import defaultdict
@@ -181,15 +180,29 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _link_or_copy(source: Path, destination: Path) -> str:
-    if destination.exists():
-        return "exists"
-    try:
-        os.link(source, destination)
-        return "hardlink"
-    except OSError:
-        shutil.copy2(source, destination)
-        return "copy"
+def _validate_destination(source: Path, destination: Path, source_hash: str | None = None) -> None:
+    if not destination.exists():
+        raise ValueError(f"{destination}: destination is missing")
+    if destination.is_symlink() or not destination.is_file():
+        raise ValueError(f"{destination}: destination is not a regular file")
+    expected_hash = source_hash or _sha256(source)
+    actual_hash = _sha256(destination)
+    if actual_hash != expected_hash:
+        materialized_kind = "image" if destination.suffix.lower() in IMAGE_SUFFIXES else "label"
+        raise ValueError(
+            f"{destination}: materialized {materialized_kind} hash mismatch "
+            f"(source {expected_hash}, destination {actual_hash})"
+        )
+
+
+def _copy_or_verify(source: Path, destination: Path) -> str:
+    source_hash = _sha256(source)
+    if destination.exists() or destination.is_symlink():
+        _validate_destination(source, destination, source_hash)
+        return "verified"
+    shutil.copy2(source, destination)
+    _validate_destination(source, destination, source_hash)
+    return "copy"
 
 
 def materialize_dataset(
@@ -207,6 +220,7 @@ def materialize_dataset(
     entries: dict[str, list[dict]] = {}
     csv_rows: list[dict[str, str | int]] = []
     counts: dict[str, int] = {}
+    intended_files: list[tuple[Path, Path]] = []
     for split_name, records in (("train", split.train), ("val", split.val), ("test", split.test)):
         image_dir = output_root / "images" / split_name
         label_dir = output_root / "labels" / split_name
@@ -217,8 +231,9 @@ def materialize_dataset(
         for record in records:
             image_target = image_dir / record.image.name
             label_target = label_dir / record.label.name
-            methods[_link_or_copy(record.image, image_target)] += 1
-            methods[_link_or_copy(record.label, label_target)] += 1
+            methods[_copy_or_verify(record.image, image_target)] += 1
+            methods[_copy_or_verify(record.label, label_target)] += 1
+            intended_files.extend(((record.image, image_target), (record.label, label_target)))
             entry = {
                 "stem": record.stem,
                 "sensor": record.sensor,
@@ -242,6 +257,9 @@ def materialize_dataset(
                 "image_sha256": entry["image_sha256"],
                 "label_sha256": entry["label_sha256"],
             })
+
+    for source, destination in intended_files:
+        _validate_destination(source, destination)
 
     dataset_yaml = {
         "path": str(output_root),
