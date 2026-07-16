@@ -32,6 +32,22 @@ Pipeline 将单帧输入编排为 `SceneResult`、`QualityResult`、`StrategyRes
 
 **退役条件：**只有 Scene、Quality/Decision、默认 Detector、IR/SAR Detector、IncrementalSelector 和部署 backend 均完成登记与集成验收，且正式装配入口覆盖正常、空结果和 fallback 后，才能停止默认使用 `build_v1_demo_pipeline()`。V1 编排器、Router、factory 和模型注册继续保留；reference 测试如仍有价值，应迁入测试夹具或独立 reference 区。
 
+## 上一版与当前版
+
+**上一版：**Pipeline 只检查预处理前后 `FrameMeta` 的部分字段，最终 warnings 主要记录 Router 或 detector fallback。
+
+**当前版：**
+
+- Protocol 方法签名保持不变，各组件继续实现 `analyze/assess/plan/detect/select` 等既有方法。
+- `Preprocessor.process()` 必须保留完整 `FrameMeta` 的全部字段，建议直接复用 `item.meta`；`PipelineResult` 对 `frame_id`/`trace_id` identity 做严格校验。
+- `PipelineResult.warnings` 必须是 `tuple[str, ...]`，warnings 必须唯一，每项都是非空 `snake_case` 代码；Pipeline 按 Scene、Quality、Strategy、Detection、Incremental、Timing、Pipeline fallback 的首次出现顺序聚合去重。
+- registry 条目必须提供 `version` 和 `reproduce_command`，资源路径必须是仓库相对、POSIX 表示且跨平台安全的可移植路径。
+- registry loader 只校验元数据，不加载模型权重；权重是否可用由实际模型构造和集成验收负责。
+
+**兼容性：**Protocol 签名兼容，但行为约束更严格；修改元数据、返回非法 warning 或继续使用旧 registry 的实现会失败。
+
+**负责人需要操作：**各岗位应检查 identity、warnings 是否为唯一且非空 snake_case 的 tuple，以及模型资源字段；不把私有 tensor 或 backend 缓冲传进 Pipeline。当前 `reference_v1` 的 reference 状态仍只代表接口联调基线，不代表正式模型精度或 Ascend 实测完成。
+
 ## 在线顺序
 
 ```text

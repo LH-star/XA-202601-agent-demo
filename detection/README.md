@@ -38,6 +38,38 @@
 
 **退役条件：**`det_ir`、`det_sar` 和可靠默认检测器分别完成指标评估、模型登记、坐标恢复测试与 fallback 集成后，默认 Pipeline 才能停止使用亮区 reference。测试仍需要的空检测器或固定检测器应迁入测试夹具；YOLO adapter 和后处理不得随之删除。
 
+## 上一版与当前版
+
+**上一版：**`Detector.detect(ImageInput, DetectionRequest)` 与 `DetectionResult` 的公共接口已经存在，但直接构造 `YoloDetector` 的调用可能没有显式提供模型版本，旧 registry 也可能缺少完整复现元数据。
+
+**当前版：**`Detector.detect(ImageInput, DetectionRequest)` 和 `DetectionResult` 字段保持不变。直接调用 `YoloDetector` 时应从已验证 registry 读取资源：
+
+```python
+from detection.yolo_backend import YoloDetector
+from pipeline.model_registry import load_model_registry
+
+registry = load_model_registry("configs/model_registry.example.yaml")
+resource = registry.get("det_ir_v1")
+
+detector = YoloDetector(
+    resource.artifact_path,
+    model_version=resource.version,
+    detector_id="det_ir",
+)
+```
+
+当前示例 registry 仅演示接口，不表示示例权重已经交付；真实权重存在后才能实际构造检测器。`model_version` 现在是必填关键字参数，通常取自 `resource.version`，不能从 `best.pt` 或 `model.pt` 推断。
+
+`resource.model_id` 是 registry 资源 ID（本例为版本化的 `det_ir_v1`），不等于 Decision、Router 和 `PipelineComponents.detectors` 使用的稳定路由 ID，不能直接作为 `detector_id`；这里应显式使用稳定路由 ID `det_ir`。
+
+registry 条目必须提供 `version` 和 `reproduce_command`；正式资源还要补充真实路径、SHA256 和评估指标。registry loader 只校验元数据，不加载模型权重，也不验证权重文件已经存在；`YoloDetector` 构造时才要求实际资源可访问。
+
+检测训练和数据消费者仍将空 label 视为合法零目标；missing、malformed、非法编码或越界框必须失败，不忽略坏行继续训练。
+
+**兼容性：**Detector Protocol 签名兼容；`YoloDetector` 构造调用和旧 registry 配置需要修改，模块的 `partial` 状态不变。
+
+**负责人需要操作：**同学 4 应从验证通过的 registry 传入 `resource.artifact_path` 和 `resource.version`，另显式使用稳定路由 ID `det_ir`，不能把 `resource.model_id` 当作路由 ID；同时补齐正式模型的真实资源与复现信息，并把坏标签作为数据修复问题反馈给同学 2。
+
 ### 负责人接下来要完成的事项
 
 - 使用冻结 split 分别训练并评估 `det_ir`、`det_sar`，保存 config、seed、数据版本和 IR/SAR 独立指标。

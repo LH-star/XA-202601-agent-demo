@@ -10,6 +10,8 @@ from common.contracts import PipelineResult
 ROOT = Path(__file__).resolve().parents[1]
 DOCUMENTS = [
     "README.md",
+    "common/README.md",
+    "tools/README.md",
     ".github/pull_request_template.md",
     "docs/team_collaboration.md",
     "docs/module_contracts.md",
@@ -197,6 +199,241 @@ def test_module_readmes_define_reference_boundaries_and_use_stable_imports():
         assert "from common.contracts_v1 import" not in content, f"{name} uses versioned business import"
 
 
+def test_common_readme_documents_hardened_contract_migration():
+    content = (ROOT / "common/README.md").read_text(encoding="utf-8")
+    required_terms_by_section = {
+        "当前状态": ["正式基础", "Contracts v1"],
+        "上一版与当前版": [
+            "Protocol 方法签名保持不变",
+            "行为约束变严格",
+            "Preprocessor.process",
+            "SceneAnalyzer.analyze",
+            "QualityEstimator.assess",
+            "DecisionEngine.plan",
+            "Detector.detect",
+            "DetectorRouter.resolve",
+            "IncrementalSelector.select",
+            "IncrementalEvaluator.evaluate",
+        ],
+        "输入、数值与警告迁移规则": [
+            "FrameMeta",
+            "完整保留",
+            "Preprocessor",
+            "bool",
+            "NaN",
+            "Infinity",
+            "NumPy 标量",
+            "warnings",
+            "tuple",
+            "snake_case",
+            "去重",
+        ],
+        "安全序列化": ["common.serialization", "ndarray", "标准 JSON"],
+        "负责人需要操作": [
+            "SceneAnalyzer",
+            "QualityEstimator",
+            "DecisionEngine",
+            "Detector",
+            "IncrementalSelector",
+            "Deployment",
+        ],
+    }
+
+    sections = {
+        heading: _level_two_section(content, heading)
+        for heading in required_terms_by_section
+    }
+    for heading, terms in required_terms_by_section.items():
+        missing_terms = [term for term in terms if term not in sections[heading]]
+        assert not missing_terms, (
+            f"common/README.md section '## {heading}' missing: {missing_terms}"
+        )
+
+    forbidden_terms_by_section = {
+        "上一版与当前版": ["Protocol 方法签名不保持不变"],
+        "输入、数值与警告迁移规则": [
+            "warnings 不需要去重",
+            "FrameMeta 无需完整保留",
+        ],
+    }
+    for heading, terms in forbidden_terms_by_section.items():
+        misleading_terms = [term for term in terms if term in sections[heading]]
+        assert not misleading_terms, (
+            f"common/README.md section '## {heading}' contains misleading terms: "
+            f"{misleading_terms}"
+        )
+
+
+def test_tools_readme_documents_public_cli_and_transaction_workflows():
+    content = (ROOT / "tools/README.md").read_text(encoding="utf-8")
+    required_terms_by_section = {
+        "当前状态": [
+            "数据审计",
+            "数据集生成",
+            "manifest",
+            "reference Pipeline",
+            "Demo",
+            "不等于正式模型已训练或部署",
+        ],
+        "两种调用方式": [
+            "audit_dataset",
+            "bootstrap_local_data",
+            "build_incremental_manifest",
+            "build_scene_manifest",
+            "make_processed_yolo_dataset",
+            "prepare_yolo_dataset",
+            "run_demo",
+            "run_pipeline_v1",
+            "python -m tools.",
+            "python tools/",
+            "两种调用方式",
+        ],
+        "错误接口": [
+            '"ok": false',
+            "退出码 2",
+            "stdout JSON",
+            "stderr",
+            "无 traceback",
+            "任意 Exception",
+        ],
+        "Raw 与 bootstrap": [
+            "copy + verify",
+            "禁止 hardlink",
+            "SHA256",
+            "source snapshot",
+            "精确文件集合",
+            "目录 identity",
+            "split_manifest.json",
+            "split_manifest.csv",
+            "dataset.yaml",
+            "最后完成标记",
+            "scene_manifest",
+            "incremental_manifest",
+            "成对事务",
+            "回滚",
+            "正常回滚成功",
+            "不留下混合代次",
+            "回滚失败",
+            "备份",
+            "恢复线索",
+            "均不得消费",
+            "人工核对",
+        ],
+        "Processed 数据集": [
+            "不存在或为空",
+            "不与输入重叠",
+            "staging",
+            "图像处理",
+            "标签复制",
+            "hash",
+            "尺寸",
+            "文件集合",
+            "完整校验",
+            "原子发布",
+            "回滚",
+            "隔离路径",
+        ],
+        "负责人需要操作": [
+            "缺失 label 是错误",
+            "空 label 是合法零目标",
+            "不要预放训练文件",
+            "dataset.yaml",
+            "split_manifest.json",
+            "split_manifest.csv",
+            "三份元数据",
+            "stdout JSON",
+            "code 2",
+        ],
+        "验收": [
+            "tests/test_tool_entrypoints.py",
+            "tests/test_dataset_split.py",
+            "tests/test_data_bootstrap.py",
+            "tests/test_data_engineering_manifests.py",
+        ],
+    }
+
+    sections = {
+        heading: _level_two_section(content, heading)
+        for heading in required_terms_by_section
+    }
+    for heading, terms in required_terms_by_section.items():
+        missing_terms = [term for term in terms if term not in sections[heading]]
+        assert not missing_terms, (
+            f"tools/README.md section '## {heading}' missing: {missing_terms}"
+        )
+
+    expected_tool_parameters = {
+        "audit_dataset": ("--manifest", "--report"),
+        "bootstrap_local_data": ("--source",),
+        "build_incremental_manifest": ("--input", "--output"),
+        "build_scene_manifest": ("--input", "--output", "--process-version"),
+        "make_processed_yolo_dataset": ("--input", "--output", "--mode"),
+        "prepare_yolo_dataset": ("--source", "--output", "--split-manifest"),
+        "run_demo": ("--image", "--classes"),
+        "run_pipeline_v1": ("--image", "--output-json"),
+    }
+    table_rows = []
+    for line_number, line in enumerate(
+        sections["两种调用方式"].splitlines(),
+        start=1,
+    ):
+        if not line.startswith("| `"):
+            continue
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        assert len(cells) == 3, (
+            "tools/README.md section '## 两种调用方式' table row "
+            f"{line_number} must have exactly 3 cells: {line}"
+        )
+        table_rows.append((line_number, cells))
+
+    for tool, parameters in expected_tool_parameters.items():
+        matching_rows = [
+            (line_number, cells)
+            for line_number, cells in table_rows
+            if cells[0] == f"`{tool}`"
+        ]
+        assert len(matching_rows) == 1, (
+            "tools/README.md section '## 两种调用方式' requires exactly one "
+            f"table row for {tool}; found {len(matching_rows)} at lines "
+            f"{[line_number for line_number, _ in matching_rows]}"
+        )
+        line_number, cells = matching_rows[0]
+        module_cell, script_cell = cells[1:]
+        assert module_cell.startswith(f"`python -m tools.{tool}"), (
+            f"tools/README.md table row {line_number} module command for {tool} "
+            f"must start with `python -m tools.{tool}`: {module_cell}"
+        )
+        assert script_cell.startswith(f"`python tools/{tool}.py"), (
+            f"tools/README.md table row {line_number} script command for {tool} "
+            f"must start with `python tools/{tool}.py`: {script_cell}"
+        )
+        for parameter in parameters:
+            assert parameter in module_cell, (
+                f"tools/README.md table row {line_number} module command for {tool} "
+                f"missing parameter {parameter}: {module_cell}"
+            )
+            assert parameter in script_cell, (
+                f"tools/README.md table row {line_number} script command for {tool} "
+                f"missing parameter {parameter}: {script_cell}"
+            )
+
+    forbidden_terms_by_section = {
+        "错误接口": ["错误写入 stderr traceback"],
+        "Raw 与 bootstrap": [
+            "允许 hardlink",
+            "第二份发布或已发布结果验证失败时，两份都回滚到原版本，"
+            "不能留下混合代次",
+        ],
+        "Processed 数据集": ["非空输出目录会被直接覆盖"],
+    }
+    for heading, terms in forbidden_terms_by_section.items():
+        misleading_terms = [term for term in terms if term in sections[heading]]
+        assert not misleading_terms, (
+            f"tools/README.md section '## {heading}' contains misleading terms: "
+            f"{misleading_terms}"
+        )
+
+
 def test_backlog_is_the_single_task_source_and_defines_member_acceptance_cards():
     root = (ROOT / "README.md").read_text(encoding="utf-8")
     backlog = (ROOT / "docs/issue_backlog.md").read_text(encoding="utf-8")
@@ -288,6 +525,100 @@ def test_root_readme_has_executable_module_handoff_and_resource_checklist():
 
     run_section = _level_two_section(content, "公共运行与验收入口")
     assert "python -m tools.run_pipeline_v1" in run_section
+
+
+def test_root_readme_links_the_hardened_interface_migration_guides():
+    content = (ROOT / "README.md").read_text(encoding="utf-8")
+    migration_section = _level_two_section(content, "本轮接口兼容性与迁移")
+
+    required_groups = {
+        "Protocol 签名兼容": [
+            "Protocol 方法签名保持不变",
+            "`SceneAnalyzer.analyze`",
+            "`QualityEstimator.assess`",
+            "`DecisionEngine.plan`",
+            "`Detector.detect`",
+            "`IncrementalSelector.select`",
+            "签名兼容",
+        ],
+        "必须修改的调用与配置": [
+            "`YoloDetector`",
+            "显式",
+            "必填",
+            "`model_version`",
+            "registry",
+            "`version`",
+            "`reproduce_command`",
+        ],
+        "资源 ID 与路由 ID": [
+            "`det_ir_v1`",
+            "`det_ir`",
+            "registry 资源 ID",
+            "稳定 Router",
+            "显式映射",
+        ],
+        "模块迁移指南链接": [
+            "](common/README.md)",
+            "](data_pipeline/README.md)",
+            "](pipeline/README.md)",
+            "](detection/README.md)",
+            "](tools/README.md)",
+        ],
+        "变化范围": [
+            "严格验证",
+            "错误语义",
+            "资源登记",
+            "数据/工具发布流程",
+        ],
+    }
+    for group, terms in required_groups.items():
+        missing_terms = [term for term in terms if term not in migration_section]
+        assert not missing_terms, f"{group} missing: {missing_terms}"
+
+    forbidden_status_claims = [
+        "正式场景模型已经完成",
+        "det_ir 和 det_sar 已完成正式训练",
+        "增量学习已经完成",
+        "Ascend 部署已经完成",
+    ]
+    present_claims = [
+        claim for claim in forbidden_status_claims if claim in migration_section
+    ]
+    assert not present_claims, f"migration section overstates status: {present_claims}"
+
+    forbidden_router_id_patterns = [
+        (
+            r"`det_ir_v1`\s*(?:是|等于|作为)\s*"
+            r"稳定\s*(?:Router|路由)\s*(?:ID|`detector_id`)"
+        ),
+        (
+            r"稳定\s*(?:Router|路由)\s*(?:ID|`detector_id`)\s*"
+            r"(?:是|为|：|:)?\s*`det_ir_v1`"
+        ),
+    ]
+    present_claims = [
+        pattern
+        for pattern in forbidden_router_id_patterns
+        if re.search(pattern, migration_section)
+    ]
+    assert not present_claims, f"migration section confuses IDs: {present_claims}"
+
+    resource_section = _level_two_section(content, "正式模型与资源交付")
+    assert "必须与 Router 或注册表使用的 ID 对齐" not in resource_section
+    resource_id_terms = [
+        "registry 内唯一",
+        "lower_snake_case",
+        "资源 ID",
+        "`det_ir_v1`",
+        "稳定 Router `detector_id`",
+        "显式映射",
+        "`detectors` 字典键",
+        "对象的 `detector_id`",
+    ]
+    missing_terms = [
+        term for term in resource_id_terms if term not in resource_section
+    ]
+    assert not missing_terms, f"resource ID mapping missing: {missing_terms}"
 
 
 def test_module_contracts_use_uniform_executable_handoffs_for_all_roles():
@@ -477,3 +808,195 @@ def test_resource_docs_distinguish_draft_templates_from_formal_model_handoffs():
         ]
         missing = [term for term in required if term not in content]
         assert not missing, f"{name} missing model handoff rules: {missing}"
+
+
+def _migration_section(name: str) -> tuple[str, str]:
+    content = (ROOT / name).read_text(encoding="utf-8")
+    section = _level_two_section(content, "上一版与当前版")
+    for label in ["上一版", "当前版", "兼容性", "负责人需要操作"]:
+        assert f"**{label}：**" in section, (
+            f"{name} section '## 上一版与当前版' missing semantic label: {label}"
+        )
+    return content, section
+
+
+def _assert_semantic_groups(
+    name: str,
+    section: str,
+    groups: dict[str, tuple[str, ...]],
+) -> None:
+    for group, patterns in groups.items():
+        missing = [
+            pattern
+            for pattern in patterns
+            if re.search(pattern, section, flags=re.DOTALL) is None
+        ]
+        assert not missing, (
+            f"{name} section '## 上一版与当前版' missing semantic group "
+            f"{group!r}: {missing}"
+        )
+
+
+def _assert_section_forbids(name: str, section: str, terms: tuple[str, ...]) -> None:
+    misleading = [term for term in terms if term in section]
+    assert not misleading, (
+        f"{name} section '## 上一版与当前版' contains misleading terms: "
+        f"{misleading}"
+    )
+
+
+def test_affected_module_data_readme_explains_interface_migration():
+    name = "data_pipeline/README.md"
+    content, section = _migration_section(name)
+    _assert_semantic_groups(
+        name,
+        section,
+        {
+            "strict label behavior": (
+                r"空 label.*合法.*零目标",
+                r"missing",
+                r"malformed",
+                r"非法 UTF-8",
+                r"非有限",
+                r"越界框",
+            ),
+            "Dataset behavior": (
+                r'MultiModalManifestDataset\(mode="detection"\).*共享严格 YOLO parser',
+                r'MultiModalManifestDataset\(mode="classification"\).*未知 `scene_label`'
+                r".*`InputError`.*不再返回 `target = -1`",
+            ),
+            "stem validation responsibility": (
+                r"audit、bootstrap、prepare.*YOLO 物化",
+                r"拒绝.*stem 大小写.*case.*不一致",
+                r"Dataset.*manifest.*`label_path`.*不重新.*stem",
+            ),
+            "paths and publication": (
+                r"manifest.*相对于自身目录解析",
+                r"`artifacts/data_manifest.csv`.*本地绝对路径审计.*不得提交或共享",
+                r"stale extra files",
+                r"hardlink",
+                r"partial success metadata",
+            ),
+            "compatibility and owner action": (
+                r"构造函数.*返回结构保持不变",
+                r"同学 3/4/5.*正式 manifest.*Dataset",
+                r"存在但为空的 label",
+                r"`InputError`.*数据修复信号",
+            ),
+        },
+    )
+    _assert_section_forbids(
+        name,
+        section,
+        ("缺失 label 等同空 label", "未知场景继续返回 target = -1"),
+    )
+    assert "`complete`" in _level_two_section(content, "当前状态")
+
+
+def test_affected_module_pipeline_readme_explains_interface_migration():
+    name = "pipeline/README.md"
+    content, section = _migration_section(name)
+    _assert_semantic_groups(
+        name,
+        section,
+        {
+            "stable protocols and identity": (
+                r"Protocol 方法签名保持不变",
+                r"`analyze/assess/plan/detect/select`",
+                r"完整 `FrameMeta`.*`item.meta`",
+                r"`frame_id`/`trace_id` identity",
+            ),
+            "warning aggregation": (
+                r"Scene、Quality、Strategy、Detection、Incremental、Timing、Pipeline fallback",
+                r"首次出现顺序.*聚合去重",
+                r"`PipelineResult.warnings`.*`tuple\[str, \.\.\.\]`",
+                r"warnings.*唯一",
+                r"warnings.*非空.*`snake_case`",
+            ),
+            "registry validation": (
+                r"`version`.*`reproduce_command`",
+                r"仓库相对.*POSIX.*跨平台",
+                r"只校验元数据.*不加载模型权重",
+            ),
+            "compatibility and owner action": (
+                r"签名兼容.*行为约束更严格",
+                r"私有 tensor.*backend 缓冲",
+                r"reference 状态.*模型精度.*Ascend",
+                r"负责人需要操作.*warnings.*tuple",
+            ),
+        },
+    )
+    _assert_section_forbids(
+        name,
+        section,
+        ("只保留部分 `FrameMeta`", "registry 会加载模型权重"),
+    )
+    assert "`reference_v1`" in _level_two_section(content, "当前状态")
+
+
+def test_affected_module_detection_readme_explains_interface_migration():
+    name = "detection/README.md"
+    content, section = _migration_section(name)
+    _assert_semantic_groups(
+        name,
+        section,
+        {
+            "stable public interface": (
+                r"`Detector.detect\(ImageInput, DetectionRequest\)`",
+                r"`DetectionResult` 字段保持不变",
+            ),
+            "constructor and registry": (
+                r"`model_version`.*必填关键字参数",
+                r"不能从 `best.pt` 或 `model.pt` 推断",
+                r"`version`.*`reproduce_command`",
+                r"真实路径.*SHA256",
+                r"只校验元数据.*不加载模型权重",
+                r"`YoloDetector` 构造时",
+            ),
+            "data behavior": (
+                r"空 label.*合法零目标",
+                r"missing.*malformed.*非法编码.*越界框.*失败",
+                r"不忽略坏行继续训练",
+            ),
+            "compatibility and owner action": (
+                r"Detector Protocol 签名兼容",
+                r"`YoloDetector` 构造调用.*registry 配置需要修改",
+                r"`partial` 状态不变",
+                r"`resource.model_id`.*registry 资源 ID.*不等于.*稳定路由 ID",
+                r"resource.artifact_path.*resource.version.*稳定路由 ID `det_ir`",
+            ),
+            "example boundary": (
+                r"示例 registry 仅演示接口",
+                r"真实权重存在后才能实际构造",
+            ),
+        },
+    )
+    _assert_section_forbids(
+        name,
+        section,
+        ("model_version 可省略", "model_version 可从权重文件名推断"),
+    )
+    assert "`partial`" in _level_two_section(content, "当前状态")
+
+    blocks = re.findall(r"```python\s*(.*?)```", section, flags=re.DOTALL)
+    constructor_blocks = [
+        block
+        for block in blocks
+        if "YoloDetector" in block and "load_model_registry" in block
+    ]
+    assert len(constructor_blocks) == 1, (
+        f"{name} migration section requires one YoloDetector registry example"
+    )
+    constructor_block = constructor_blocks[0]
+    for term in [
+        '"configs/model_registry.example.yaml"',
+        'registry.get("det_ir_v1")',
+        "resource.artifact_path",
+        "model_version=resource.version",
+        'detector_id="det_ir"',
+    ]:
+        assert term in constructor_block, f"{name} constructor example missing: {term}"
+    assert "detector_id=resource.model_id" not in constructor_block, (
+        f"{name} constructor example must not use registry model_id as routing ID"
+    )
+    compile(constructor_block, name, "exec")

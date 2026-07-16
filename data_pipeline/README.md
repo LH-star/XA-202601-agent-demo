@@ -38,6 +38,23 @@
 - `artifacts/data_manifest.csv` 是本地只读审计产物，为核对受限数据身份而保留受限原始数据绝对路径；它不得提交或共享，不属于可移植下游 manifest。
 - audit 中的 unknown sensor/scene 是 fatal 问题；未知传感器或场景元数据不能进入正式划分和训练。
 
+## 上一版与当前版
+
+**上一版：**检测 Dataset 可能跳过格式错误的标签行，缺失 label 可能被当成空目标；分类 Dataset 对未知 `scene_label` 可能返回 `target = -1`。
+
+**当前版：**
+
+- 已存在但内容为空的空 label 文件仍然合法，表示零目标；共享严格 YOLO parser 和 Dataset 会让 missing、malformed、非法 UTF-8、非有限数值与越界框失败。
+- `MultiModalManifestDataset(mode="detection")` 使用共享严格 YOLO parser，不再自行容错或跳过坏行。
+- audit、bootstrap、prepare 与 YOLO 物化/构建流程会拒绝图像和标签 stem 大小写（case）不一致；直接使用 Dataset 时只按 manifest 的 `label_path` 读取标签，不重新配对或核对图像与标签 stem。
+- `MultiModalManifestDataset(mode="classification")` 遇到未知 `scene_label` 会抛出 `InputError`，不再返回 `target = -1`。
+- 可移植下游 manifest 中的路径相对于自身目录解析；`artifacts/data_manifest.csv` 继续作为本地绝对路径审计产物，不得提交或共享。
+- 调用方不能依赖输出目录中的 stale extra files、hardlink 或 partial success metadata；只有完整校验并发布成功的结果才能消费。
+
+**兼容性：**Dataset 构造函数和正常样本的返回结构保持不变；依赖容错、跳行、缺失标签空目标或 `-1` 分类标签的调用方必须修改。
+
+**负责人需要操作：**同学 3/4/5 应通过正式 manifest 和 Dataset 读取数据，不自行解析标签；负样本必须提供存在但为空的 label 文件；捕获 `InputError` 后应将其作为数据修复信号，不伪造样本继续训练。
+
 ## MVP/reference 边界
 
 - `dataset.py`、IR/SAR 参数预设和数据类工具已经是正式数据工程 v1，不属于等待正式模型后删除的 MVP 代码。
