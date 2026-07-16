@@ -10,14 +10,19 @@ import json
 import random
 import shutil
 import stat
+import sys
 import tempfile
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence
 
+if __package__ in {None, ""}:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 import yaml
 
+from common.errors import AgentError
 from tools.audit_dataset import IMAGE_SUFFIXES, audit_dataset, parse_sensor_scene, read_classes
 
 
@@ -474,28 +479,32 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--group-span", type=int, default=10)
     parser.add_argument("--split-manifest", type=Path)
     args = parser.parse_args(argv)
-    report = audit_dataset(args.source)
-    if not report.valid:
-        print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
+    try:
+        report = audit_dataset(args.source)
+        if not report.valid:
+            print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
+            return 2
+        records, classes = load_records(args.source)
+        if args.split_manifest is not None:
+            split = split_records_from_manifest(records, args.split_manifest, args.group_span)
+            split_version = args.split_manifest.stem
+            canonical_manifest = str(args.split_manifest)
+        else:
+            split = split_records(records, args.seed, args.group_span)
+            split_version = None
+            canonical_manifest = None
+        manifest = materialize_dataset(
+            split,
+            classes,
+            args.output,
+            args.seed,
+            args.group_span,
+            split_version=split_version,
+            canonical_manifest=canonical_manifest,
+        )
+    except (AgentError, OSError, ValueError) as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False, allow_nan=False))
         return 2
-    records, classes = load_records(args.source)
-    if args.split_manifest is not None:
-        split = split_records_from_manifest(records, args.split_manifest, args.group_span)
-        split_version = args.split_manifest.stem
-        canonical_manifest = str(args.split_manifest)
-    else:
-        split = split_records(records, args.seed, args.group_span)
-        split_version = None
-        canonical_manifest = None
-    manifest = materialize_dataset(
-        split,
-        classes,
-        args.output,
-        args.seed,
-        args.group_span,
-        split_version=split_version,
-        canonical_manifest=canonical_manifest,
-    )
     print(json.dumps({"ok": True, "output": str(args.output.resolve()), **manifest["counts"]}, ensure_ascii=False, indent=2))
     return 0
 

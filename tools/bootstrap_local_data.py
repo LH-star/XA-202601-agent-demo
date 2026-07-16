@@ -5,11 +5,16 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import sys
 from pathlib import Path
 from typing import Sequence
 
+if __package__ in {None, ""}:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 import yaml
 
+from common.errors import AgentError
 from data_pipeline.dataset import MultiModalManifestDataset
 from tools.audit_dataset import audit_dataset, write_audit_outputs
 from tools.build_incremental_manifest import build_incremental_manifest
@@ -165,8 +170,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.scene_manifest,
             args.incremental_manifest,
         )
-    except (OSError, ValueError) as exc:
-        print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False, allow_nan=False, indent=2))
+    except (AgentError, OSError, ValueError) as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False, allow_nan=False))
         return 2
     print(json.dumps(result, ensure_ascii=False, allow_nan=False, indent=2))
     return 0

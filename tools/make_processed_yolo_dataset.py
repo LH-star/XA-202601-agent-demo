@@ -9,16 +9,20 @@ import json
 import re
 import shutil
 import stat
+import sys
 import tempfile
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Iterator, Mapping, Sequence
 
+if __package__ in {None, ""}:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 import yaml
 from PIL import Image
 
-from common.errors import ConfigError
+from common.errors import AgentError, ConfigError
 from data_pipeline.image_processing import (
     PROCESS_MODES,
     get_process_parameters,
@@ -854,7 +858,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--sar-mode", choices=sorted(PROCESS_MODES), default=None)
     parser.add_argument("--brightness-factor", type=float, default=None)
     args = parser.parse_args(argv)
-    summary = make_processed_dataset(args.input, args.output, args.mode, args.brightness_factor, args.ir_mode, args.sar_mode)
+    try:
+        summary = make_processed_dataset(
+            args.input,
+            args.output,
+            args.mode,
+            args.brightness_factor,
+            args.ir_mode,
+            args.sar_mode,
+        )
+    except (AgentError, OSError, ValueError) as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False, allow_nan=False))
+        return 2
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     return 0
 

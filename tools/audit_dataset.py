@@ -6,13 +6,18 @@ import argparse
 import csv
 import hashlib
 import json
+import sys
 from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Sequence
 
+if __package__ in {None, ""}:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 from PIL import Image, UnidentifiedImageError
 
+from common.errors import AgentError
 from data_pipeline.yolo_labels import YoloLabelError, parse_yolo_label
 
 
@@ -262,12 +267,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--manifest", type=Path, default=Path("artifacts") / "data_manifest.csv")
     parser.add_argument("--report", type=Path, default=Path("docs") / "label_check_report.md")
     args = parser.parse_args(argv)
-    report = audit_dataset(args.root)
-    write_audit_outputs(report, args.manifest, args.report)
-    summary = report.to_dict()
-    summary.pop("manifest_rows", None)
-    print(json.dumps(summary, ensure_ascii=False, indent=2))
-    return 0 if report.valid else 2
+    try:
+        report = audit_dataset(args.root)
+        write_audit_outputs(report, args.manifest, args.report)
+        summary = report.to_dict()
+        summary.pop("manifest_rows", None)
+        print(json.dumps(summary, ensure_ascii=False, indent=2))
+        return 0 if report.valid else 2
+    except (AgentError, OSError, ValueError) as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False, allow_nan=False))
+        return 2
 
 
 if __name__ == "__main__":

@@ -5,9 +5,14 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import sys
 from pathlib import Path
 from typing import Sequence
 
+if __package__ in {None, ""}:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from common.errors import AgentError
 from data_pipeline.manifest_paths import path_relative_to_manifest, resolve_manifest_path
 from data_pipeline.yolo_labels import parse_yolo_label
 from tools.audit_dataset import IMAGE_SUFFIXES, parse_sensor_scene
@@ -93,7 +98,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--input", type=Path, required=True)
     parser.add_argument("--output", type=Path, default=Path("docs") / "incremental_split_manifest.csv")
     args = parser.parse_args(argv)
-    rows = build_incremental_manifest(args.input, args.output)
+    try:
+        rows = build_incremental_manifest(args.input, args.output)
+    except (AgentError, OSError, ValueError) as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False, allow_nan=False))
+        return 2
     print(json.dumps({"ok": True, "rows": len(rows), "output": str(args.output)}, ensure_ascii=False, indent=2))
     return 0
 
