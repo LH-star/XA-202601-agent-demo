@@ -4,6 +4,7 @@ import subprocess
 import sys
 
 import pytest
+from PIL import Image
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -19,14 +20,19 @@ TOOLS = [
 ]
 
 
+def tool_command(tool: str, style: str, *args: str) -> list[str]:
+    prefix = (
+        [sys.executable, "-m", f"tools.{tool}"]
+        if style == "module"
+        else [sys.executable, str(ROOT / "tools" / f"{tool}.py")]
+    )
+    return [*prefix, *args]
+
+
 @pytest.mark.parametrize("tool", TOOLS)
 @pytest.mark.parametrize("style", ["module", "script"])
 def test_public_tool_help_works_from_repository_root(tool: str, style: str):
-    command = (
-        [sys.executable, "-m", f"tools.{tool}", "--help"]
-        if style == "module"
-        else [sys.executable, str(ROOT / "tools" / f"{tool}.py"), "--help"]
-    )
+    command = tool_command(tool, style, "--help")
 
     completed = subprocess.run(
         command,
@@ -40,12 +46,62 @@ def test_public_tool_help_works_from_repository_root(tool: str, style: str):
     assert "usage:" in completed.stdout.lower()
 
 
-def assert_typed_cli_error(completed: subprocess.CompletedProcess[str]) -> None:
+def assert_typed_cli_error(completed: subprocess.CompletedProcess[str]) -> dict[str, object]:
     assert completed.returncode == 2, completed.stderr
-    assert "Traceback" not in completed.stderr
+    assert completed.stderr == ""
     payload = json.loads(completed.stdout)
     assert payload["ok"] is False
     assert isinstance(payload["error"], str) and payload["error"]
+    return payload
+
+
+@pytest.mark.parametrize("style", ["module", "script"])
+def test_bootstrap_cli_reports_malformed_yaml_as_json(tmp_path: Path, style: str):
+    config = tmp_path / "malformed.yaml"
+    config.write_text("version: [", encoding="utf-8")
+
+    completed = subprocess.run(
+        tool_command(
+            "bootstrap_local_data",
+            style,
+            "--source",
+            str(tmp_path / "missing-source"),
+            "--config",
+            str(config),
+        ),
+        cwd=ROOT,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+
+    payload = assert_typed_cli_error(completed)
+    assert "data split config" in str(payload["error"])
+
+
+@pytest.mark.parametrize("style", ["module", "script"])
+def test_pipeline_cli_reports_output_directory_error_as_json(tmp_path: Path, style: str):
+    image = tmp_path / "ir_r1_base_air_000001.png"
+    Image.new("L", (32, 32)).save(image)
+    output_directory = tmp_path / "existing-output"
+    output_directory.mkdir()
+
+    completed = subprocess.run(
+        tool_command(
+            "run_pipeline_v1",
+            style,
+            "--image",
+            str(image),
+            "--output-json",
+            str(output_directory),
+        ),
+        cwd=ROOT,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+
+    assert_typed_cli_error(completed)
 
 
 def test_incremental_manifest_cli_reports_input_error_as_json(tmp_path: Path):

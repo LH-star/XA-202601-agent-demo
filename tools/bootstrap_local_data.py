@@ -14,7 +14,7 @@ if __package__ in {None, ""}:
 
 import yaml
 
-from common.errors import AgentError
+from common.errors import AgentError, ConfigError
 from data_pipeline.dataset import MultiModalManifestDataset
 from tools.audit_dataset import audit_dataset, write_audit_outputs
 from tools.build_incremental_manifest import build_incremental_manifest
@@ -29,7 +29,10 @@ from tools.prepare_yolo_dataset import (
 
 def _load_config(config_path: str | Path) -> tuple[dict[str, object], Path]:
     path = Path(config_path).resolve()
-    config = yaml.safe_load(path.read_text(encoding="utf-8"))
+    try:
+        config = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except yaml.YAMLError as exc:
+        raise ConfigError(f"unable to parse data split config: {path}") from exc
     if not isinstance(config, dict):
         raise ValueError("data split config must be a mapping")
     required = {"version", "canonical_manifest", "seed", "group_span", "expected_counts", "classes"}
