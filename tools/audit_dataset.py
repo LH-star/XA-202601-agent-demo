@@ -5,8 +5,10 @@ from __future__ import annotations
 import argparse
 import csv
 import hashlib
+import io
 import json
 import sys
+import tempfile
 from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -137,12 +139,50 @@ def audit_dataset(root: str | Path) -> AuditReport:
     labels = sorted(path for path in dataset_root.glob("*.txt") if path.name.lower() != "classes.txt")
     report.image_count = len(images)
     report.label_count = len(labels)
-    image_stems = {path.stem for path in images}
-    label_stems = {path.stem for path in labels}
+    images_by_stem: dict[str, list[Path]] = defaultdict(list)
+    labels_by_stem: dict[str, list[Path]] = defaultdict(list)
+    for path in images:
+        images_by_stem[path.stem.casefold()].append(path)
+    for path in labels:
+        labels_by_stem[path.stem.casefold()].append(path)
+    for paths in images_by_stem.values():
+        if len(paths) > 1:
+            report.issues.append(AuditIssue(
+                "duplicate_image_stem",
+                paths[0].stem,
+                f"multiple images share one stem identity: {[path.name for path in paths]}",
+            ))
+    for paths in labels_by_stem.values():
+        if len(paths) > 1:
+            report.issues.append(AuditIssue(
+                "duplicate_label_stem",
+                paths[0].stem,
+                f"multiple labels share one stem identity: {[path.name for path in paths]}",
+            ))
+    for stem_identity in sorted(set(images_by_stem) & set(labels_by_stem)):
+        image_paths = images_by_stem[stem_identity]
+        label_paths = labels_by_stem[stem_identity]
+        if (
+            len(image_paths) == 1
+            and len(label_paths) == 1
+            and image_paths[0].stem != label_paths[0].stem
+        ):
+            report.issues.append(AuditIssue(
+                "case_mismatched_label",
+                image_paths[0].name,
+                f"image stem {image_paths[0].stem!r} does not exactly match "
+                f"label stem {label_paths[0].stem!r}",
+            ))
+    image_stems = set(images_by_stem)
+    label_stems = set(labels_by_stem)
     for stem in sorted(image_stems - label_stems):
-        report.issues.append(AuditIssue("missing_label", stem, "image has no same-stem TXT label"))
+        report.issues.append(AuditIssue(
+            "missing_label", images_by_stem[stem][0].stem, "image has no same-stem TXT label"
+        ))
     for stem in sorted(label_stems - image_stems):
-        report.issues.append(AuditIssue("orphan_label", stem, "label has no same-stem image"))
+        report.issues.append(AuditIssue(
+            "orphan_label", labels_by_stem[stem][0].stem, "label has no same-stem image"
+        ))
 
     sizes: Counter[str] = Counter()
     sensors: Counter[str] = Counter()
@@ -172,7 +212,12 @@ def audit_dataset(root: str | Path) -> AuditReport:
             report.issues.append(AuditIssue("invalid_image", image_path.name, str(exc)))
         digest = _sha256(image_path)
         hashes[digest].append(image_path.name)
-        label_path = dataset_root / f"{image_path.stem}.txt"
+        matching_labels = labels_by_stem.get(image_path.stem.casefold(), [])
+        label_path = (
+            matching_labels[0]
+            if len(matching_labels) == 1
+            else dataset_root / f"{image_path.stem}.txt"
+        )
         class_ids, label_issues = read_yolo_label(label_path, report.class_count) if label_path.is_file() else ([], [])
         report.issues.extend(label_issues)
         report.manifest_rows.append(ManifestRow(
@@ -203,6 +248,27 @@ def audit_dataset(root: str | Path) -> AuditReport:
     return report
 
 
+def _atomic_write_text(destination: Path, content: str, newline: str | None = None) -> None:
+    temporary: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            newline=newline,
+            dir=destination.parent,
+            prefix=f".{destination.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            temporary = Path(handle.name)
+            handle.write(content)
+        temporary.replace(destination)
+        temporary = None
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
 def write_audit_outputs(report: AuditReport, manifest_path: str | Path, report_path: str | Path) -> None:
     manifest_output = Path(manifest_path)
     report_output = Path(report_path)
@@ -221,11 +287,11 @@ def write_audit_outputs(report: AuditReport, manifest_path: str | Path, report_p
         "has_label",
         "num_boxes",
     ]
-    with manifest_output.open("w", newline="", encoding="utf-8") as handle:
-        writer = csv.DictWriter(handle, fieldnames=fieldnames)
-        writer.writeheader()
-        for row in report.manifest_rows:
-            writer.writerow(asdict(row))
+    manifest_buffer = io.StringIO(newline="")
+    writer = csv.DictWriter(manifest_buffer, fieldnames=fieldnames)
+    writer.writeheader()
+    for row in report.manifest_rows:
+        writer.writerow(asdict(row))
 
     issue_counts = Counter(issue.code for issue in report.issues)
     lines = [
@@ -258,7 +324,8 @@ def write_audit_outputs(report: AuditReport, manifest_path: str | Path, report_p
     else:
         lines.append("- none")
     lines.append("")
-    report_output.write_text("\n".join(lines), encoding="utf-8")
+    _atomic_write_text(manifest_output, manifest_buffer.getvalue(), newline="")
+    _atomic_write_text(report_output, "\n".join(lines))
 
 
 def main(argv: Sequence[str] | None = None) -> int:

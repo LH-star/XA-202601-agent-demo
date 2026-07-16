@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import math
 from pathlib import Path
+import stat
 
 from common.errors import InputError
 
@@ -39,11 +40,39 @@ class YoloLabelError(InputError):
 
 def parse_yolo_label(path: str | Path, class_count: int | None = None) -> tuple[YoloBox, ...]:
     label_path = Path(path)
-    if not label_path.is_file():
+    try:
+        label_metadata = label_path.stat()
+    except FileNotFoundError:
+        raise YoloLabelError("missing_label", label_path, None, "label file does not exist")
+    except OSError as exc:
+        raise YoloLabelError(
+            "unreadable_label",
+            label_path,
+            None,
+            f"unable to inspect label file: {exc}",
+        ) from exc
+    if not stat.S_ISREG(label_metadata.st_mode):
         raise YoloLabelError("missing_label", label_path, None, "label file does not exist")
 
+    try:
+        content = label_path.read_text(encoding="utf-8-sig")
+    except UnicodeError as exc:
+        raise YoloLabelError(
+            "invalid_encoding",
+            label_path,
+            None,
+            "label file is not valid UTF-8",
+        ) from exc
+    except OSError as exc:
+        raise YoloLabelError(
+            "unreadable_label",
+            label_path,
+            None,
+            f"unable to read label file: {exc}",
+        ) from exc
+
     boxes: list[YoloBox] = []
-    for line_number, line in enumerate(label_path.read_text(encoding="utf-8-sig").splitlines(), 1):
+    for line_number, line in enumerate(content.splitlines(), 1):
         if not line.strip():
             continue
         fields = line.split()

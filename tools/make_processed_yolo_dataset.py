@@ -6,6 +6,7 @@ import argparse
 import csv
 import hashlib
 import json
+import math
 import re
 import shutil
 import stat
@@ -14,7 +15,7 @@ import tempfile
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Iterator, Mapping, Sequence
+from typing import Callable, Iterator, Mapping, Sequence
 
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -22,7 +23,7 @@ if __package__ in {None, ""}:
 import yaml
 from PIL import Image
 
-from common.errors import AgentError, ConfigError
+from common.errors import AgentError, ConfigError, InputError
 from data_pipeline.image_processing import (
     PROCESS_MODES,
     get_process_parameters,
@@ -56,6 +57,7 @@ class PlannedSample:
 
 
 SamplePlan = dict[str, dict[str, PlannedSample]]
+ErrorType = type[Exception]
 
 
 def process_image(
@@ -89,6 +91,120 @@ def _sha256(path: Path) -> str:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def _reject_nonfinite_metadata(
+    value: object,
+    context: str,
+    error_type: ErrorType,
+    active_containers: set[int] | None = None,
+) -> None:
+    if isinstance(value, float) and not math.isfinite(value):
+        raise error_type(f"{context}: metadata numbers must be finite")
+    if not isinstance(value, (Mapping, list, tuple)):
+        return
+    if active_containers is None:
+        active_containers = set()
+    container_id = id(value)
+    if container_id in active_containers:
+        raise error_type(f"{context}: metadata must not contain recursive containers")
+    active_containers.add(container_id)
+    try:
+        if isinstance(value, Mapping):
+            for key, item in value.items():
+                _reject_nonfinite_metadata(key, context, error_type, active_containers)
+                _reject_nonfinite_metadata(item, context, error_type, active_containers)
+        else:
+            for item in value:
+                _reject_nonfinite_metadata(item, context, error_type, active_containers)
+    finally:
+        active_containers.remove(container_id)
+
+
+def _load_json_manifest(path: Path, error_type: ErrorType) -> dict[str, object]:
+    def reject_constant(value: str) -> None:
+        raise ValueError(f"non-standard constant {value} is not allowed")
+
+    try:
+        manifest = json.loads(
+            path.read_text(encoding="utf-8"),
+            parse_constant=reject_constant,
+        )
+    except RecursionError as exc:
+        raise error_type(f"{path}: JSON manifest recursion limit exceeded") from exc
+    except (json.JSONDecodeError, UnicodeError, ValueError) as exc:
+        raise error_type(f"{path}: invalid JSON manifest: {exc}") from exc
+    if not isinstance(manifest, dict):
+        raise error_type(f"{path}: JSON manifest root must be an object")
+    try:
+        _reject_nonfinite_metadata(manifest, str(path), error_type)
+    except RecursionError as exc:
+        raise error_type(f"{path}: JSON manifest recursion limit exceeded") from exc
+    return manifest
+
+
+def _json_manifest_splits(
+    manifest: Mapping[str, object],
+    path: Path,
+    error_type: ErrorType,
+) -> dict[str, list[dict[str, object]]]:
+    counts = manifest.get("counts")
+    if not isinstance(counts, dict):
+        raise error_type(f"{path}: JSON manifest counts must be an object")
+    if set(counts) != set(SPLITS):
+        raise error_type(
+            f"{path}: JSON manifest counts must contain exactly train, val, and test"
+        )
+    for split_name, value in counts.items():
+        if type(value) is not int or value < 0:
+            raise error_type(
+                f"{path}: JSON manifest counts[{split_name!r}] "
+                "must be a non-negative integer"
+            )
+    splits = manifest.get("splits")
+    if not isinstance(splits, dict):
+        raise error_type(f"{path}: JSON manifest splits must be an object")
+    if set(splits) != set(SPLITS):
+        raise error_type(f"{path}: JSON manifest must contain exactly train, val, and test splits")
+    validated: dict[str, list[dict[str, object]]] = {}
+    for split_name, entries in splits.items():
+        if not isinstance(split_name, str) or split_name not in SPLITS:
+            raise error_type(f"{path}: JSON manifest has invalid split: {split_name!r}")
+        if not isinstance(entries, list):
+            raise error_type(f"{path}: JSON manifest split {split_name} must be an array")
+        validated_entries: list[dict[str, object]] = []
+        for index, entry in enumerate(entries):
+            if not isinstance(entry, dict):
+                raise error_type(
+                    f"{path}: JSON manifest entry {index} in split {split_name} must be an object"
+                )
+            validated_entries.append(entry)
+        validated[split_name] = validated_entries
+    return validated
+
+
+def _load_dataset_yaml(path: Path) -> dict[object, object]:
+    try:
+        content = path.read_text(encoding="utf-8")
+    except (UnicodeError, OSError) as exc:
+        raise ConfigError(f"{path}: unable to read dataset.yaml: {exc}") from exc
+    try:
+        loaded = yaml.safe_load(content)
+    except RecursionError as exc:
+        raise ConfigError(f"{path}: dataset.yaml recursion limit exceeded") from exc
+    except yaml.YAMLError as exc:
+        raise ConfigError(f"{path}: invalid dataset.yaml: {exc}") from exc
+    if loaded is None:
+        dataset_yaml: dict[object, object] = {}
+    elif isinstance(loaded, dict):
+        dataset_yaml = loaded
+    else:
+        raise ConfigError(f"{path}: dataset.yaml root must be an object")
+    try:
+        _reject_nonfinite_metadata(dataset_yaml, str(path), ConfigError)
+    except RecursionError as exc:
+        raise ConfigError(f"{path}: dataset.yaml recursion limit exceeded") from exc
+    return dataset_yaml
 
 
 @contextmanager
@@ -379,7 +495,8 @@ def _copy_and_rebase_manifest_json(src: Path, dst: Path, planned_samples: Sample
     source_json = src / "split_manifest.json"
     target_json = dst / "split_manifest.json"
     if source_json.is_file():
-        manifest = json.loads(source_json.read_text(encoding="utf-8"))
+        manifest = _load_json_manifest(source_json, InputError)
+        splits = _json_manifest_splits(manifest, source_json, InputError)
     else:
         splits: dict[str, list[dict[str, object]]] = {}
         counts: dict[str, int] = {}
@@ -399,11 +516,44 @@ def _copy_and_rebase_manifest_json(src: Path, dst: Path, planned_samples: Sample
             counts[split_name] = len(entries)
         manifest = {"counts": counts, "splits": splits}
 
-    for split_name, entries in manifest.get("splits", {}).items():
-        for entry in entries:
+    for split_name, entries in splits.items():
+        for index, entry in enumerate(entries):
             stem = entry.get("stem")
-            image_name = Path(entry.get("image_path") or f"{stem}.png").name
-            label_name = Path(entry.get("label_path") or f"{stem}.txt").name
+            if stem is not None and not isinstance(stem, str):
+                raise InputError(
+                    f"{source_json}: JSON manifest entry {index} in split {split_name} "
+                    "has a non-string stem"
+                )
+            image_value = entry.get("image_path")
+            label_value = entry.get("label_path")
+            if image_value is None or image_value == "":
+                if not stem:
+                    raise InputError(
+                        f"{source_json}: JSON manifest entry {index} in split {split_name} "
+                        "requires image_path or stem"
+                    )
+                image_name = f"{stem}.png"
+            elif not isinstance(image_value, str):
+                raise InputError(
+                    f"{source_json}: JSON manifest entry {index} in split {split_name} "
+                    "image_path must be a string"
+                )
+            else:
+                image_name = Path(image_value).name
+            if label_value is None or label_value == "":
+                if not stem:
+                    raise InputError(
+                        f"{source_json}: JSON manifest entry {index} in split {split_name} "
+                        "requires label_path or stem"
+                    )
+                label_name = f"{stem}.txt"
+            elif not isinstance(label_value, str):
+                raise InputError(
+                    f"{source_json}: JSON manifest entry {index} in split {split_name} "
+                    "label_path must be a string"
+                )
+            else:
+                label_name = Path(label_value).name
             entry["image_path"] = PurePosixPath("images", split_name, image_name).as_posix()
             entry["label_path"] = PurePosixPath("labels", split_name, label_name).as_posix()
             sample = planned_samples.get(split_name, {}).get(Path(image_name).stem)
@@ -415,7 +565,11 @@ def _copy_and_rebase_manifest_json(src: Path, dst: Path, planned_samples: Sample
                 entry["image_sha256"] = sample.image.sha256
             if "label_sha256" not in entry:
                 entry["label_sha256"] = sample.label.sha256
-    target_json.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    _reject_nonfinite_metadata(manifest, str(source_json), InputError)
+    target_json.write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2, allow_nan=False),
+        encoding="utf-8",
+    )
 
 
 def _copy_metadata(src: Path, dst: Path, planned_samples: SamplePlan) -> None:
@@ -424,7 +578,7 @@ def _copy_metadata(src: Path, dst: Path, planned_samples: SamplePlan) -> None:
 
     dataset_yaml_path = src / "dataset.yaml"
     if dataset_yaml_path.is_file():
-        dataset_yaml = yaml.safe_load(dataset_yaml_path.read_text(encoding="utf-8")) or {}
+        dataset_yaml = _load_dataset_yaml(dataset_yaml_path)
     else:
         dataset_yaml = {}
     dataset_yaml["path"] = "."
@@ -712,12 +866,8 @@ def _validate_processed_dataset(
         raise ValueError("CSV manifest samples do not exactly match processed dataset")
 
     json_path = stage / "split_manifest.json"
-    manifest = json.loads(json_path.read_text(encoding="utf-8"))
-    splits = manifest.get("splits")
-    if not isinstance(splits, dict):
-        raise ValueError("JSON manifest must contain a splits object")
-    if set(splits) != set(SPLITS):
-        raise ValueError("JSON manifest must contain exactly train, val, and test splits")
+    manifest = _load_json_manifest(json_path, ValueError)
+    splits = _json_manifest_splits(manifest, json_path, ValueError)
     if manifest.get("counts") != planned_counts:
         raise ValueError("JSON manifest counts do not match processed dataset")
     json_references: dict[tuple[str, str], tuple[str, str]] = {}
@@ -758,7 +908,7 @@ def _validate_processed_dataset(
     if json_hashes != csv_hashes:
         raise ValueError("CSV and JSON manifest hashes disagree")
 
-    dataset_yaml = yaml.safe_load((stage / "dataset.yaml").read_text(encoding="utf-8")) or {}
+    dataset_yaml = _load_dataset_yaml(stage / "dataset.yaml")
     expected_yaml_paths = {
         "path": ".",
         "train": "images/train",
@@ -781,30 +931,237 @@ def _promote_processed_dataset(
     destination_existed: bool,
     parent_identity: ParentIdentity,
     destination_identity: ParentIdentity | None,
+    validate_published: Callable[[Path], None],
 ) -> None:
-    backup = temporary_root / "original-destination"
+    stage_identity = _real_directory_identity(stage, "staging dataset")
+    backup_root: Path | None = None
+    backup: Path | None = None
+    backup_object_identity: ParentIdentity | None = None
+    backup_object_moved = False
+    destination_backed_up = False
+    preserved_failed_destination: Path | None = None
+    published_object_identity: ParentIdentity | None = None
+    published_object_moved = False
     if destination_existed:
+        if destination_identity is None:
+            raise RuntimeError("existing output destination identity is missing")
+        backup_root = Path(tempfile.mkdtemp(dir=dst.parent, prefix=f".{dst.name}.backup."))
+        backup = backup_root / "original-destination"
+
+    def backup_restore_completed(expected_identity: ParentIdentity | None) -> bool:
+        if backup is None or expected_identity is None:
+            return False
+        try:
+            backup_metadata = _lstat_if_exists(backup)
+            destination_metadata = _lstat_if_exists(dst)
+        except OSError:
+            return False
+        return (
+            backup_metadata is None
+            and destination_metadata is not None
+            and _metadata_identity(destination_metadata) == expected_identity
+        )
+
+    def recovery_failure_message(prefix: str) -> str:
+        assert backup is not None
+        try:
+            backup_metadata = _lstat_if_exists(backup)
+        except OSError:
+            return f"{prefix}; recovery state is unknown at output destination {dst}"
+        if backup_metadata is not None:
+            return f"{prefix}; backup preserved at {backup}"
+        return f"{prefix}; no backup remains, inspect output destination {dst}"
+
+    def cleanup_failure_message(prefix: str) -> str:
+        assert backup is not None
+        assert backup_root is not None
+        try:
+            backup_metadata = _lstat_if_exists(backup)
+            backup_root_metadata = _lstat_if_exists(backup_root)
+        except OSError:
+            return f"{prefix}; cleanup state is unknown at output destination {dst}"
+        if backup_metadata is not None:
+            return f"{prefix}; backup preserved at {backup}"
+        if backup_root_metadata is not None:
+            return f"{prefix}; cleanup directory remains at {backup_root}"
+        return f"{prefix}; no backup remains, inspect output destination {dst}"
+
+    def rollback_absent_destination() -> Path | None:
+        if not published_object_moved or published_object_identity is None:
+            return None
         _revalidate_parent_identity(dst.parent, parent_identity)
-        _validate_empty_real_directory(dst, destination_identity)
-        _replace_path(dst, backup)
-    else:
-        _revalidate_parent_identity(dst.parent, parent_identity)
-        if _lstat_if_exists(dst) is not None:
-            raise ValueError(f"output destination appeared during generation: {dst}")
+        destination_metadata = _lstat_if_exists(dst)
+        if destination_metadata is None:
+            return None
+        if _metadata_identity(destination_metadata) != published_object_identity:
+            return None
+
+        quarantine_root: Path | None = None
+        rollback_target = stage
+        if _lstat_if_exists(rollback_target) is not None:
+            quarantine_root = Path(
+                tempfile.mkdtemp(dir=dst.parent, prefix=f".{dst.name}.failed.")
+            )
+            rollback_target = quarantine_root / "failed-published-destination"
+        try:
+            _replace_path(dst, rollback_target)
+        except BaseException as rollback_error:
+            destination_after = _lstat_if_exists(dst)
+            target_after = _lstat_if_exists(rollback_target)
+            rollback_completed = (
+                destination_after is None
+                and target_after is not None
+                and _metadata_identity(target_after) == published_object_identity
+            )
+            if not rollback_completed:
+                if quarantine_root is not None and target_after is None:
+                    quarantine_root.rmdir()
+                raise RuntimeError(
+                    f"failed to remove failed published output from destination: {dst}"
+                ) from rollback_error
+        target_metadata = _lstat_if_exists(rollback_target)
+        if (
+            _lstat_if_exists(dst) is not None
+            or target_metadata is None
+            or _metadata_identity(target_metadata) != published_object_identity
+        ):
+            raise RuntimeError(f"failed published output rollback identity changed: {dst}")
+        return rollback_target if quarantine_root is not None else None
 
     try:
+        if destination_existed:
+            assert backup is not None
+            _revalidate_parent_identity(dst.parent, parent_identity)
+            _validate_empty_real_directory(dst, destination_identity)
+            try:
+                _replace_path(dst, backup)
+            finally:
+                backup_metadata = _lstat_if_exists(backup)
+                backup_object_moved = backup_metadata is not None
+                backup_object_identity = (
+                    None if backup_metadata is None else _metadata_identity(backup_metadata)
+                )
+                destination_backed_up = (
+                    backup_metadata is not None
+                    and not _is_link_or_reparse(backup_metadata)
+                    and stat.S_ISDIR(backup_metadata.st_mode)
+                    and _metadata_identity(backup_metadata) == destination_identity
+                )
+            _validate_empty_real_directory(backup, destination_identity)
+        else:
+            _revalidate_parent_identity(dst.parent, parent_identity)
+            if _lstat_if_exists(dst) is not None:
+                raise ValueError(f"output destination appeared during generation: {dst}")
+
         _revalidate_parent_identity(dst.parent, parent_identity)
         if _lstat_if_exists(dst) is not None:
             raise ValueError(f"output destination appeared before promotion: {dst}")
-        _replace_path(stage, dst)
-    except BaseException:
-        if destination_existed:
-            _revalidate_parent_identity(dst.parent, parent_identity)
-            _validate_empty_real_directory(backup, destination_identity)
-            if _lstat_if_exists(dst) is not None:
-                raise RuntimeError(f"cannot restore original output because destination is occupied: {dst}")
-            _replace_path(backup, dst)
+        try:
+            _replace_path(stage, dst)
+        finally:
+            stage_metadata = _lstat_if_exists(stage)
+            published_metadata = _lstat_if_exists(dst)
+            published_object_moved = (
+                stage_metadata is None and published_metadata is not None
+            )
+            published_object_identity = (
+                None
+                if not published_object_moved
+                else _metadata_identity(published_metadata)
+            )
+        if _real_directory_identity(dst, "published processed dataset") != stage_identity:
+            raise ValueError(f"published processed dataset identity changed during promotion: {dst}")
+        validate_published(dst)
+    except BaseException as promotion_error:
+        if not destination_existed:
+            quarantined = rollback_absent_destination()
+            if quarantined is not None:
+                raise RuntimeError(
+                    f"promotion failed; failed published output preserved at {quarantined}"
+                ) from promotion_error
+        elif backup_object_moved and not destination_backed_up:
+            assert backup is not None
+            try:
+                _revalidate_parent_identity(dst.parent, parent_identity)
+                if _lstat_if_exists(dst) is not None:
+                    raise RuntimeError(
+                        f"cannot return replaced output because destination is occupied: {dst}"
+                    )
+                _replace_path(backup, dst)
+                restored_metadata = _lstat_if_exists(dst)
+                if (
+                    restored_metadata is None
+                    or _metadata_identity(restored_metadata) != backup_object_identity
+                ):
+                    raise RuntimeError(f"returned output destination identity changed: {dst}")
+            except BaseException as restore_error:
+                if not backup_restore_completed(backup_object_identity):
+                    raise RuntimeError(
+                        recovery_failure_message("failed to return replaced output")
+                    ) from restore_error
+        elif destination_backed_up:
+            assert backup is not None
+            assert backup_root is not None
+            try:
+                _revalidate_parent_identity(dst.parent, parent_identity)
+                if _real_directory_identity(backup, "original output backup") != destination_identity:
+                    raise RuntimeError(f"original output backup identity changed: {backup}")
+                destination_metadata = _lstat_if_exists(dst)
+                if destination_metadata is not None:
+                    destination_is_stage = (
+                        not _is_link_or_reparse(destination_metadata)
+                        and stat.S_ISDIR(destination_metadata.st_mode)
+                        and _metadata_identity(destination_metadata) == stage_identity
+                    )
+                    if destination_is_stage and _lstat_if_exists(stage) is None:
+                        _replace_path(dst, stage)
+                    else:
+                        preserved_failed_destination = backup_root / "failed-published-destination"
+                        if _lstat_if_exists(preserved_failed_destination) is not None:
+                            raise RuntimeError(
+                                f"cannot preserve failed published destination: "
+                                f"{preserved_failed_destination}"
+                            )
+                        _replace_path(dst, preserved_failed_destination)
+                _replace_path(backup, dst)
+                if _real_directory_identity(dst, "restored output destination") != destination_identity:
+                    raise RuntimeError(f"restored output destination identity changed: {dst}")
+            except BaseException as restore_error:
+                if not backup_restore_completed(destination_identity):
+                    raise RuntimeError(
+                        recovery_failure_message("failed to restore original output")
+                    ) from restore_error
+        if backup_root is not None and preserved_failed_destination is None:
+            try:
+                backup_root.rmdir()
+            except BaseException as cleanup_error:
+                try:
+                    backup_root_metadata = _lstat_if_exists(backup_root)
+                except OSError:
+                    raise RuntimeError(
+                        f"promotion failed after output recovery; cleanup state is unknown "
+                        f"at output destination {dst}"
+                    ) from promotion_error
+                if backup_root_metadata is not None:
+                    raise RuntimeError(
+                        f"promotion failed after output recovery; cleanup directory remains "
+                        f"at {backup_root}: {cleanup_error}"
+                    ) from promotion_error
         raise
+
+    if destination_backed_up:
+        assert backup is not None
+        assert backup_root is not None
+        try:
+            _validate_empty_real_directory(backup, destination_identity)
+            backup.rmdir()
+            backup_root.rmdir()
+        except BaseException as cleanup_error:
+            raise RuntimeError(
+                cleanup_failure_message(
+                    "promoted dataset but original output backup could not be cleaned"
+                )
+            ) from cleanup_error
 
 
 def make_processed_dataset(
@@ -843,6 +1200,15 @@ def make_processed_dataset(
             destination_existed,
             parent_identity,
             destination_identity,
+            lambda published: _validate_processed_dataset(
+                src,
+                published,
+                summary["counts"],
+                mode,
+                ir_mode,
+                sar_mode,
+                planned_samples,
+            ),
         )
 
     summary["output"] = str(dst)
@@ -870,7 +1236,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (AgentError, OSError, ValueError) as exc:
         print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False, allow_nan=False))
         return 2
-    print(json.dumps(summary, ensure_ascii=False, indent=2))
+    print(json.dumps(summary, ensure_ascii=False, indent=2, allow_nan=False))
     return 0
 
 

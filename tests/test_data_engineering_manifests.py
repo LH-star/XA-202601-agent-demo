@@ -70,6 +70,13 @@ def make_minimal_yolo_source(root: Path) -> Path:
     return root
 
 
+def make_minimal_processed_source(root: Path) -> Path:
+    raw = make_minimal_yolo_source(root / "raw")
+    processed = root / "prepared"
+    make_processed_dataset(raw, processed, mode="raw")
+    return processed
+
+
 def test_processed_dataset_preserves_metadata_and_labels(tmp_path: Path):
     dataset = make_yolo_dataset(tmp_path)
     output = tmp_path / "processed"
@@ -436,6 +443,193 @@ def test_processed_manifests_use_portable_paths_inside_output(tmp_path: Path):
     assert dataset_yaml["test"] == "images/test"
 
 
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_processed_dataset_rejects_nonstandard_json_constants(tmp_path: Path, value: float):
+    dataset = make_minimal_processed_source(tmp_path / "source")
+    manifest_path = dataset / "split_manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["metadata"] = {"thresholds": [0.5, {"value": value}]}
+    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+
+    with pytest.raises(InputError, match="split_manifest.json.*finite|non-standard"):
+        make_processed_dataset(dataset, tmp_path / "output", mode="raw")
+
+
+@pytest.mark.parametrize(
+    "corruption",
+    ["root", "counts", "splits", "split_entries", "entry", "entry_path"],
+)
+def test_processed_dataset_rejects_invalid_json_container_types(
+    tmp_path: Path,
+    corruption: str,
+):
+    dataset = make_minimal_processed_source(tmp_path / "source")
+    manifest_path = dataset / "split_manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if corruption == "root":
+        manifest = []
+    elif corruption == "counts":
+        manifest["counts"] = []
+    elif corruption == "splits":
+        manifest["splits"] = []
+    elif corruption == "split_entries":
+        manifest["splits"]["train"] = {}
+    elif corruption == "entry":
+        manifest["splits"]["train"][0] = []
+    else:
+        manifest["splits"]["train"][0]["image_path"] = 7
+    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+
+    with pytest.raises(InputError, match="JSON manifest"):
+        make_processed_dataset(dataset, tmp_path / "output", mode="raw")
+
+
+@pytest.mark.parametrize(
+    "corruption",
+    ["missing_key", "extra_key", "boolean", "float", "negative"],
+)
+def test_processed_dataset_rejects_invalid_json_counts(
+    tmp_path: Path,
+    corruption: str,
+):
+    dataset = make_minimal_processed_source(tmp_path / "source")
+    manifest_path = dataset / "split_manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    counts = manifest["counts"]
+    if corruption == "missing_key":
+        del counts["test"]
+    elif corruption == "extra_key":
+        counts["holdout"] = 0
+    elif corruption == "boolean":
+        counts["train"] = True
+    elif corruption == "float":
+        counts["train"] = 1.0
+    else:
+        counts["train"] = -1
+    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+
+    with pytest.raises(InputError, match="JSON manifest counts"):
+        make_processed_dataset(dataset, tmp_path / "output", mode="raw")
+
+
+def test_processed_dataset_rejects_nonfinite_yaml_metadata_recursively(tmp_path: Path):
+    dataset = make_minimal_processed_source(tmp_path / "source")
+    dataset_yaml_path = dataset / "dataset.yaml"
+    dataset_yaml = yaml.safe_load(dataset_yaml_path.read_text(encoding="utf-8"))
+    dataset_yaml["metadata"] = {"thresholds": [0.5, {"value": float("nan")}]}
+    dataset_yaml_path.write_text(
+        yaml.safe_dump(dataset_yaml, allow_unicode=True, sort_keys=False),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ConfigError, match="dataset.yaml.*finite"):
+        make_processed_dataset(dataset, tmp_path / "output", mode="raw")
+
+
+@pytest.mark.parametrize("content", ["- not-a-mapping\n", "path: [\n"])
+def test_processed_dataset_wraps_invalid_yaml_as_config_error(tmp_path: Path, content: str):
+    dataset = make_minimal_yolo_source(tmp_path / "source")
+    (dataset / "dataset.yaml").write_text(content, encoding="utf-8")
+
+    with pytest.raises(ConfigError, match="dataset.yaml"):
+        make_processed_dataset(dataset, tmp_path / "output", mode="raw")
+
+
+def test_processed_cli_reports_malformed_yaml_as_one_json_error(tmp_path: Path, capsys):
+    dataset = make_minimal_yolo_source(tmp_path / "source")
+    (dataset / "dataset.yaml").write_text("path: [\n", encoding="utf-8")
+
+    exit_code = processed_dataset_tool.main(
+        ["--input", str(dataset), "--output", str(tmp_path / "output"), "--mode", "raw"]
+    )
+
+    captured = capsys.readouterr()
+    output_lines = captured.out.splitlines()
+    assert exit_code == 2
+    assert captured.err == ""
+    assert len(output_lines) == 1
+    payload = json.loads(output_lines[0])
+    assert payload["ok"] is False
+    assert "dataset.yaml" in payload["error"]
+
+
+def test_processed_dataset_wraps_json_parser_recursion_as_input_error(
+    tmp_path: Path,
+    monkeypatch,
+):
+    dataset = make_minimal_processed_source(tmp_path / "source")
+    manifest_path = dataset / "split_manifest.json"
+
+    def fail_with_recursion(*args, **kwargs):
+        raise RecursionError("maliciously nested JSON")
+
+    monkeypatch.setattr(processed_dataset_tool.json, "loads", fail_with_recursion)
+
+    with pytest.raises(InputError, match=r"split_manifest\.json.*recursion|recursive"):
+        make_processed_dataset(dataset, tmp_path / "output", mode="raw")
+
+
+def test_processed_dataset_wraps_yaml_parser_recursion_as_config_error(
+    tmp_path: Path,
+    monkeypatch,
+):
+    dataset = make_minimal_yolo_source(tmp_path / "source")
+    dataset_yaml = dataset / "dataset.yaml"
+    dataset_yaml.write_text("path: .\n", encoding="utf-8")
+
+    def fail_with_recursion(*args, **kwargs):
+        raise RecursionError("maliciously nested YAML")
+
+    monkeypatch.setattr(processed_dataset_tool.yaml, "safe_load", fail_with_recursion)
+
+    with pytest.raises(ConfigError, match=r"dataset\.yaml.*recursion|recursive"):
+        make_processed_dataset(dataset, tmp_path / "output", mode="raw")
+
+
+@pytest.mark.parametrize("failure", ["unicode", "oserror"])
+def test_processed_dataset_wraps_dataset_yaml_read_failures(
+    tmp_path: Path,
+    monkeypatch,
+    failure: str,
+):
+    dataset = make_minimal_yolo_source(tmp_path / "source")
+    dataset_yaml = dataset / "dataset.yaml"
+    dataset_yaml.write_text("path: .\n", encoding="utf-8")
+    original_read_text = Path.read_text
+
+    def fail_for_dataset_yaml(path: Path, *args, **kwargs):
+        if path == dataset_yaml:
+            if failure == "unicode":
+                raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid byte")
+            raise PermissionError("access denied")
+        return original_read_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", fail_for_dataset_yaml)
+
+    with pytest.raises(ConfigError, match=r"dataset\.yaml.*read|unable"):
+        make_processed_dataset(dataset, tmp_path / "output", mode="raw")
+
+
+def test_processed_dataset_does_not_wrap_dataset_yaml_programming_errors(
+    tmp_path: Path,
+    monkeypatch,
+):
+    dataset = make_minimal_yolo_source(tmp_path / "source")
+    dataset_yaml = dataset / "dataset.yaml"
+    dataset_yaml.write_text("path: .\n", encoding="utf-8")
+    original_read_text = Path.read_text
+
+    def fail_for_dataset_yaml(path: Path, *args, **kwargs):
+        if path == dataset_yaml:
+            raise RuntimeError("unexpected programming error")
+        return original_read_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", fail_for_dataset_yaml)
+
+    with pytest.raises(RuntimeError, match="unexpected programming error"):
+        make_processed_dataset(dataset, tmp_path / "output", mode="raw")
+
+
 @pytest.mark.parametrize("mode", ["raw", "brightness"])
 def test_processed_manifests_synthesize_missing_source_hashes(tmp_path: Path, mode: str):
     dataset = make_yolo_dataset(tmp_path)
@@ -754,6 +948,332 @@ def test_existing_empty_destination_is_restored_when_promotion_fails(tmp_path: P
     assert output.is_dir()
     assert list(output.iterdir()) == []
     assert (output.stat().st_dev, output.stat().st_ino) == original_identity
+    assert not list(tmp_path.glob(f".{output.name}.*"))
+
+
+def test_late_destination_file_is_restored_instead_of_deleted(tmp_path: Path, monkeypatch):
+    dataset = make_yolo_dataset(tmp_path)
+    output = tmp_path / "processed"
+    output.mkdir()
+    original_identity = (output.stat().st_dev, output.stat().st_ino)
+    late_contents = b"caller-owned data"
+    real_replace = processed_dataset_tool._replace_path
+    injected = False
+
+    def inject_late_file_before_backup(source: Path, destination: Path):
+        nonlocal injected
+        if Path(source) == output.resolve() and not injected:
+            injected = True
+            (output / "late.txt").write_bytes(late_contents)
+        return real_replace(source, destination)
+
+    monkeypatch.setattr(
+        processed_dataset_tool,
+        "_replace_path",
+        inject_late_file_before_backup,
+    )
+
+    with pytest.raises(ValueError, match="existing output directory must be empty"):
+        make_processed_dataset(dataset, output, mode="raw")
+
+    assert injected
+    assert output.is_dir()
+    assert (output.stat().st_dev, output.stat().st_ino) == original_identity
+    assert (output / "late.txt").read_bytes() == late_contents
+
+
+def test_replaced_destination_moved_to_backup_is_returned_to_destination(
+    tmp_path: Path,
+    monkeypatch,
+):
+    dataset = make_yolo_dataset(tmp_path)
+    output = tmp_path / "processed"
+    output.mkdir()
+    displaced_preflight_directory = tmp_path / "preflight-output"
+    late_contents = b"replacement directory owned by caller"
+    replacement_identity = None
+    real_replace = processed_dataset_tool._replace_path
+    injected = False
+
+    def replace_destination_before_backup(source: Path, destination: Path):
+        nonlocal injected, replacement_identity
+        if Path(source) == output.resolve() and not injected:
+            injected = True
+            real_replace(output, displaced_preflight_directory)
+            output.mkdir()
+            (output / "late.txt").write_bytes(late_contents)
+            replacement_identity = (output.stat().st_dev, output.stat().st_ino)
+        return real_replace(source, destination)
+
+    monkeypatch.setattr(
+        processed_dataset_tool,
+        "_replace_path",
+        replace_destination_before_backup,
+    )
+
+    with pytest.raises((RuntimeError, ValueError), match="identity|destination|backup"):
+        make_processed_dataset(dataset, output, mode="raw")
+
+    assert injected
+    assert output.is_dir()
+    assert (output.stat().st_dev, output.stat().st_ino) == replacement_identity
+    assert (output / "late.txt").read_bytes() == late_contents
+
+
+def test_original_destination_is_restored_when_stage_replace_raises_after_move(
+    tmp_path: Path,
+    monkeypatch,
+):
+    dataset = make_yolo_dataset(tmp_path)
+    output = tmp_path / "processed"
+    output.mkdir()
+    original_identity = (output.stat().st_dev, output.stat().st_ino)
+    real_replace = processed_dataset_tool._replace_path
+
+    def move_stage_then_fail(source: Path, destination: Path):
+        result = real_replace(source, destination)
+        if Path(source).name == "dataset" and Path(destination) == output.resolve():
+            raise OSError("injected post-move promotion failure")
+        return result
+
+    monkeypatch.setattr(processed_dataset_tool, "_replace_path", move_stage_then_fail)
+
+    with pytest.raises(OSError, match="injected post-move promotion failure"):
+        make_processed_dataset(dataset, output, mode="raw")
+
+    assert output.is_dir()
+    assert list(output.iterdir()) == []
+    assert (output.stat().st_dev, output.stat().st_ino) == original_identity
+    assert not list(tmp_path.glob(f".{output.name}.*"))
+
+
+def test_post_move_restore_error_does_not_report_a_missing_backup(
+    tmp_path: Path,
+    monkeypatch,
+):
+    dataset = make_yolo_dataset(tmp_path)
+    output = tmp_path / "processed"
+    output.mkdir()
+    original_identity = (output.stat().st_dev, output.stat().st_ino)
+    real_replace = processed_dataset_tool._replace_path
+    backup_path = None
+    restoration_attempted = False
+
+    def fail_after_restoring_backup(source: Path, destination: Path):
+        nonlocal backup_path, restoration_attempted
+        source = Path(source)
+        destination = Path(destination)
+        if source == output.resolve():
+            backup_path = destination
+            return real_replace(source, destination)
+        if source.name == "dataset" and destination == output.resolve():
+            raise OSError("injected promotion failure")
+        if backup_path is not None and source == backup_path and destination == output.resolve():
+            restoration_attempted = True
+            result = real_replace(source, destination)
+            raise OSError("injected post-restore failure")
+        return real_replace(source, destination)
+
+    monkeypatch.setattr(
+        processed_dataset_tool,
+        "_replace_path",
+        fail_after_restoring_backup,
+    )
+
+    with pytest.raises(OSError, match="injected promotion failure") as exc_info:
+        make_processed_dataset(dataset, output, mode="raw")
+
+    assert restoration_attempted
+    assert backup_path is not None
+    assert not backup_path.exists()
+    assert str(backup_path) not in str(exc_info.value)
+    assert output.is_dir()
+    assert list(output.iterdir()) == []
+    assert (output.stat().st_dev, output.stat().st_ino) == original_identity
+    assert not list(tmp_path.glob(f".{output.name}.*"))
+
+
+def test_recovery_cleanup_failure_preserves_original_promotion_error(
+    tmp_path: Path,
+    monkeypatch,
+):
+    dataset = make_yolo_dataset(tmp_path)
+    output = tmp_path / "processed"
+    output.mkdir()
+    original_identity = (output.stat().st_dev, output.stat().st_ino)
+    real_rmdir = Path.rmdir
+    failed_cleanup_root = None
+
+    def fail_stage_promotion(source: Path, destination: Path):
+        if Path(source).name == "dataset" and Path(destination) == output.resolve():
+            raise OSError("injected promotion failure")
+        return Path(source).replace(destination)
+
+    def fail_backup_root_cleanup(path: Path):
+        nonlocal failed_cleanup_root
+        path = Path(path)
+        if (
+            path.parent == tmp_path.resolve()
+            and path.name.startswith(f".{output.name}.backup.")
+        ):
+            failed_cleanup_root = path
+            raise OSError("injected recovery cleanup failure")
+        return real_rmdir(path)
+
+    monkeypatch.setattr(processed_dataset_tool, "_replace_path", fail_stage_promotion)
+    monkeypatch.setattr(Path, "rmdir", fail_backup_root_cleanup)
+
+    with pytest.raises(RuntimeError) as exc_info:
+        make_processed_dataset(dataset, output, mode="raw")
+
+    assert failed_cleanup_root is not None
+    assert failed_cleanup_root.is_dir()
+    assert str(failed_cleanup_root) in str(exc_info.value)
+    assert isinstance(exc_info.value.__cause__, OSError)
+    assert str(exc_info.value.__cause__) == "injected promotion failure"
+    assert output.is_dir()
+    assert list(output.iterdir()) == []
+    assert (output.stat().st_dev, output.stat().st_ino) == original_identity
+
+
+def test_cleanup_error_reports_existing_root_instead_of_deleted_backup(
+    tmp_path: Path,
+    monkeypatch,
+):
+    dataset = make_yolo_dataset(tmp_path)
+    output = tmp_path / "processed"
+    output.mkdir()
+    real_rmdir = Path.rmdir
+    failed_cleanup_root = None
+
+    def fail_backup_root_cleanup(path: Path):
+        nonlocal failed_cleanup_root
+        path = Path(path)
+        if (
+            path.parent == tmp_path.resolve()
+            and path.name.startswith(f".{output.name}.backup.")
+        ):
+            failed_cleanup_root = path
+            raise OSError("injected backup-root cleanup failure")
+        return real_rmdir(path)
+
+    monkeypatch.setattr(Path, "rmdir", fail_backup_root_cleanup)
+
+    with pytest.raises(RuntimeError) as exc_info:
+        make_processed_dataset(dataset, output, mode="raw")
+
+    assert failed_cleanup_root is not None
+    deleted_backup = failed_cleanup_root / "original-destination"
+    assert not deleted_backup.exists()
+    assert str(deleted_backup) not in str(exc_info.value)
+    assert str(failed_cleanup_root) in str(exc_info.value)
+    assert output.is_dir()
+    assert (output / "augmentation_report.md").is_file()
+
+
+def test_unvalidated_stage_replacement_is_not_published_as_success(
+    tmp_path: Path,
+    monkeypatch,
+):
+    dataset = make_yolo_dataset(tmp_path)
+    output = tmp_path / "processed"
+    output.mkdir()
+    original_identity = (output.stat().st_dev, output.stat().st_ino)
+    real_replace = processed_dataset_tool._replace_path
+    injected = False
+
+    def replace_validated_stage_before_promotion(source: Path, destination: Path):
+        nonlocal injected
+        if Path(source).name == "dataset" and Path(destination) == output.resolve():
+            injected = True
+            validated_stage = Path(source).with_name("validated-dataset")
+            real_replace(source, validated_stage)
+            Path(source).mkdir()
+            (Path(source) / "unvalidated.txt").write_text(
+                "must not be published",
+                encoding="utf-8",
+            )
+        return real_replace(source, destination)
+
+    monkeypatch.setattr(
+        processed_dataset_tool,
+        "_replace_path",
+        replace_validated_stage_before_promotion,
+    )
+
+    with pytest.raises((RuntimeError, ValueError), match="identity|validat"):
+        make_processed_dataset(dataset, output, mode="raw")
+
+    assert injected
+    assert output.is_dir()
+    assert list(output.iterdir()) == []
+    assert (output.stat().st_dev, output.stat().st_ino) == original_identity
+
+
+def test_unvalidated_stage_replacement_is_removed_from_absent_destination(
+    tmp_path: Path,
+    monkeypatch,
+):
+    dataset = make_yolo_dataset(tmp_path)
+    output = tmp_path / "processed"
+    real_replace = processed_dataset_tool._replace_path
+    injected = False
+
+    def replace_validated_stage_before_promotion(source: Path, destination: Path):
+        nonlocal injected
+        if Path(source).name == "dataset" and Path(destination) == output.resolve():
+            injected = True
+            validated_stage = Path(source).with_name("validated-dataset")
+            real_replace(source, validated_stage)
+            Path(source).mkdir()
+            (Path(source) / "unvalidated.txt").write_text(
+                "must not remain at destination",
+                encoding="utf-8",
+            )
+        return real_replace(source, destination)
+
+    monkeypatch.setattr(
+        processed_dataset_tool,
+        "_replace_path",
+        replace_validated_stage_before_promotion,
+    )
+
+    with pytest.raises((RuntimeError, ValueError), match="identity|validat"):
+        make_processed_dataset(dataset, output, mode="raw")
+
+    assert injected
+    assert not output.exists()
+    assert not list(tmp_path.glob(f".{output.name}.*"))
+
+
+def test_post_publish_validation_failure_removes_absent_destination(
+    tmp_path: Path,
+    monkeypatch,
+):
+    dataset = make_yolo_dataset(tmp_path)
+    output = tmp_path / "processed"
+    real_validate = processed_dataset_tool._validate_processed_dataset
+    published_validation_attempted = False
+
+    def fail_after_published_validation(source, stage, *args, **kwargs):
+        nonlocal published_validation_attempted
+        result = real_validate(source, stage, *args, **kwargs)
+        if Path(stage) == output.resolve():
+            published_validation_attempted = True
+            raise ValueError("injected post-publish validation failure")
+        return result
+
+    monkeypatch.setattr(
+        processed_dataset_tool,
+        "_validate_processed_dataset",
+        fail_after_published_validation,
+    )
+
+    with pytest.raises(ValueError, match="injected post-publish validation failure"):
+        make_processed_dataset(dataset, output, mode="raw")
+
+    assert published_validation_attempted
+    assert not output.exists()
     assert not list(tmp_path.glob(f".{output.name}.*"))
 
 

@@ -1,8 +1,10 @@
 from pathlib import Path
 
 import numpy as np
+import pytest
 from PIL import Image
 
+import tools.audit_dataset as audit_module
 from tools.audit_dataset import audit_dataset, read_yolo_label, write_audit_outputs
 
 
@@ -30,6 +32,41 @@ def test_audit_counts_valid_yolo_dataset(tmp_path: Path):
     assert report.box_count == 2
     assert report.class_count == 2
     assert report.image_sizes == {"640x512": 2}
+
+
+def test_audit_rejects_duplicate_image_stem_across_extensions(tmp_path: Path):
+    root = make_dataset(tmp_path / "data")
+    stem = "ir_r1_base_air_000001"
+    Image.fromarray(np.ones((512, 640), dtype=np.uint8)).save(root / f"{stem}.jpg")
+
+    report = audit_dataset(root)
+
+    issues = [issue for issue in report.issues if issue.code == "duplicate_image_stem"]
+    assert not report.valid
+    assert len(issues) == 1
+    assert f"{stem}.png" in issues[0].detail
+    assert f"{stem}.jpg" in issues[0].detail
+
+
+def test_audit_rejects_case_mismatched_image_and_label_stems(tmp_path: Path):
+    root = tmp_path / "data"
+    root.mkdir()
+    (root / "classes.txt").write_text("soldier\n", encoding="utf-8")
+    image_stem = "IR_r1_base_air_000001"
+    label_stem = "ir_r1_base_air_000001"
+    Image.fromarray(np.zeros((32, 32), dtype=np.uint8)).save(root / f"{image_stem}.png")
+    (root / f"{label_stem}.txt").write_text(
+        "0 0.5 0.5 0.2 0.2\n",
+        encoding="utf-8",
+    )
+
+    report = audit_dataset(root)
+
+    issues = [issue for issue in report.issues if issue.code == "case_mismatched_label"]
+    assert not report.valid
+    assert len(issues) == 1
+    assert image_stem in issues[0].detail
+    assert label_stem in issues[0].detail
 
 
 def test_audit_rejects_unknown_sensor_prefix(tmp_path: Path):
@@ -148,3 +185,27 @@ def test_audit_writes_manifest_and_markdown_report(tmp_path: Path):
     assert "ir_r1_base_air_000001.png" in manifest_text
     assert "# Dataset Label Check Report" in report_text
     assert "Image count: 2" in report_text
+
+
+def test_audit_writer_render_failure_does_not_truncate_existing_outputs(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    report = audit_dataset(make_dataset(tmp_path / "data"))
+    manifest_path = tmp_path / "artifacts" / "data_manifest.csv"
+    report_path = tmp_path / "docs" / "label_check_report.md"
+    manifest_path.parent.mkdir(parents=True)
+    report_path.parent.mkdir(parents=True)
+    manifest_path.write_bytes(b"prior manifest")
+    report_path.write_bytes(b"prior report")
+
+    def fail_writerow(self, row):
+        raise OSError("injected audit render failure")
+
+    monkeypatch.setattr(audit_module.csv.DictWriter, "writerow", fail_writerow)
+
+    with pytest.raises(OSError, match="injected audit render failure"):
+        write_audit_outputs(report, manifest_path, report_path)
+
+    assert manifest_path.read_bytes() == b"prior manifest"
+    assert report_path.read_bytes() == b"prior report"

@@ -5,7 +5,9 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import sys
+import tempfile
 from pathlib import Path
 from typing import Sequence
 
@@ -20,9 +22,13 @@ from tools.audit_dataset import audit_dataset, write_audit_outputs
 from tools.build_incremental_manifest import build_incremental_manifest
 from tools.build_scene_manifest import build_scene_manifest
 from tools.prepare_yolo_dataset import (
+    SUCCESS_METADATA_NAMES,
     DatasetSplit,
+    invalidate_success_metadata,
     load_records,
     materialize_dataset,
+    path_aliases_tree_member,
+    paths_overlap,
     split_records_from_manifest,
 )
 
@@ -41,16 +47,23 @@ def _load_config(config_path: str | Path) -> tuple[dict[str, object], Path]:
         raise ValueError(f"data split config missing keys: {sorted(missing)}")
     if not isinstance(config["version"], str) or not config["version"]:
         raise ValueError("data split version must be a non-empty string")
-    if not isinstance(config["group_span"], int) or config["group_span"] <= 0:
+    if (
+        isinstance(config["group_span"], bool)
+        or not isinstance(config["group_span"], int)
+        or config["group_span"] <= 0
+    ):
         raise ValueError("group_span must be a positive integer")
-    if not isinstance(config["seed"], int):
+    if isinstance(config["seed"], bool) or not isinstance(config["seed"], int):
         raise ValueError("seed must be an integer")
     if not isinstance(config["classes"], list) or not all(isinstance(item, str) and item for item in config["classes"]):
         raise ValueError("classes must be a non-empty string list")
     counts = config["expected_counts"]
     if not isinstance(counts, dict) or set(counts) != {"train", "val", "test"}:
         raise ValueError("expected_counts must define train, val and test")
-    if not all(isinstance(value, int) and value >= 0 for value in counts.values()):
+    if not all(
+        not isinstance(value, bool) and isinstance(value, int) and value >= 0
+        for value in counts.values()
+    ):
         raise ValueError("expected_counts values must be non-negative integers")
     repository_root = path.parent.parent
     canonical = (repository_root / str(config["canonical_manifest"])).resolve()
@@ -73,12 +86,13 @@ def _sha256(path: Path) -> str:
 
 def _validate_materialized(output: Path, split: DatasetSplit) -> None:
     for split_name, records in (("train", split.train), ("val", split.val), ("test", split.test)):
-        expected = {record.stem for record in records}
-        image_stems = {path.stem for path in (output / "images" / split_name).iterdir() if path.is_file()}
-        label_stems = {path.stem for path in (output / "labels" / split_name).iterdir() if path.is_file()}
-        if image_stems != expected:
+        expected_images = {record.image.name for record in records}
+        expected_labels = {record.label.name for record in records}
+        actual_images = {path.name for path in (output / "images" / split_name).iterdir() if path.is_file()}
+        actual_labels = {path.name for path in (output / "labels" / split_name).iterdir() if path.is_file()}
+        if actual_images != expected_images:
             raise ValueError(f"{split_name}: materialized image set does not match canonical split")
-        if label_stems != expected:
+        if actual_labels != expected_labels:
             raise ValueError(f"{split_name}: materialized label set does not match canonical split")
         for record in records:
             image_path = output / "images" / split_name / record.image.name
@@ -99,6 +113,218 @@ def _validate_dataset_reads(scene_manifest: Path, incremental_manifest: Path) ->
         dataset[len(dataset) - 1]
 
 
+def _temporary_peer_path(destination: Path) -> Path:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary_name = tempfile.mkstemp(
+        dir=destination.parent,
+        prefix=f".{destination.name}.",
+        suffix=destination.suffix,
+    )
+    os.close(descriptor)
+    return Path(temporary_name)
+
+
+def _path_exists(path: Path) -> bool:
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return False
+    return True
+
+
+def _vacant_backup_peer_path(destination: Path) -> Path:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, backup_name = tempfile.mkstemp(
+        dir=destination.parent,
+        prefix=f".{destination.name}.backup.",
+        suffix=".bak",
+    )
+    os.close(descriptor)
+    backup = Path(backup_name)
+    backup.unlink()
+    return backup
+
+
+def _build_downstream_manifests_atomically(
+    output: Path,
+    scene_manifest: Path,
+    incremental_manifest: Path,
+) -> None:
+    temporary_scene = _temporary_peer_path(scene_manifest)
+    temporary_incremental = _temporary_peer_path(incremental_manifest)
+    scene_backup: Path | None = None
+    incremental_backup: Path | None = None
+    scene_backed_up = False
+    incremental_backed_up = False
+    scene_existed = False
+    incremental_existed = False
+
+    def rollback_pair() -> None:
+        nonlocal scene_backed_up, incremental_backed_up
+        rollback_errors: list[BaseException] = []
+        for destination, existed, backup, backed_up in (
+            (scene_manifest, scene_existed, scene_backup, scene_backed_up),
+            (
+                incremental_manifest,
+                incremental_existed,
+                incremental_backup,
+                incremental_backed_up,
+            ),
+        ):
+            try:
+                if backed_up:
+                    assert backup is not None
+                    backup.replace(destination)
+                    if destination == scene_manifest:
+                        scene_backed_up = False
+                    else:
+                        incremental_backed_up = False
+                elif not existed:
+                    destination.unlink(missing_ok=True)
+            except BaseException as exc:
+                rollback_errors.append(exc)
+        if rollback_errors:
+            preserved_backups = [
+                str(backup)
+                for backup, backed_up in (
+                    (scene_backup, scene_backed_up),
+                    (incremental_backup, incremental_backed_up),
+                )
+                if backup is not None and backed_up and _path_exists(backup)
+            ]
+            detail = (
+                f"; backups preserved at {preserved_backups}"
+                if preserved_backups
+                else "; inspect both manifest destinations"
+            )
+            raise RuntimeError(f"failed to roll back downstream manifest pair{detail}") from rollback_errors[0]
+
+    try:
+        build_scene_manifest(output, temporary_scene, process_version="raw")
+        build_incremental_manifest(output, temporary_incremental)
+        _validate_dataset_reads(temporary_scene, temporary_incremental)
+
+        scene_existed = _path_exists(scene_manifest)
+        incremental_existed = _path_exists(incremental_manifest)
+        scene_backup = _vacant_backup_peer_path(scene_manifest) if scene_existed else None
+        incremental_backup = (
+            _vacant_backup_peer_path(incremental_manifest)
+            if incremental_existed
+            else None
+        )
+        try:
+            if scene_backup is not None:
+                try:
+                    scene_manifest.replace(scene_backup)
+                finally:
+                    scene_backed_up = _path_exists(scene_backup)
+            if incremental_backup is not None:
+                try:
+                    incremental_manifest.replace(incremental_backup)
+                finally:
+                    incremental_backed_up = _path_exists(incremental_backup)
+
+            temporary_scene.replace(scene_manifest)
+            temporary_scene = None
+            temporary_incremental.replace(incremental_manifest)
+            temporary_incremental = None
+            _validate_dataset_reads(scene_manifest, incremental_manifest)
+        except BaseException:
+            rollback_pair()
+            raise
+
+        if scene_backed_up:
+            assert scene_backup is not None
+            scene_backup.unlink()
+            scene_backed_up = False
+        if incremental_backed_up:
+            assert incremental_backup is not None
+            incremental_backup.unlink()
+            incremental_backed_up = False
+    finally:
+        if temporary_scene is not None:
+            temporary_scene.unlink(missing_ok=True)
+        if temporary_incremental is not None:
+            temporary_incremental.unlink(missing_ok=True)
+
+
+def _preflight_bootstrap_paths(
+    source: str | Path,
+    config_path: str | Path,
+    canonical: Path,
+    output: str | Path,
+    scene_manifest: str | Path,
+    incremental_manifest: str | Path,
+) -> tuple[Path, Path, Path, Path, Path]:
+    source_path = Path(source).absolute()
+    config_input = Path(config_path).absolute()
+    output_path = Path(output).absolute()
+    scene_path = Path(scene_manifest).absolute()
+    incremental_path = Path(incremental_manifest).absolute()
+    audit_manifest_path = output_path.parent / "data_manifest.csv"
+    audit_report_path = output_path.parent / "label_check_report.md"
+    if paths_overlap(source_path, output_path):
+        raise ValueError(f"source and output trees overlap: source {source_path}, output {output_path}")
+
+    protected_inputs = (
+        ("config manifest", config_input),
+        ("canonical manifest", canonical),
+    )
+    write_targets = (
+        ("scene manifest", scene_path),
+        ("incremental manifest", incremental_path),
+        ("audit manifest", audit_manifest_path),
+        ("audit report", audit_report_path),
+    )
+    for left_index, (left_role, left_path) in enumerate(write_targets):
+        for right_role, right_path in write_targets[left_index + 1:]:
+            if paths_overlap(left_path, right_path):
+                raise ValueError(
+                    f"write target path overlap: {left_role} {left_path}, "
+                    f"{right_role} {right_path}"
+                )
+
+    for output_role, output_manifest in write_targets:
+        for input_role, input_path in protected_inputs:
+            if paths_overlap(output_manifest, input_path):
+                raise ValueError(
+                    f"write target path overlap: {output_role} {output_manifest}, "
+                    f"{input_role} {input_path}"
+                )
+        if paths_overlap(output_manifest, source_path):
+            raise ValueError(
+                f"write target path overlap: {output_role} {output_manifest}, "
+                f"source tree {source_path}"
+            )
+        if path_aliases_tree_member(output_manifest, source_path):
+            raise ValueError(
+                f"write target {output_role} {output_manifest} aliases source tree {source_path}"
+            )
+        if paths_overlap(output_manifest, output_path):
+            raise ValueError(
+                f"write target path overlap: {output_role} {output_manifest}, "
+                f"output tree {output_path}"
+            )
+        if path_aliases_tree_member(output_manifest, output_path):
+            raise ValueError(
+                f"write target {output_role} {output_manifest} aliases output tree {output_path}"
+            )
+        for metadata_name in SUCCESS_METADATA_NAMES:
+            metadata_path = output_path / metadata_name
+            if paths_overlap(output_manifest, metadata_path):
+                raise ValueError(
+                    f"write target path overlap: {output_role} {output_manifest}, "
+                    f"success metadata {metadata_path}"
+                )
+    return (
+        output_path,
+        scene_path,
+        incremental_path,
+        audit_manifest_path,
+        audit_report_path,
+    )
+
+
 def bootstrap_local_data(
     source: str | Path,
     config_path: str | Path,
@@ -108,6 +334,20 @@ def bootstrap_local_data(
 ) -> dict[str, object]:
     """Verify source identity and materialize the repository's frozen split."""
     config, canonical = _load_config(config_path)
+    (
+        output_path,
+        scene_path,
+        incremental_path,
+        audit_manifest_path,
+        audit_report_path,
+    ) = _preflight_bootstrap_paths(
+        source,
+        config_path,
+        canonical,
+        output,
+        scene_manifest,
+        incremental_manifest,
+    )
     report = audit_dataset(source)
     if not report.valid:
         issue_codes = sorted({issue.code for issue in report.issues if issue.fatal})
@@ -124,9 +364,6 @@ def bootstrap_local_data(
     if counts != expected_counts:
         raise ValueError(f"split counts mismatch: expected {expected_counts}, got {counts}")
 
-    output_path = Path(output).resolve()
-    scene_path = Path(scene_manifest).resolve()
-    incremental_path = Path(incremental_manifest).resolve()
     materialize_dataset(
         split,
         classes,
@@ -136,11 +373,17 @@ def bootstrap_local_data(
         split_version=str(config["version"]),
         canonical_manifest=str(config["canonical_manifest"]),
     )
-    _validate_materialized(output_path, split)
-    write_audit_outputs(report, output_path.parent / "data_manifest.csv", output_path.parent / "label_check_report.md")
-    build_scene_manifest(output_path, scene_path, process_version="raw")
-    build_incremental_manifest(output_path, incremental_path)
-    _validate_dataset_reads(scene_path, incremental_path)
+    try:
+        _validate_materialized(output_path, split)
+        write_audit_outputs(report, audit_manifest_path, audit_report_path)
+        _build_downstream_manifests_atomically(
+            output_path,
+            scene_path,
+            incremental_path,
+        )
+    except BaseException:
+        invalidate_success_metadata(output_path)
+        raise
 
     return {
         "ok": True,

@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
 from types import MappingProxyType
 from typing import Any, Mapping
+import unicodedata
 
 import yaml
 
@@ -16,6 +17,15 @@ from common.errors import ConfigError
 _ID_PATTERN = re.compile(r"^[a-z][a-z0-9_]*$")
 _SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 _MODULES = {"scene", "quality", "decision", "detection", "incremental", "deployment"}
+_WINDOWS_INVALID_PATH_CHARACTERS = frozenset('<>:"|?*')
+_WINDOWS_RESERVED_PATH_NAMES = {
+    "con",
+    "prn",
+    "aux",
+    "nul",
+    *(f"com{index}" for index in range(1, 10)),
+    *(f"lpt{index}" for index in range(1, 10)),
+}
 
 
 def _required_text(value: Any, field: str) -> str:
@@ -24,15 +34,40 @@ def _required_text(value: Any, field: str) -> str:
     return value.strip()
 
 
+def _validate_portable_path_component(component: str, field: str) -> None:
+    if component.endswith((".", " ")):
+        raise ConfigError(f"{field} contains a path component with a trailing dot or space")
+    if any(
+        character in _WINDOWS_INVALID_PATH_CHARACTERS
+        or unicodedata.category(character) == "Cc"
+        for character in component
+    ):
+        raise ConfigError(f"{field} contains a Windows-invalid path character")
+    reserved_base = component.split(".", 1)[0].rstrip(" ").casefold()
+    if reserved_base in _WINDOWS_RESERVED_PATH_NAMES:
+        raise ConfigError(f"{field} contains a Windows-reserved path component: {component}")
+
+
 def _relative_path(value: Any, field: str, *, model_artifact: bool = False) -> Path:
-    path = Path(_required_text(value, field))
-    if path.is_absolute() or path.drive:
+    text = _required_text(value, field)
+    if "\\" in text:
+        raise ConfigError(f"{field} must use POSIX path separators")
+    posix_path = PurePosixPath(text)
+    windows_path = PureWindowsPath(text)
+    if (
+        posix_path.is_absolute()
+        or posix_path.drive
+        or windows_path.is_absolute()
+        or windows_path.drive
+    ):
         raise ConfigError(f"{field} must be a repository-relative path")
-    if ".." in path.parts:
+    if ".." in posix_path.parts or ".." in windows_path.parts:
         raise ConfigError(f"{field} must not escape the repository")
-    if model_artifact and tuple(path.parts[:2]) != ("artifacts", "models"):
+    for component in posix_path.parts:
+        _validate_portable_path_component(component, field)
+    if model_artifact and tuple(posix_path.parts[:2]) != ("artifacts", "models"):
         raise ConfigError(f"{field} must be under artifacts/models")
-    return path
+    return Path(*posix_path.parts)
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,7 +173,7 @@ def load_model_registry(path: str | Path) -> ModelRegistry:
     registry_path = Path(path)
     try:
         raw = yaml.safe_load(registry_path.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError) as exc:
+    except (OSError, UnicodeError, yaml.YAMLError) as exc:
         raise ConfigError(f"unable to load model registry: {registry_path}") from exc
     if not isinstance(raw, dict):
         raise ConfigError("model registry must be an object")
