@@ -38,11 +38,13 @@ def _relative_path(value: Any, field: str, *, model_artifact: bool = False) -> P
 @dataclass(frozen=True, slots=True)
 class ModelArtifact:
     model_id: str
+    version: str
     owner: str
     module: str
     backend: str
     artifact_path: Path
     dataset_version: str
+    reproduce_command: str
     sha256: str | None = None
     input_size: tuple[int, int] | None = None
     config_path: Path | None = None
@@ -64,6 +66,23 @@ class ModelRegistry:
 def _parse_model(raw: Any) -> ModelArtifact:
     if not isinstance(raw, dict):
         raise ConfigError("each models entry must be an object")
+    allowed_fields = {
+        "model_id",
+        "version",
+        "owner",
+        "module",
+        "backend",
+        "artifact_path",
+        "dataset_version",
+        "reproduce_command",
+        "sha256",
+        "input_size",
+        "config_path",
+        "metrics_path",
+    }
+    unknown_fields = set(raw) - allowed_fields
+    if unknown_fields:
+        raise ConfigError(f"unknown model fields: {sorted(unknown_fields)}")
     model_id = _required_text(raw.get("model_id"), "model_id")
     if not _ID_PATTERN.fullmatch(model_id):
         raise ConfigError("model_id must use lower snake_case")
@@ -92,11 +111,13 @@ def _parse_model(raw: Any) -> ModelArtifact:
 
     return ModelArtifact(
         model_id=model_id,
+        version=_required_text(raw.get("version"), "version"),
         owner=_required_text(raw.get("owner"), "owner"),
         module=module,
         backend=_required_text(raw.get("backend"), "backend"),
         artifact_path=_relative_path(raw.get("artifact_path"), "artifact_path", model_artifact=True),
         dataset_version=_required_text(raw.get("dataset_version"), "dataset_version"),
+        reproduce_command=_required_text(raw.get("reproduce_command"), "reproduce_command"),
         sha256=digest,
         input_size=parsed_size,
         config_path=optional_path("config_path"),
