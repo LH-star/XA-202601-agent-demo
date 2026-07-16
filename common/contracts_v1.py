@@ -59,10 +59,15 @@ def _finite(
     minimum: float | None = None,
     maximum: float | None = None,
 ) -> None:
-    if isinstance(value, bool):
+    if isinstance(value, (bool, np.bool_)) or not isinstance(
+        value, (int, float, np.integer, np.floating)
+    ):
         raise ContractError(f"{name} must be numeric")
-    numeric = float(value)
-    if not math.isfinite(numeric):
+    try:
+        numeric: float | int | np.integer = float(value)
+    except OverflowError:
+        numeric = value
+    if isinstance(numeric, float) and not math.isfinite(numeric):
         raise ContractError(f"{name} must be finite")
     if minimum is not None and numeric < minimum:
         raise ContractError(f"{name} must be >= {minimum}")
