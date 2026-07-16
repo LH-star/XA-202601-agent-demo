@@ -84,6 +84,20 @@ def test_model_registry_rejects_unknown_fields(tmp_path: Path):
         load_model_registry(path)
 
 
+def test_model_registry_rejects_non_string_field_names_before_unknown_fields(
+    tmp_path: Path,
+):
+    values: dict[Any, Any] = valid_model_values()
+    values[1] = "invalid"
+    values["verison"] = "typo"
+    path = write_registry(tmp_path, [values])
+
+    with pytest.raises(ConfigError) as exc_info:
+        load_model_registry(path)
+
+    assert str(exc_info.value) == "model field names must be strings: ['1 (int)']"
+
+
 def test_model_registry_rejects_absolute_artifact_path(tmp_path: Path):
     values = valid_model_values()
     values["artifact_path"] = "C:/weights/model.pt"

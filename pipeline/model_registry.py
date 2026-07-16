@@ -66,6 +66,13 @@ class ModelRegistry:
 def _parse_model(raw: Any) -> ModelArtifact:
     if not isinstance(raw, dict):
         raise ConfigError("each models entry must be an object")
+    invalid_field_names = sorted(
+        f"{field!r} ({type(field).__name__})"
+        for field in raw
+        if not isinstance(field, str)
+    )
+    if invalid_field_names:
+        raise ConfigError(f"model field names must be strings: {invalid_field_names}")
     allowed_fields = {
         "model_id",
         "version",
