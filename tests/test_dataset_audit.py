@@ -6,11 +6,16 @@ from PIL import Image
 from tools.audit_dataset import audit_dataset, read_yolo_label, write_audit_outputs
 
 
-def make_dataset(root: Path, label: str = "0 0.5 0.5 0.2 0.2") -> Path:
+def make_dataset(
+    root: Path,
+    label: str = "0 0.5 0.5 0.2 0.2",
+    stems: tuple[str, ...] | None = None,
+) -> Path:
     root.mkdir()
     (root / "classes.txt").write_text("soldier\ntank\n", encoding="utf-8")
-    for index in (1, 2):
-        stem = f"ir_r1_base_air_{index:06d}"
+    if stems is None:
+        stems = tuple(f"ir_r1_base_air_{index:06d}" for index in (1, 2))
+    for stem in stems:
         Image.fromarray(np.zeros((512, 640), dtype=np.uint8)).save(root / f"{stem}.png")
         (root / f"{stem}.txt").write_text(label + "\n", encoding="utf-8")
     return root
@@ -25,6 +30,60 @@ def test_audit_counts_valid_yolo_dataset(tmp_path: Path):
     assert report.box_count == 2
     assert report.class_count == 2
     assert report.image_sizes == {"640x512": 2}
+
+
+def test_audit_rejects_unknown_sensor_prefix(tmp_path: Path):
+    stem = "rgb_r1_base_air_000001"
+    report = audit_dataset(make_dataset(tmp_path / "data", stems=(stem,)))
+
+    issues = [issue for issue in report.issues if issue.code == "unknown_sensor"]
+    assert not report.valid
+    assert len(issues) == 1
+    assert issues[0].fatal
+    assert issues[0].path == f"{stem}.png"
+    assert "IR or SAR" in issues[0].detail
+    assert report.sensors == {"unknown": 1}
+    assert report.scenes == {"air": 1}
+
+
+def test_audit_rejects_unsupported_scene_token_for_known_sensor(tmp_path: Path):
+    stem = "sar_r1_base_desert_000001"
+    report = audit_dataset(make_dataset(tmp_path / "data", stems=(stem,)))
+
+    issues = [issue for issue in report.issues if issue.code == "unknown_scene"]
+    assert not report.valid
+    assert len(issues) == 1
+    assert issues[0].fatal
+    assert issues[0].path == f"{stem}.png"
+    assert "supported scene" in issues[0].detail
+    assert report.sensors == {"sar": 1}
+    assert report.scenes == {"unknown": 1}
+
+
+def test_audit_reports_each_unknown_filename_field_once_per_image(tmp_path: Path):
+    stem = "rgb_r1_base_desert_000001"
+    report = audit_dataset(make_dataset(tmp_path / "data", stems=(stem,)))
+
+    image_issue_codes = [issue.code for issue in report.issues if issue.path == f"{stem}.png"]
+    assert not report.valid
+    assert sorted(image_issue_codes) == ["unknown_scene", "unknown_sensor"]
+    assert report.sensors == {"unknown": 1}
+    assert report.scenes == {"unknown": 1}
+
+
+def test_audit_accepts_supported_sensor_and_scene_filename_metadata(tmp_path: Path):
+    stems = (
+        "ir_r1_base_air_000001",
+        "sar_r1_base_sea_000002",
+        "ir_r1_base_urban_000003",
+        "sar_r1_base_forest_000004",
+    )
+    report = audit_dataset(make_dataset(tmp_path / "data", stems=stems))
+
+    assert report.valid
+    assert not {"unknown_sensor", "unknown_scene"} & {issue.code for issue in report.issues}
+    assert report.sensors == {"ir": 2, "sar": 2}
+    assert report.scenes == {"air": 1, "forest": 1, "sea": 1, "urban": 1}
 
 
 def test_audit_rejects_class_outside_classes_file(tmp_path: Path):

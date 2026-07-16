@@ -145,6 +145,14 @@ def audit_dataset(root: str | Path) -> AuditReport:
     hashes: dict[str, list[str]] = defaultdict(list)
     for image_path in images:
         sensor, scene = _parse_name(image_path.stem)
+        if sensor == "unknown":
+            report.issues.append(
+                AuditIssue("unknown_sensor", image_path.name, "filename does not identify IR or SAR")
+            )
+        if scene == "unknown":
+            report.issues.append(
+                AuditIssue("unknown_scene", image_path.name, "filename does not identify supported scene")
+            )
         sensors[sensor] += 1
         scenes[scene] += 1
         width = 0
