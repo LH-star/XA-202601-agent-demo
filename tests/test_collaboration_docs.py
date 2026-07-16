@@ -527,6 +527,100 @@ def test_root_readme_has_executable_module_handoff_and_resource_checklist():
     assert "python -m tools.run_pipeline_v1" in run_section
 
 
+def test_root_readme_links_the_hardened_interface_migration_guides():
+    content = (ROOT / "README.md").read_text(encoding="utf-8")
+    migration_section = _level_two_section(content, "本轮接口兼容性与迁移")
+
+    required_groups = {
+        "Protocol 签名兼容": [
+            "Protocol 方法签名保持不变",
+            "`SceneAnalyzer.analyze`",
+            "`QualityEstimator.assess`",
+            "`DecisionEngine.plan`",
+            "`Detector.detect`",
+            "`IncrementalSelector.select`",
+            "签名兼容",
+        ],
+        "必须修改的调用与配置": [
+            "`YoloDetector`",
+            "显式",
+            "必填",
+            "`model_version`",
+            "registry",
+            "`version`",
+            "`reproduce_command`",
+        ],
+        "资源 ID 与路由 ID": [
+            "`det_ir_v1`",
+            "`det_ir`",
+            "registry 资源 ID",
+            "稳定 Router",
+            "显式映射",
+        ],
+        "模块迁移指南链接": [
+            "](common/README.md)",
+            "](data_pipeline/README.md)",
+            "](pipeline/README.md)",
+            "](detection/README.md)",
+            "](tools/README.md)",
+        ],
+        "变化范围": [
+            "严格验证",
+            "错误语义",
+            "资源登记",
+            "数据/工具发布流程",
+        ],
+    }
+    for group, terms in required_groups.items():
+        missing_terms = [term for term in terms if term not in migration_section]
+        assert not missing_terms, f"{group} missing: {missing_terms}"
+
+    forbidden_status_claims = [
+        "正式场景模型已经完成",
+        "det_ir 和 det_sar 已完成正式训练",
+        "增量学习已经完成",
+        "Ascend 部署已经完成",
+    ]
+    present_claims = [
+        claim for claim in forbidden_status_claims if claim in migration_section
+    ]
+    assert not present_claims, f"migration section overstates status: {present_claims}"
+
+    forbidden_router_id_patterns = [
+        (
+            r"`det_ir_v1`\s*(?:是|等于|作为)\s*"
+            r"稳定\s*(?:Router|路由)\s*(?:ID|`detector_id`)"
+        ),
+        (
+            r"稳定\s*(?:Router|路由)\s*(?:ID|`detector_id`)\s*"
+            r"(?:是|为|：|:)?\s*`det_ir_v1`"
+        ),
+    ]
+    present_claims = [
+        pattern
+        for pattern in forbidden_router_id_patterns
+        if re.search(pattern, migration_section)
+    ]
+    assert not present_claims, f"migration section confuses IDs: {present_claims}"
+
+    resource_section = _level_two_section(content, "正式模型与资源交付")
+    assert "必须与 Router 或注册表使用的 ID 对齐" not in resource_section
+    resource_id_terms = [
+        "registry 内唯一",
+        "lower_snake_case",
+        "资源 ID",
+        "`det_ir_v1`",
+        "稳定 Router `detector_id`",
+        "显式映射",
+        "`detectors` 字典键",
+        "对象的 `detector_id`",
+    ]
+    missing_terms = [
+        term for term in resource_id_terms if term not in resource_section
+    ]
+    assert not missing_terms, f"resource ID mapping missing: {missing_terms}"
+
+
 def test_module_contracts_use_uniform_executable_handoffs_for_all_roles():
     content = (ROOT / "docs/module_contracts.md").read_text(encoding="utf-8")
     headings = [

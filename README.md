@@ -112,6 +112,21 @@ PR2 已完成参考运行时迁移：可处理单张真实图像并输出标准 
 
 `pipeline/` 是跨模块编排层；`tools/` 是公共命令入口。任何跨边界字段都以 [Contracts v1](docs/module_contracts.md) 为准，不得在模块内重新定义 `FrameMeta`、`ImageInput`、`SceneResult`、`QualityResult`、`StrategyResult`、`DetectionRequest`、`DetectionResult`、`IncrementalSelectionResult`、`IncrementalEvaluationResult`、`DeploymentTimingResult` 或 `PipelineResult`。
 
+## 本轮接口兼容性与迁移
+
+本轮硬化中，以下 Protocol 方法签名保持不变，主要结果字段也未修改：`SceneAnalyzer.analyze`、`QualityEstimator.assess`、`DecisionEngine.plan`、`Detector.detect`、`IncrementalSelector.select`。整体属于签名兼容；变化集中于严格验证、错误语义、资源登记、数据/工具发布流程，包括完整保留 `FrameMeta`、规范并聚合 warnings、拒绝坏标签和未知 scene、严格校验 registry，以及保证 CLI 与数据写入的事务性。
+
+负责人必须修改两个调用或配置点：
+
+1. 构造 `YoloDetector` 时，显式传入必填的 `model_version`；版本必须来自验证通过的 registry `version`，不能从 `model.pt`、`best.pt` 等文件名猜测。
+2. registry 条目必须提供 `version` 和 `reproduce_command`，路径使用仓库相对、可移植的表示；正式资源还要补齐真实资源路径、SHA256 和评估资料。
+
+registry 资源 ID `det_ir_v1` 与稳定 Router ID `det_ir` 属于不同命名空间，集成时必须显式映射：构造 `YoloDetector` 时使用 `detector_id="det_ir"`，`PipelineComponents.detectors` 的字典键也使用 `det_ir`，而权重路径和版本来自 `det_ir_v1` 对应的 registry 资源。
+
+按职责查看迁移细节：[公共 Contract 与序列化](common/README.md)、[数据读取与标签](data_pipeline/README.md)、[Pipeline identity、warnings 与 registry](pipeline/README.md)、[检测器构造与版本](detection/README.md)、[CLI 与事务流程](tools/README.md)。
+
+这些迁移说明不代表正式场景模型、独立 IR/SAR 检测器训练成果、增量学习成果或 Ascend 部署成果已交付；当前状态仍以各模块 README 和 [任务清单](docs/issue_backlog.md) 为准。
+
 ## 代码写在哪里
 
 每个人优先只在自己的主目录新增或修改代码；测试写入 `tests/` 中与模块对应的 `test_<module>_*.py`。涉及公共契约、根配置或公共入口时，必须在 PR 中说明原因并邀请同学 1 与直接上下游评审。
@@ -135,7 +150,7 @@ PR2 已完成参考运行时迁移：可处理单张真实图像并输出标准 
 
 | 字段 | 要求 |
 | --- | --- |
-| `model_id` | 稳定、唯一、小写 snake_case；必须与 Router 或注册表使用的 ID 对齐 |
+| `model_id` | registry 内唯一的 `lower_snake_case` 资源 ID，可使用 `det_ir_v1`；它不自动等于稳定 Router `detector_id`（如 `det_ir`），集成时必须显式映射 |
 | `version` | 可追踪版本，不使用含义不稳定的 `latest` 代替 |
 | `owner` | 对应岗位负责人，例如 `student_4` |
 | `artifact_path` | `artifacts/models/` 下的仓库相对路径，不写个人电脑绝对路径 |
@@ -144,6 +159,8 @@ PR2 已完成参考运行时迁移：可处理单张真实图像并输出标准 
 | `config_path` | 可提交的训练、推理或导出配置路径 |
 | `metrics_path` | 可提交的 JSON/CSV 指标、评估口径和数据子集说明 |
 | `reproduce_command` | 可复制的训练、评估或导出命令，注明必要依赖和设备 |
+
+在 `PipelineComponents.detectors` 中，`detectors` 字典键必须等于对象的 `detector_id`；这个稳定路由 ID 与 registry 资源 ID 之间由集成代码显式映射。
 
 当前的 `configs/model_registry.example.yaml` 只是**草案模板**，用于说明字段结构；其中 `artifact_path`、`config_path`、`metrics_path`、样例输入路径以及整条 `reproduce_command` 都可能仍是占位内容，并不表示仓库已经包含可访问权重、配置、指标或训练产物。`sha256` 只允许在权重尚未定稿的草案阶段省略。正式集成前必须换成真实可访问路径、能够实际执行的模型专用复现命令、确定的 `version` 和 64 位 `sha256`。YOLO 接入还必须向 `YoloDetector` 传入显式 `model_version`，不得从 `model.pt`、`best.pt` 等文件名推断版本。
 
