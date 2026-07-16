@@ -10,6 +10,7 @@ from common.contracts import PipelineResult
 ROOT = Path(__file__).resolve().parents[1]
 DOCUMENTS = [
     "README.md",
+    "common/README.md",
     ".github/pull_request_template.md",
     "docs/team_collaboration.md",
     "docs/module_contracts.md",
@@ -195,6 +196,71 @@ def test_module_readmes_define_reference_boundaries_and_use_stable_imports():
         assert "## MVP/reference 边界" in content, f"{name} missing reference boundary"
         assert "退役条件" in content, f"{name} missing retirement criteria"
         assert "from common.contracts_v1 import" not in content, f"{name} uses versioned business import"
+
+
+def test_common_readme_documents_hardened_contract_migration():
+    content = (ROOT / "common/README.md").read_text(encoding="utf-8")
+    required_terms_by_section = {
+        "当前状态": ["正式基础", "Contracts v1"],
+        "上一版与当前版": [
+            "Protocol 方法签名保持不变",
+            "行为约束变严格",
+            "Preprocessor.process",
+            "SceneAnalyzer.analyze",
+            "QualityEstimator.assess",
+            "DecisionEngine.plan",
+            "Detector.detect",
+            "DetectorRouter.resolve",
+            "IncrementalSelector.select",
+            "IncrementalEvaluator.evaluate",
+        ],
+        "输入、数值与警告迁移规则": [
+            "FrameMeta",
+            "完整保留",
+            "Preprocessor",
+            "bool",
+            "NaN",
+            "Infinity",
+            "NumPy 标量",
+            "warnings",
+            "tuple",
+            "snake_case",
+            "去重",
+        ],
+        "安全序列化": ["common.serialization", "ndarray", "标准 JSON"],
+        "负责人需要操作": [
+            "SceneAnalyzer",
+            "QualityEstimator",
+            "DecisionEngine",
+            "Detector",
+            "IncrementalSelector",
+            "Deployment",
+        ],
+    }
+
+    sections = {
+        heading: _level_two_section(content, heading)
+        for heading in required_terms_by_section
+    }
+    for heading, terms in required_terms_by_section.items():
+        missing_terms = [term for term in terms if term not in sections[heading]]
+        assert not missing_terms, (
+            f"common/README.md section '## {heading}' missing: {missing_terms}"
+        )
+
+    forbidden_terms_by_section = {
+        "上一版与当前版": ["Protocol 方法签名不保持不变"],
+        "输入、数值与警告迁移规则": [
+            "warnings 不需要去重",
+            "FrameMeta 无需完整保留",
+        ],
+    }
+    for heading, terms in forbidden_terms_by_section.items():
+        misleading_terms = [term for term in terms if term in sections[heading]]
+        assert not misleading_terms, (
+            f"common/README.md section '## {heading}' contains misleading terms: "
+            f"{misleading_terms}"
+        )
 
 
 def test_backlog_is_the_single_task_source_and_defines_member_acceptance_cards():
