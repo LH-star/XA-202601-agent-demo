@@ -1,8 +1,11 @@
 import builtins
 import csv
+import hashlib
 import json
+import stat
 import sys
 from collections import Counter
+from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -19,6 +22,8 @@ from data_pipeline.image_processing import (
     processing_backend,
     sensor_from_filename,
 )
+from data_pipeline.manifest_paths import resolve_manifest_path
+import tools.make_processed_yolo_dataset as processed_dataset_tool
 from tools.build_incremental_manifest import build_incremental_manifest
 from tools.build_scene_manifest import build_scene_manifest
 from tools.make_processed_yolo_dataset import make_processed_dataset, process_image
@@ -47,9 +52,31 @@ def make_yolo_dataset(tmp_path: Path) -> Path:
     return output
 
 
+def make_empty_yolo_source(root: Path) -> Path:
+    for split in ("train", "val", "test"):
+        (root / "images" / split).mkdir(parents=True)
+        (root / "labels" / split).mkdir(parents=True)
+    return root
+
+
+def make_minimal_yolo_source(root: Path) -> Path:
+    make_empty_yolo_source(root)
+    image_path = root / "images" / "train" / "ir_r1_base_air_000001.png"
+    Image.new("L", (8, 8), 64).save(image_path)
+    (root / "labels" / "train" / "ir_r1_base_air_000001.txt").write_text(
+        "0 0.5 0.5 0.2 0.2\n",
+        encoding="utf-8",
+    )
+    return root
+
+
 def test_processed_dataset_preserves_metadata_and_labels(tmp_path: Path):
     dataset = make_yolo_dataset(tmp_path)
     output = tmp_path / "processed"
+    source_labels = {
+        path.relative_to(dataset): path.read_bytes()
+        for path in (dataset / "labels").rglob("*.txt")
+    }
 
     summary = make_processed_dataset(dataset, output, mode="sharpen")
 
@@ -62,14 +89,694 @@ def test_processed_dataset_preserves_metadata_and_labels(tmp_path: Path):
     assert sorted(path.name for path in (dataset / "labels" / "train").glob("*.txt")) == sorted(
         path.name for path in (output / "labels" / "train").glob("*.txt")
     )
+    assert {
+        path.relative_to(output): path.read_bytes()
+        for path in (output / "labels").rglob("*.txt")
+    } == source_labels
+
+
+@pytest.mark.parametrize("relationship", ["same", "output_child", "input_child"])
+def test_processed_dataset_rejects_overlapping_paths_before_writes(tmp_path: Path, relationship: str):
+    if relationship == "input_child":
+        output = tmp_path / "outer"
+        output.mkdir()
+        dataset = make_yolo_dataset(output)
+    else:
+        dataset = make_yolo_dataset(tmp_path)
+        output = dataset if relationship == "same" else dataset / "processed"
+    before = {
+        path.relative_to(tmp_path): path.read_bytes()
+        for path in tmp_path.rglob("*")
+        if path.is_file()
+    }
+
+    with pytest.raises(ValueError, match="overlap"):
+        make_processed_dataset(dataset, output, mode="raw")
+
+    after = {
+        path.relative_to(tmp_path): path.read_bytes()
+        for path in tmp_path.rglob("*")
+        if path.is_file()
+    }
+    assert after == before
+
+
+def test_processed_dataset_rejects_nonempty_output_without_modification(tmp_path: Path):
+    dataset = make_yolo_dataset(tmp_path)
+    output = tmp_path / "processed"
+    nested = output / "keep"
+    nested.mkdir(parents=True)
+    marker = nested / "marker.bin"
+    marker.write_bytes(b"do not overwrite\x00")
+
+    with pytest.raises(ValueError, match="empty"):
+        make_processed_dataset(dataset, output, mode="raw")
+
+    assert marker.read_bytes() == b"do not overwrite\x00"
+    assert sorted(path.relative_to(output) for path in output.rglob("*")) == [Path("keep"), Path("keep/marker.bin")]
+
+
+def test_processed_dataset_rejects_file_destination_without_modification(tmp_path: Path):
+    dataset = make_yolo_dataset(tmp_path)
+    output = tmp_path / "processed"
+    output.write_bytes(b"not a directory")
+
+    with pytest.raises(ValueError, match="directory"):
+        make_processed_dataset(dataset, output, mode="raw")
+
+    assert output.read_bytes() == b"not a directory"
+
+
+def test_processed_dataset_rejects_symlink_destination(tmp_path: Path):
+    dataset = make_yolo_dataset(tmp_path)
+    target = tmp_path / "symlink-target"
+    target.mkdir()
+    output = tmp_path / "processed"
+    try:
+        output.symlink_to(target, target_is_directory=True)
+    except OSError as exc:
+        pytest.skip(f"directory symlinks are unavailable: {exc}")
+
+    with pytest.raises(ValueError, match="link|reparse"):
+        make_processed_dataset(dataset, output, mode="raw")
+
+    assert list(target.iterdir()) == []
+
+
+def test_destination_leaf_swap_to_symlink_is_rejected(tmp_path: Path, monkeypatch):
+    dataset = make_minimal_yolo_source(tmp_path / "source")
+    output = tmp_path / "processed"
+    output.mkdir()
+    target = tmp_path / "swap-target"
+    target.mkdir()
+    real_lstat = processed_dataset_tool._lstat_if_exists
+    swapped = False
+
+    def lstat_then_swap(path: Path):
+        nonlocal swapped
+        metadata = real_lstat(path)
+        if Path(path) == output and not swapped:
+            output.rmdir()
+            try:
+                output.symlink_to(target, target_is_directory=True)
+            except OSError as exc:
+                output.mkdir()
+                pytest.skip(f"directory symlinks are unavailable: {exc}")
+            swapped = True
+        return metadata
+
+    monkeypatch.setattr(processed_dataset_tool, "_lstat_if_exists", lstat_then_swap)
+
+    with pytest.raises(ValueError, match="link|reparse|changed"):
+        make_processed_dataset(dataset, output, mode="raw")
+
+    assert swapped
+    assert list(target.iterdir()) == []
+
+
+def test_link_helper_recognizes_symlink_metadata():
+    metadata = SimpleNamespace(st_mode=stat.S_IFLNK, st_file_attributes=0)
+
+    assert processed_dataset_tool._is_link_or_reparse(metadata)
+
+
+def test_link_helper_recognizes_reparse_metadata(monkeypatch):
+    reparse_flag = 0x0400
+    monkeypatch.setattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", reparse_flag, raising=False)
+    metadata = SimpleNamespace(st_mode=stat.S_IFDIR, st_file_attributes=reparse_flag)
+
+    assert processed_dataset_tool._is_link_or_reparse(metadata)
+
+
+def test_source_dataset_root_link_is_rejected_before_destination_parent_creation(tmp_path: Path):
+    real_source = make_minimal_yolo_source(tmp_path / "real-source")
+    source = tmp_path / "source-link"
+    try:
+        source.symlink_to(real_source.resolve(), target_is_directory=True)
+    except OSError as exc:
+        pytest.skip(f"directory symlinks are unavailable: {exc}")
+    output = tmp_path / "missing-parent" / "processed"
+
+    with pytest.raises(ValueError, match=r"input dataset.*(?:link|reparse)"):
+        make_processed_dataset(source, output, mode="raw")
+
+    assert not output.parent.exists()
+
+
+def test_source_preflight_plan_snapshots_fully_decoded_image_dimensions(tmp_path: Path):
+    source = make_minimal_yolo_source(tmp_path / "source")
+
+    planned_samples = processed_dataset_tool._plan_source_dataset(source)
+
+    planned_image = planned_samples["train"]["ir_r1_base_air_000001"].image
+    assert planned_image.dimensions == (8, 8)
+
+
+@pytest.mark.parametrize(
+    ("member_kind", "replacement_kind"),
+    [
+        ("image", "symlink"),
+        ("label", "symlink"),
+        ("image", "regular"),
+        ("label", "regular"),
+    ],
+)
+def test_source_member_swap_after_preflight_is_rejected(
+    tmp_path: Path,
+    monkeypatch,
+    member_kind: str,
+    replacement_kind: str,
+):
+    source = make_minimal_yolo_source(tmp_path / "source")
+    image_path = source / "images" / "train" / "ir_r1_base_air_000001.png"
+    label_path = source / "labels" / "train" / "ir_r1_base_air_000001.txt"
+    member = image_path if member_kind == "image" else label_path
+    backup = tmp_path / f"original-{member.name}"
+    replacement = tmp_path / f"replacement-{member.name}"
+    if member_kind == "image":
+        Image.new("L", (8, 8), 192).save(replacement)
+    else:
+        replacement.write_text("1 0.25 0.25 0.1 0.1\n", encoding="utf-8")
+    original_bytes = member.read_bytes()
+    replacement_bytes = replacement.read_bytes()
+    output = tmp_path / "processed"
+    real_build = processed_dataset_tool._build_processed_dataset
+    swap_attempted = False
+
+    def swap_then_build(*args, **kwargs):
+        nonlocal swap_attempted
+        member.replace(backup)
+        if replacement_kind == "symlink":
+            try:
+                member.symlink_to(replacement.resolve())
+            except OSError as exc:
+                backup.replace(member)
+                pytest.skip(f"file symlinks are unavailable: {exc}")
+        else:
+            replacement.replace(member)
+        swap_attempted = True
+        return real_build(*args, **kwargs)
+
+    monkeypatch.setattr(processed_dataset_tool, "_build_processed_dataset", swap_then_build)
+
+    with pytest.raises(ValueError, match=r"source (?:image|label) member.*(?:changed|link|reparse)"):
+        make_processed_dataset(source, output, mode="raw")
+
+    assert swap_attempted
+    assert backup.read_bytes() == original_bytes
+    assert member.read_bytes() == replacement_bytes
+    assert not output.exists()
+
+
+def test_empty_arbitrary_source_is_rejected_before_destination_parent_creation(tmp_path: Path):
+    source = tmp_path / "empty"
+    source.mkdir()
+    output = tmp_path / "missing-parent" / "processed"
+
+    with pytest.raises(ValueError, match="images"):
+        make_processed_dataset(source, output, mode="raw")
+
+    assert not output.parent.exists()
+
+
+@pytest.mark.parametrize("missing_root", ["images", "labels"])
+def test_missing_source_data_root_is_rejected_before_writes(tmp_path: Path, missing_root: str):
+    source = make_minimal_yolo_source(tmp_path / "source")
+    root = source / missing_root
+    for path in sorted(root.rglob("*"), reverse=True):
+        if path.is_file():
+            path.unlink()
+        else:
+            path.rmdir()
+    root.rmdir()
+    output = tmp_path / "missing-parent" / "processed"
+
+    with pytest.raises(ValueError, match=missing_root):
+        make_processed_dataset(source, output, mode="raw")
+
+    assert not output.parent.exists()
+
+
+def test_same_stem_image_extension_collision_is_rejected_before_writes(tmp_path: Path):
+    source = make_minimal_yolo_source(tmp_path / "source")
+    Image.new("L", (8, 8), 32).save(source / "images" / "train" / "ir_r1_base_air_000001.jpg")
+    output = tmp_path / "missing-parent" / "processed"
+
+    with pytest.raises(ValueError, match="collision"):
+        make_processed_dataset(source, output, mode="raw")
+
+    assert not output.parent.exists()
+
+
+def test_source_image_label_stem_mismatch_is_rejected_before_writes(tmp_path: Path):
+    source = make_minimal_yolo_source(tmp_path / "source")
+    label = source / "labels" / "train" / "ir_r1_base_air_000001.txt"
+    label.rename(label.with_name("ir_r1_base_air_999999.txt"))
+    output = tmp_path / "missing-parent" / "processed"
+
+    with pytest.raises(ValueError, match="stems"):
+        make_processed_dataset(source, output, mode="raw")
+
+    assert not output.parent.exists()
+
+
+@pytest.mark.parametrize("linked_item", ["images_root", "labels_root", "image_file", "label_file"])
+def test_source_links_are_rejected_before_writes(tmp_path: Path, linked_item: str):
+    source = make_minimal_yolo_source(tmp_path / "source")
+    if linked_item.endswith("_root"):
+        name = linked_item.removesuffix("_root")
+        link = source / name
+        target = source / f"real-{name}"
+        link.rename(target)
+        target_is_directory = True
+    else:
+        pattern = "*.png" if linked_item == "image_file" else "*.txt"
+        link = next(source.rglob(pattern))
+        target = tmp_path / f"linked-{link.name}"
+        link.rename(target)
+        target_is_directory = False
+    try:
+        link.symlink_to(target.resolve(), target_is_directory=target_is_directory)
+    except OSError as exc:
+        pytest.skip(f"symlinks are unavailable: {exc}")
+    output = tmp_path / "missing-parent" / "processed"
+
+    with pytest.raises(ValueError, match="link|reparse"):
+        make_processed_dataset(source, output, mode="raw")
+
+    assert not output.parent.exists()
+
+
+def test_absent_destination_parent_is_created_after_source_preflight(tmp_path: Path):
+    source = make_minimal_yolo_source(tmp_path / "source")
+    output = tmp_path / "new-parent" / "processed"
+
+    summary = make_processed_dataset(source, output, mode="raw")
+
+    assert summary["output"] == str(output.resolve())
+    assert (output / "images" / "train" / "ir_r1_base_air_000001.png").is_file()
+
+
+def test_train_only_source_without_optional_split_directories_succeeds(tmp_path: Path):
+    source = tmp_path / "source"
+    image_dir = source / "images" / "train"
+    label_dir = source / "labels" / "train"
+    image_dir.mkdir(parents=True)
+    label_dir.mkdir(parents=True)
+    image_path = image_dir / "ir_r1_base_air_000001.png"
+    Image.new("L", (8, 8), 64).save(image_path)
+    (label_dir / "ir_r1_base_air_000001.txt").write_text("0 0.5 0.5 0.2 0.2\n", encoding="utf-8")
+    output = tmp_path / "processed"
+
+    summary = make_processed_dataset(source, output, mode="raw")
+
+    assert summary["counts"] == {"train": 1, "val": 0, "test": 0}
+    manifest = json.loads((output / "split_manifest.json").read_text(encoding="utf-8"))
+    assert manifest["counts"] == {"train": 1, "val": 0, "test": 0}
+    assert manifest["splits"]["val"] == []
+    assert manifest["splits"]["test"] == []
+    for split in ("val", "test"):
+        assert (output / "images" / split).is_dir()
+        assert (output / "labels" / split).is_dir()
+
+
+def test_processed_manifests_use_portable_paths_inside_output(tmp_path: Path):
+    dataset = make_yolo_dataset(tmp_path)
+    output = tmp_path / "processed"
+
+    make_processed_dataset(dataset, output, mode="raw")
+
+    csv_path = output / "split_manifest.csv"
+    with csv_path.open(newline="", encoding="utf-8") as handle:
+        rows = list(csv.DictReader(handle))
+    assert rows
+    for row in rows:
+        assert row["image_path"] == f"images/{row['split']}/{row['filename']}"
+        assert row["label_path"] == f"labels/{row['split']}/{Path(row['filename']).stem}.txt"
+        for field in ("image_path", "label_path"):
+            resolved = resolve_manifest_path(row[field], csv_path)
+            assert resolved.is_relative_to(output.resolve())
+            assert resolved.is_file()
+
+    json_path = output / "split_manifest.json"
+    manifest = json.loads(json_path.read_text(encoding="utf-8"))
+    for split, entries in manifest["splits"].items():
+        for entry in entries:
+            assert entry["image_path"] == f"images/{split}/{Path(entry['image_path']).name}"
+            assert entry["label_path"] == f"labels/{split}/{Path(entry['label_path']).name}"
+            for field in ("image_path", "label_path"):
+                resolved = resolve_manifest_path(entry[field], json_path)
+                assert resolved.is_relative_to(output.resolve())
+                assert resolved.is_file()
+
+    dataset_yaml = yaml.safe_load((output / "dataset.yaml").read_text(encoding="utf-8"))
+    assert dataset_yaml["path"] == "."
+    assert dataset_yaml["train"] == "images/train"
+    assert dataset_yaml["val"] == "images/val"
+    assert dataset_yaml["test"] == "images/test"
+
+
+@pytest.mark.parametrize("mode", ["raw", "brightness"])
+def test_processed_manifests_synthesize_missing_source_hashes(tmp_path: Path, mode: str):
+    dataset = make_yolo_dataset(tmp_path)
+    csv_path = dataset / "split_manifest.csv"
+    with csv_path.open(newline="", encoding="utf-8") as handle:
+        reader = csv.DictReader(handle)
+        rows = list(reader)
+        fieldnames = [
+            field
+            for field in (reader.fieldnames or [])
+            if field not in {"image_sha256", "label_sha256"}
+        ]
+    for row in rows:
+        row.pop("image_sha256", None)
+        row.pop("label_sha256", None)
+    with csv_path.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fieldnames)
+        writer.writeheader()
+        writer.writerows(rows)
+
+    json_path = dataset / "split_manifest.json"
+    source_manifest = json.loads(json_path.read_text(encoding="utf-8"))
+    for entries in source_manifest["splits"].values():
+        for entry in entries:
+            entry.pop("image_sha256", None)
+            entry.pop("label_sha256", None)
+    json_path.write_text(json.dumps(source_manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    output = tmp_path / "processed"
+    make_processed_dataset(dataset, output, mode=mode)
+
+    with (output / "split_manifest.csv").open(newline="", encoding="utf-8") as handle:
+        reader = csv.DictReader(handle)
+        output_rows = list(reader)
+        assert {"image_sha256", "label_sha256"}.issubset(reader.fieldnames or [])
+    output_manifest = json.loads((output / "split_manifest.json").read_text(encoding="utf-8"))
+    json_hashes = {}
+    for split, entries in output_manifest["splits"].items():
+        for entry in entries:
+            stem = Path(entry["image_path"]).stem
+            source_image = dataset / "images" / split / Path(entry["image_path"]).name
+            source_label = dataset / "labels" / split / Path(entry["label_path"]).name
+            expected = (
+                hashlib.sha256(source_image.read_bytes()).hexdigest(),
+                hashlib.sha256(source_label.read_bytes()).hexdigest(),
+            )
+            assert (entry["image_sha256"], entry["label_sha256"]) == expected
+            json_hashes[(split, stem)] = expected
+    assert output_rows
+    for row in output_rows:
+        key = (row["split"], Path(row["image_path"]).stem)
+        assert (row["image_sha256"], row["label_sha256"]) == json_hashes[key]
+
+
+@pytest.mark.parametrize("manifest_format", ["csv", "json"])
+def test_processed_manifests_do_not_overwrite_incorrect_source_hashes(
+    tmp_path: Path,
+    manifest_format: str,
+):
+    dataset = make_yolo_dataset(tmp_path)
+    if manifest_format == "csv":
+        manifest_path = dataset / "split_manifest.csv"
+        with manifest_path.open(newline="", encoding="utf-8") as handle:
+            reader = csv.DictReader(handle)
+            rows = list(reader)
+            fieldnames = list(reader.fieldnames or [])
+        rows[0]["image_sha256"] = "0" * 64
+        with manifest_path.open("w", newline="", encoding="utf-8") as handle:
+            writer = csv.DictWriter(handle, fieldnames=fieldnames)
+            writer.writeheader()
+            writer.writerows(rows)
+    else:
+        manifest_path = dataset / "split_manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["splits"]["train"][0]["label_sha256"] = "f" * 64
+        manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    output = tmp_path / "processed"
+    with pytest.raises(ValueError, match="stale .*_sha256"):
+        make_processed_dataset(dataset, output, mode="raw")
+
+    assert not output.exists()
+
+
+@pytest.mark.parametrize(
+    "corruption",
+    [
+        "missing_csv_row",
+        "duplicate_csv_row",
+        "missing_json_entry",
+        "duplicate_json_entry",
+        "missing_json_split",
+        "stale_json_counts",
+        "manifest_path_disagreement",
+        "stale_csv_image_hash",
+        "stale_json_label_hash",
+        "missing_csv_hash_column",
+        "missing_json_hash_field",
+    ],
+)
+def test_processed_validation_rejects_incomplete_or_stale_manifests(
+    tmp_path: Path,
+    monkeypatch,
+    corruption: str,
+):
+    dataset = make_yolo_dataset(tmp_path)
+    output = tmp_path / "processed"
+    real_build = processed_dataset_tool._build_processed_dataset
+
+    def build_then_corrupt(*args, **kwargs):
+        summary = real_build(*args, **kwargs)
+        stage = Path(args[1])
+        csv_path = stage / "split_manifest.csv"
+        json_path = stage / "split_manifest.json"
+        if "csv" in corruption:
+            with csv_path.open(newline="", encoding="utf-8") as handle:
+                reader = csv.DictReader(handle)
+                rows = list(reader)
+                fieldnames = list(reader.fieldnames or [])
+            if corruption == "missing_csv_row":
+                rows.pop()
+            elif corruption == "duplicate_csv_row":
+                rows.append(dict(rows[0]))
+            elif corruption == "stale_csv_image_hash":
+                rows[0]["image_sha256"] = "0" * 64
+            elif corruption == "missing_csv_hash_column":
+                fieldnames.remove("image_sha256")
+                for row in rows:
+                    row.pop("image_sha256")
+            with csv_path.open("w", newline="", encoding="utf-8") as handle:
+                writer = csv.DictWriter(handle, fieldnames=fieldnames)
+                writer.writeheader()
+                writer.writerows(rows)
+        else:
+            manifest = json.loads(json_path.read_text(encoding="utf-8"))
+            train_entries = manifest["splits"]["train"]
+            if corruption == "missing_json_entry":
+                train_entries.pop()
+            elif corruption == "duplicate_json_entry":
+                train_entries.append(dict(train_entries[0]))
+            elif corruption == "missing_json_split":
+                del manifest["splits"]["test"]
+            elif corruption == "stale_json_counts":
+                manifest["counts"]["train"] += 1
+            elif corruption == "manifest_path_disagreement":
+                train_entries[0]["label_path"], train_entries[1]["label_path"] = (
+                    train_entries[1]["label_path"],
+                    train_entries[0]["label_path"],
+                )
+            elif corruption == "stale_json_label_hash":
+                train_entries[0]["label_sha256"] = "f" * 64
+            elif corruption == "missing_json_hash_field":
+                train_entries[0].pop("label_sha256")
+            json_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+        return summary
+
+    monkeypatch.setattr(processed_dataset_tool, "_build_processed_dataset", build_then_corrupt)
+
+    with pytest.raises(ValueError):
+        make_processed_dataset(dataset, output, mode="raw")
+
+    assert not output.exists()
+
+
+def test_fallback_json_records_source_image_hash_for_nonraw_output(tmp_path: Path):
+    source = make_minimal_yolo_source(tmp_path / "source")
+    source_image = source / "images" / "train" / "ir_r1_base_air_000001.png"
+    output = tmp_path / "processed"
+
+    make_processed_dataset(source, output, mode="brightness")
+
+    output_image = output / "images" / "train" / source_image.name
+    manifest = json.loads((output / "split_manifest.json").read_text(encoding="utf-8"))
+    entry = manifest["splits"]["train"][0]
+    source_hash = hashlib.sha256(source_image.read_bytes()).hexdigest()
+    assert hashlib.sha256(output_image.read_bytes()).hexdigest() != source_hash
+    assert entry["image_sha256"] == source_hash
+
+
+@pytest.mark.parametrize("corruption", ["truncated", "dimension_change"])
+def test_processed_validation_loads_images_and_preserves_dimensions(tmp_path: Path, monkeypatch, corruption: str):
+    source = make_minimal_yolo_source(tmp_path / "source")
+    output = tmp_path / "processed"
+    real_build = processed_dataset_tool._build_processed_dataset
+
+    def build_then_corrupt(*args, **kwargs):
+        summary = real_build(*args, **kwargs)
+        stage = Path(args[1])
+        image_path = next((stage / "images" / "train").iterdir())
+        if corruption == "truncated":
+            buffer = BytesIO()
+            Image.new("L", (8, 8), 64).save(buffer, format="BMP")
+            image_path.write_bytes(buffer.getvalue()[:-20])
+        else:
+            Image.new("L", (4, 5), 64).save(image_path)
+        return summary
+
+    monkeypatch.setattr(processed_dataset_tool, "_build_processed_dataset", build_then_corrupt)
+
+    with pytest.raises(ValueError, match="invalid|dimensions"):
+        make_processed_dataset(source, output, mode="brightness")
+
+    assert not output.exists()
+
+
+def test_truncated_source_image_is_rejected_before_destination_parent_creation(tmp_path: Path):
+    source = make_empty_yolo_source(tmp_path / "source")
+    source_image = source / "images" / "train" / "ir_r1_base_air_000001.bmp"
+    buffer = BytesIO()
+    Image.new("L", (8, 8), 64).save(buffer, format="BMP")
+    source_image.write_bytes(buffer.getvalue()[:-20])
+    (source / "labels" / "train" / "ir_r1_base_air_000001.txt").write_text(
+        "0 0.5 0.5 0.2 0.2\n",
+        encoding="utf-8",
+    )
+    with Image.open(source_image) as header_only_image:
+        assert header_only_image.size == (8, 8)
+    output = tmp_path / "missing-parent" / "processed"
+
+    with pytest.raises(ValueError, match=r"source image is invalid: train/ir_r1_base_air_000001\.bmp"):
+        make_processed_dataset(source, output, mode="raw")
+
+    assert not output.parent.exists()
+
+
+def test_processed_validation_uses_preflight_dimensions_without_reopening_source(
+    tmp_path: Path,
+    monkeypatch,
+):
+    source = make_minimal_yolo_source(tmp_path / "source")
+    planned_samples = processed_dataset_tool._plan_source_dataset(source)
+    stage = tmp_path / "stage"
+    summary = processed_dataset_tool._build_processed_dataset(source, stage, planned_samples)
+    real_open = processed_dataset_tool.Image.open
+    staged_loads: list[Path] = []
+
+    class LoadObservedImage:
+        def __init__(self, image, path: Path):
+            self._image = image
+            self._path = path
+
+        @property
+        def size(self):
+            return self._image.size
+
+        def load(self):
+            staged_loads.append(self._path)
+            return self._image.load()
+
+        def close(self):
+            self._image.close()
+
+    def open_stage_only(path, *args, **kwargs):
+        resolved = Path(path).resolve()
+        if resolved.is_relative_to(source.resolve()):
+            raise AssertionError(f"validator reopened source image: {resolved}")
+        image = real_open(path, *args, **kwargs)
+        if resolved.is_relative_to(stage.resolve()):
+            return LoadObservedImage(image, resolved)
+        return image
+
+    monkeypatch.setattr(processed_dataset_tool.Image, "open", open_stage_only)
+
+    processed_dataset_tool._validate_processed_dataset(
+        source,
+        stage,
+        summary["counts"],
+        planned_samples=planned_samples,
+    )
+
+    assert staged_loads == [
+        (stage / "images" / "train" / "ir_r1_base_air_000001.png").resolve()
+    ]
+
+
+def test_existing_empty_destination_is_replaced_only_after_staged_validation(tmp_path: Path, monkeypatch):
+    dataset = make_yolo_dataset(tmp_path)
+    output = tmp_path / "processed"
+    output.mkdir()
+    real_validate = processed_dataset_tool._validate_processed_dataset
+    validation_observations = []
+
+    def validate_while_destination_is_untouched(source, stage, expected_counts, *args, **kwargs):
+        validation_observations.append((stage, output.exists(), list(output.iterdir())))
+        return real_validate(source, stage, expected_counts, *args, **kwargs)
+
+    monkeypatch.setattr(processed_dataset_tool, "_validate_processed_dataset", validate_while_destination_is_untouched)
+
+    summary = make_processed_dataset(dataset, output, mode="raw")
+
+    assert validation_observations
+    stage, existed_during_validation, contents_during_validation = validation_observations[0]
+    assert stage != output
+    assert existed_during_validation
+    assert contents_during_validation == []
+    assert summary["output"] == str(output.resolve())
+    assert (output / "augmentation_report.md").is_file()
+
+
+def test_existing_empty_destination_is_restored_when_promotion_fails(tmp_path: Path, monkeypatch):
+    dataset = make_yolo_dataset(tmp_path)
+    output = tmp_path / "processed"
+    output.mkdir()
+    original_identity = (output.stat().st_dev, output.stat().st_ino)
+
+    def fail_stage_promotion(source: Path, destination: Path):
+        if Path(source).name == "dataset" and Path(destination) == output.resolve():
+            raise OSError("injected promotion failure")
+        return Path(source).replace(destination)
+
+    monkeypatch.setattr(processed_dataset_tool, "_replace_path", fail_stage_promotion, raising=False)
+
+    with pytest.raises(OSError, match="injected promotion failure"):
+        make_processed_dataset(dataset, output, mode="raw")
+
+    assert output.is_dir()
+    assert list(output.iterdir()) == []
+    assert (output.stat().st_dev, output.stat().st_ino) == original_identity
+    assert not list(tmp_path.glob(f".{output.name}.*"))
+
+
+def test_validation_failure_does_not_publish_absent_destination(tmp_path: Path, monkeypatch):
+    dataset = make_yolo_dataset(tmp_path)
+    output = tmp_path / "processed"
+
+    def fail_validation(*args, **kwargs):
+        raise ValueError("injected validation failure")
+
+    monkeypatch.setattr(processed_dataset_tool, "_validate_processed_dataset", fail_validation)
+
+    with pytest.raises(ValueError, match="injected validation failure"):
+        make_processed_dataset(dataset, output, mode="raw")
+
+    assert not output.exists()
+    assert not list(tmp_path.glob(f".{output.name}.*"))
 
 
 def test_raw_jpeg_is_copied_byte_for_byte_and_reported_as_copy(tmp_path: Path):
-    dataset = tmp_path / "minimal"
+    dataset = make_empty_yolo_source(tmp_path / "minimal")
     image_dir = dataset / "images" / "train"
     label_dir = dataset / "labels" / "train"
-    image_dir.mkdir(parents=True)
-    label_dir.mkdir(parents=True)
     source_image = image_dir / "ir_r1_base_air_000001.jpg"
     pixels = np.random.default_rng(17).integers(0, 256, size=(17, 19, 3), dtype=np.uint8)
     Image.fromarray(pixels).save(source_image, quality=93, subsampling=0, progressive=True)
@@ -81,8 +788,30 @@ def test_raw_jpeg_is_copied_byte_for_byte_and_reported_as_copy(tmp_path: Path):
     target_image = output / "images" / "train" / source_image.name
     report = (output / "augmentation_report.md").read_text(encoding="utf-8")
     assert target_image.read_bytes() == source_image.read_bytes()
+    assert "Output dataset: `.`" in report
     assert "### IR / raw" in report
     assert "- backend: copy" in report
+
+
+def test_processed_dataset_uses_public_process_image_injection_seam(tmp_path: Path, monkeypatch):
+    dataset = make_empty_yolo_source(tmp_path / "minimal")
+    image_dir = dataset / "images" / "train"
+    label_dir = dataset / "labels" / "train"
+    image_path = image_dir / "ir_r1_base_air_000001.png"
+    Image.new("L", (8, 8), 64).save(image_path)
+    (label_dir / "ir_r1_base_air_000001.txt").write_text("0 0.5 0.5 0.2 0.2\n", encoding="utf-8")
+
+    def fail_processing(*args, **kwargs):
+        raise RuntimeError("injected processing failure")
+
+    monkeypatch.setattr("tools.make_processed_yolo_dataset.process_image", fail_processing)
+
+    output = tmp_path / "processed"
+    with pytest.raises(RuntimeError, match="injected processing failure"):
+        make_processed_dataset(dataset, output, mode="brightness")
+
+    assert not output.exists()
+    assert not list(tmp_path.glob(f".{output.name}.*"))
 
 
 def test_denoise_strength_modes_are_supported_and_recorded(tmp_path: Path):
@@ -272,6 +1001,26 @@ def test_modality_specific_processing_keeps_ir_raw_and_processes_sar(tmp_path: P
     sar_array = np.zeros((16, 16), dtype=np.uint8)
     sar_array[8, 8] = 255
     Image.fromarray(sar_array).save(sar_image_path)
+    updated_hash = hashlib.sha256(sar_image_path.read_bytes()).hexdigest()
+    csv_path = dataset / "split_manifest.csv"
+    with csv_path.open(newline="", encoding="utf-8") as handle:
+        reader = csv.DictReader(handle)
+        rows = list(reader)
+        fieldnames = list(reader.fieldnames or [])
+    for row in rows:
+        if row["filename"] == sar_image_path.name:
+            row["image_sha256"] = updated_hash
+    with csv_path.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fieldnames)
+        writer.writeheader()
+        writer.writerows(rows)
+    json_path = dataset / "split_manifest.json"
+    source_manifest = json.loads(json_path.read_text(encoding="utf-8"))
+    for entries in source_manifest["splits"].values():
+        for entry in entries:
+            if Path(entry["image_path"]).name == sar_image_path.name:
+                entry["image_sha256"] = updated_hash
+    json_path.write_text(json.dumps(source_manifest, ensure_ascii=False, indent=2), encoding="utf-8")
 
     output = tmp_path / "sar_denoise"
     summary = make_processed_dataset(dataset, output, mode="raw", ir_mode="raw", sar_mode="denoise")
