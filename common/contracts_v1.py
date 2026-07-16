@@ -58,16 +58,26 @@ def _finite(
     value: float,
     minimum: float | None = None,
     maximum: float | None = None,
-) -> None:
-    if isinstance(value, bool):
+) -> float:
+    if isinstance(value, (bool, np.bool_)) or not isinstance(
+        value, (int, float, np.integer, np.floating)
+    ):
         raise ContractError(f"{name} must be numeric")
-    numeric = float(value)
+    try:
+        numeric = float(value)
+    except OverflowError:
+        if minimum is not None and value < minimum:
+            raise ContractError(f"{name} must be >= {minimum}") from None
+        if maximum is not None and value > maximum:
+            raise ContractError(f"{name} must be <= {maximum}") from None
+        raise ContractError(f"{name} must be finite") from None
     if not math.isfinite(numeric):
         raise ContractError(f"{name} must be finite")
     if minimum is not None and numeric < minimum:
         raise ContractError(f"{name} must be >= {minimum}")
     if maximum is not None and numeric > maximum:
         raise ContractError(f"{name} must be <= {maximum}")
+    return numeric
 
 
 def _warnings(values: tuple[str, ...]) -> None:
@@ -111,8 +121,7 @@ def _stage_times(values: Mapping[str, float]) -> Mapping[str, float]:
     copied: dict[str, float] = {}
     for key, value in values.items():
         _code("stage_times_ms key", key)
-        _finite(f"stage_times_ms[{key}]", value, 0.0)
-        copied[key] = float(value)
+        copied[key] = _finite(f"stage_times_ms[{key}]", value, 0.0)
     return MappingProxyType(copied)
 
 

@@ -82,47 +82,29 @@ print(base_train[0]["image_path"], base_train[0]["class_ids"])
 
 目的：先基于已有 split 搭好增量学习的 base 阶段接口，后续再扩展 `incremental_round_1` 等阶段。
 
-## D. 同学 1：完整 pipeline 最小伪代码
+## D. 同学 1：完整 pipeline 最小调用
 
 ```python
-from pathlib import Path
+from common.contracts import PipelineResult
+from pipeline.controller import build_v1_demo_pipeline, load_v1_image_input
 
-from PIL import Image
+item = load_v1_image_input(r"D:\path\to\one_ir_or_sar_image.png")
+pipeline = build_v1_demo_pipeline(class_count=4)
+result: PipelineResult = pipeline.run(item, trace_id="local-example")
 
-from data_pipeline.dataset import pil_to_chw_float32
-
-
-def preprocess_image(image_path: str, process_mode: str = "raw"):
-    image = Image.open(image_path).convert("RGB")
-    # 当前系统集成默认 raw；如果要启用候选预处理，应读取对应 artifacts 数据集或复用处理函数。
-    return pil_to_chw_float32(image)
-
-
-def run_pipeline(image_path: str, scene_model, decision_model, detector):
-    image_tensor = preprocess_image(image_path, process_mode="raw")
-
-    scene_result = scene_model.predict(image_tensor)
-    # scene_result 示例: {"scene_label": "sea", "sensor_type": "SAR", "confidence": 0.91}
-
-    decision = decision_model.select_strategy(scene_result)
-    # decision 示例: {"detector_profile": "yolo_raw", "threshold": 0.25}
-
-    detections = detector.predict(
-        image_path=image_path,
-        threshold=decision["threshold"],
-    )
-
-    return {
-        "image_path": str(Path(image_path)),
-        "scene": scene_result,
-        "decision": decision,
-        "detections": detections,
-    }
+print(result.scene.scene_label.value)
+print(result.requested_detector_id, result.resolved_detector_id)
+print(result.detections.boxes)
+print(result.warnings)
 ```
 
-目的：说明数据工程接口如何进入系统集成链路。数据工程只负责读取和预处理接口，不替代场景模型、决策模型或检测器实现。
+这段代码使用仓库当前的 Contracts v1 公共 API，可以在把路径替换为一张真实 IR/SAR 图片后运行。当前装配是用于接口联调的**参考基线**，不代表已训练模型精度、检测 mAP、增量效果或真实 Ascend 部署结论。
 
 ## E. 生成候选数据集命令
+
+严格生成规则：processed 输出目录必须不存在或为空，并且不得与源数据集重叠（包括互为父子目录）。工具不会覆盖非空目标。raw 物化使用 `copy + verify` 并禁止 hardlink；空 label 文件合法，missing / malformed label 会失败。CLAHE 必须安装 OpenCV，无静默 fallback。`docs/base_split_manifest.csv` 以及可移植下游 `split_manifest.csv`、`scene_manifest.csv`、`incremental_split_manifest.csv` 使用相对路径；audit 遇到 unknown sensor/scene 会记录 fatal 问题。
+
+例外是 `artifacts/data_manifest.csv`：它是本地只读审计产物，为核对受限数据身份而保留受限原始数据绝对路径，不得提交或共享，不属于可移植下游 manifest。
 
 ```powershell
 python tools/make_processed_yolo_dataset.py --input artifacts/yolo_dataset --output artifacts/yolo_dataset_denoise_light --mode denoise_light

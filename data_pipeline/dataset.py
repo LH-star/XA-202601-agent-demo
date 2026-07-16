@@ -9,7 +9,9 @@ from typing import Callable, Literal
 import numpy as np
 from PIL import Image
 
+from common.errors import InputError
 from data_pipeline.manifest_paths import resolve_manifest_path
+from data_pipeline.yolo_labels import parse_yolo_label
 
 try:
     from torch.utils.data import Dataset as TorchDataset
@@ -77,22 +79,17 @@ class MultiModalManifestDataset(TorchDataset):  # type: ignore[misc]
             labels = self._read_detection_labels(row)
             sample["labels"] = self.target_transform(labels) if self.target_transform else labels
         else:
-            target = self.scene_to_index.get(row.get("scene_label", ""), -1)
+            scene_label = row.get("scene_label", "")
+            try:
+                target = self.scene_to_index[scene_label]
+            except KeyError as exc:
+                raise InputError(f"unknown scene_label {scene_label!r} in {self.manifest_path}") from exc
             sample["target"] = self.target_transform(target) if self.target_transform else target
         return sample
 
     def _read_detection_labels(self, row: dict[str, str]) -> np.ndarray:
         label_path = resolve_manifest_path(row.get("label_path", ""), self.manifest_path)
-        if not label_path.is_file():
+        boxes = parse_yolo_label(label_path)
+        if not boxes:
             return np.zeros((0, 5), dtype=np.float32)
-        values: list[list[float]] = []
-        for line in label_path.read_text(encoding="utf-8-sig").splitlines():
-            if not line.strip():
-                continue
-            fields = line.split()
-            if len(fields) != 5:
-                continue
-            values.append([float(fields[0]), *[float(value) for value in fields[1:]]])
-        if not values:
-            return np.zeros((0, 5), dtype=np.float32)
-        return np.asarray(values, dtype=np.float32)
+        return np.asarray([box.as_row() for box in boxes], dtype=np.float32)

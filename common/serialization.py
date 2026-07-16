@@ -18,6 +18,10 @@ def to_dict(value: Any) -> Any:
     """Convert supported contract values without serializing image arrays."""
     if isinstance(value, np.ndarray):
         raise ContractError("ndarray values must not be serialized")
+    if isinstance(value, np.integer):
+        return int(value)
+    if isinstance(value, np.floating):
+        return to_dict(float(value))
     if isinstance(value, np.generic):
         return to_dict(value.item())
     if isinstance(value, Enum):

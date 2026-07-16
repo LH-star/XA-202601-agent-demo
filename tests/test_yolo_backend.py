@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 
 from common.contracts import DetectionRequest, FrameMeta, ImageInput, SceneLabel, SensorType, Split
+from common.errors import ConfigError
 from detection.yolo_backend import YoloDetector
 
 
@@ -36,10 +37,8 @@ class FakeModel:
         return [SimpleNamespace(boxes=boxes)]
 
 
-def test_yolo_backend_converts_multiple_detections(tmp_path: Path):
-    model = FakeModel()
-    detector = YoloDetector(tmp_path / "best.pt", detector_id="det_ir", device="cpu", model=model)
-    item = ImageInput(
+def make_item(tmp_path: Path) -> ImageInput:
+    return ImageInput(
         FrameMeta(
             "sample",
             tmp_path / "sample.png",
@@ -54,15 +53,70 @@ def test_yolo_backend_converts_multiple_detections(tmp_path: Path):
         ),
         np.zeros((512, 640), dtype=np.uint8),
     )
-    request = DetectionRequest("sample", "trace-yolo", (640, 512), 0.25, 0.45)
 
-    result = detector.detect(item, request)
+
+def make_request() -> DetectionRequest:
+    return DetectionRequest("sample", "trace-yolo", (640, 512), 0.25, 0.45)
+
+
+def test_yolo_backend_converts_multiple_detections(tmp_path: Path):
+    model = FakeModel()
+    detector = YoloDetector(
+        tmp_path / "best.pt",
+        model_version="det-ir-test-v1",
+        detector_id="det_ir",
+        device="cpu",
+        model=model,
+    )
+
+    result = detector.detect(make_item(tmp_path), make_request())
 
     assert result.boxes == ((1.0, 2.0, 30.0, 40.0), (50.0, 60.0, 90.0, 100.0))
     assert result.labels == (1, 3)
     assert result.scores == pytest.approx((0.9, 0.8))
     assert result.frame_id == "sample"
     assert result.trace_id == "trace-yolo"
+    assert result.model_version == "det-ir-test-v1"
     assert detector.detector_id == "det_ir"
     assert model.calls[0]["imgsz"] == (512, 640)
     assert model.calls[0]["device"] == "cpu"
+
+
+def test_yolo_backend_emits_explicit_model_version_not_weights_stem(tmp_path: Path):
+    detector = YoloDetector(
+        tmp_path / "det_ir_v1" / "model.pt",
+        model_version="det-ir-v1.2.0",
+        model=FakeModel(),
+    )
+
+    result = detector.detect(make_item(tmp_path), make_request())
+
+    assert result.model_version == "det-ir-v1.2.0"
+    assert result.model_version != detector.weights.stem
+
+
+def test_yolo_backend_strips_model_version(tmp_path: Path):
+    detector = YoloDetector(
+        tmp_path / "best.pt",
+        model_version="  det-ir-v1.2.0  ",
+        model=FakeModel(),
+    )
+
+    assert detector.model_version == "det-ir-v1.2.0"
+
+
+@pytest.mark.parametrize("model_version", ["", "   ", None, 1])
+def test_yolo_backend_rejects_invalid_model_version(
+    tmp_path: Path, model_version: object
+):
+    with pytest.raises(ConfigError, match="model_version"):
+        YoloDetector(
+            tmp_path / "best.pt",
+            model_version=model_version,
+            model=FakeModel(),
+        )
+
+
+def test_yolo_backend_requires_explicit_model_version(tmp_path: Path):
+    with pytest.raises(TypeError, match="model_version"):
+        YoloDetector(tmp_path / "best.pt", model=FakeModel())

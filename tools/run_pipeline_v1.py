@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import argparse
+import sys
 from pathlib import Path
 from typing import Sequence
+
+if __package__ in {None, ""}:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from common.errors import AgentError
 from common.serialization import dumps_json
@@ -25,13 +29,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         item = load_v1_image_input(args.image)
         result = build_v1_demo_pipeline(args.class_count).run(item)
         payload = dumps_json(result, indent=2)
+        if args.output_json is not None:
+            args.output_json.parent.mkdir(parents=True, exist_ok=True)
+            args.output_json.write_text(payload + "\n", encoding="utf-8")
     except (AgentError, OSError, ValueError) as exc:
         print(dumps_json({"ok": False, "error": str(exc)}))
         return 2
 
-    if args.output_json is not None:
-        args.output_json.parent.mkdir(parents=True, exist_ok=True)
-        args.output_json.write_text(payload + "\n", encoding="utf-8")
     print(payload)
     return 0
 

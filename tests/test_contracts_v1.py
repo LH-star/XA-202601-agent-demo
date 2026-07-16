@@ -1,3 +1,4 @@
+from decimal import Decimal
 from pathlib import Path
 
 import numpy as np
@@ -114,6 +115,79 @@ def test_scene_and_quality_results_validate_unit_scores():
             brightness_score=0.7,
             quality_level=QualityLevel.HIGH,
             model_version="quality-v1",
+        )
+
+
+@pytest.mark.parametrize(
+    "scene_confidence",
+    [
+        pytest.param("0.5", id="numeric-string"),
+        pytest.param(Decimal("0.5"), id="decimal"),
+        pytest.param(object(), id="object"),
+        pytest.param(True, id="true"),
+        pytest.param(False, id="false"),
+        pytest.param(np.bool_(True), id="numpy-bool"),
+        pytest.param(complex(0.5, 0.0), id="complex"),
+        pytest.param(np.complex64(0.5), id="numpy-complex64"),
+        pytest.param(np.complex128(0.5), id="numpy-complex128"),
+    ],
+)
+def test_scene_result_rejects_non_real_numeric_types(scene_confidence):
+    with pytest.raises(ContractError, match="^scene_confidence must be numeric$"):
+        SceneResult(
+            frame_id="ir_air_000001",
+            trace_id="trace-1",
+            scene_label=SceneLabel.AIR,
+            sensor_type=SensorType.IR,
+            scene_confidence=scene_confidence,
+            model_version="scene-v1",
+        )
+
+
+@pytest.mark.parametrize(
+    "scene_confidence",
+    [
+        pytest.param(0, id="int"),
+        pytest.param(0.5, id="float"),
+        pytest.param(np.float32(0.5), id="numpy-float32"),
+        pytest.param(np.float64(0.5), id="numpy-float64"),
+        pytest.param(np.int32(1), id="numpy-int32"),
+        pytest.param(np.int64(1), id="numpy-int64"),
+    ],
+)
+def test_scene_result_accepts_real_numeric_scalar_types(scene_confidence):
+    result = SceneResult(
+        frame_id="ir_air_000001",
+        trace_id="trace-1",
+        scene_label=SceneLabel.AIR,
+        sensor_type=SensorType.IR,
+        scene_confidence=scene_confidence,
+        model_version="scene-v1",
+    )
+
+    assert result.scene_confidence == scene_confidence
+
+
+@pytest.mark.parametrize(
+    ("scene_confidence", "message"),
+    [
+        pytest.param(float("nan"), "must be finite", id="nan"),
+        pytest.param(float("inf"), "must be finite", id="positive-infinity"),
+        pytest.param(float("-inf"), "must be finite", id="negative-infinity"),
+        pytest.param(-0.1, "must be >= 0.0", id="below-minimum"),
+        pytest.param(1.1, "must be <= 1.0", id="above-maximum"),
+        pytest.param(10**1000, "must be <= 1.0", id="huge-int-above-maximum"),
+    ],
+)
+def test_scene_result_preserves_finite_and_range_errors(scene_confidence, message):
+    with pytest.raises(ContractError, match=f"scene_confidence {message}"):
+        SceneResult(
+            frame_id="ir_air_000001",
+            trace_id="trace-1",
+            scene_label=SceneLabel.AIR,
+            sensor_type=SensorType.IR,
+            scene_confidence=scene_confidence,
+            model_version="scene-v1",
         )
 
 
@@ -272,6 +346,21 @@ def test_deployment_results_separate_timing_and_benchmark():
             model_versions=("det-ir-v1",),
             stage_times_ms={"detection": 20.0},
             total_time_ms=10.0,
+        )
+
+
+def test_deployment_timing_rejects_unrepresentable_stage_time_as_contract_error():
+    with pytest.raises(
+        ContractError,
+        match=r"^stage_times_ms\[inference\] must be finite$",
+    ):
+        DeploymentTimingResult(
+            frame_id="ir_air_000001",
+            trace_id="trace-1",
+            backend="cpu",
+            model_versions=("det-ir-v1",),
+            stage_times_ms={"inference": 10**1000},
+            total_time_ms=0.0,
         )
 
 

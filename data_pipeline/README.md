@@ -28,6 +28,16 @@
 
 当前结论：该模块是仓库中完成度最高的业务模块，代码、schema、`base_split_v1` 和相对路径 manifest 可向同学 3、4、5 交接。成员需持有哈希匹配的受限原始数据并运行 bootstrap；它不负责训练场景、检测或增量模型。
 
+## 严格数据行为
+
+- processed 数据集的输出目录必须不存在或为空，并且不得与输入目录重叠（包括互为父子目录）；工具不会清空调用方已有的非空目录。
+- `base_split_v1` 和 raw 物化采用 `copy + verify`：新文件独立复制，已存在文件必须通过 SHA256 核对，禁止 hardlink，避免修改生成数据时连带改变受限源数据。
+- 已存在但内容为空的空 label 文件合法，表示零目标样本；missing / malformed label 会失败，不能把缺失或损坏标签静默当成空样本。
+- CLAHE 必须安装 OpenCV；依赖缺失或处理失败会给出明确错误，无静默 fallback，也不会改用另一种均衡化算法冒充 CLAHE。
+- `docs/base_split_manifest.csv` 以及可移植下游 `split_manifest.csv`、`scene_manifest.csv`、`incremental_split_manifest.csv` 使用相对路径，并以各自 manifest 文件所在目录为解析基准。
+- `artifacts/data_manifest.csv` 是本地只读审计产物，为核对受限数据身份而保留受限原始数据绝对路径；它不得提交或共享，不属于可移植下游 manifest。
+- audit 中的 unknown sensor/scene 是 fatal 问题；未知传感器或场景元数据不能进入正式划分和训练。
+
 ## MVP/reference 边界
 
 - `dataset.py`、IR/SAR 参数预设和数据类工具已经是正式数据工程 v1，不属于等待正式模型后删除的 MVP 代码。

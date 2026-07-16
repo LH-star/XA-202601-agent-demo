@@ -64,15 +64,12 @@ class V1Pipeline:
 
     @staticmethod
     def _assert_preprocess_identity(original: ImageInput, processed: ImageInput) -> None:
-        before = original.meta
-        after = processed.meta
-        if (
-            after.frame_id != before.frame_id
-            or after.sensor_type != before.sensor_type
-            or after.image_path != before.image_path
-            or after.split != before.split
-        ):
+        if processed.meta != original.meta:
             raise ContractError("preprocessor must preserve FrameMeta identity")
+
+    @staticmethod
+    def _merge_warnings(*groups: tuple[str, ...]) -> tuple[str, ...]:
+        return tuple(dict.fromkeys(code for group in groups for code in group))
 
     def _resolve_detector(self, requested_detector_id: str) -> tuple[Detector, bool, str | None, str | None]:
         """Resolve explicitly; only the pipeline decides and records fallback."""
@@ -187,7 +184,6 @@ class V1Pipeline:
                 )
             )
         )
-        warnings = (warning,) if warning is not None else ()
         timing = DeploymentTimingResult(
             frame_id=item.meta.frame_id,
             trace_id=trace,
@@ -195,6 +191,16 @@ class V1Pipeline:
             model_versions=model_versions,
             stage_times_ms=stage_times_ms,
             total_time_ms=total_time_ms,
+        )
+        pipeline_warnings = (warning,) if warning is not None else ()
+        warnings = self._merge_warnings(
+            scene.warnings,
+            quality.warnings,
+            strategy.warnings,
+            detections.warnings,
+            selection.warnings,
+            timing.warnings,
+            pipeline_warnings,
         )
         return PipelineResult(
             trace_id=trace,

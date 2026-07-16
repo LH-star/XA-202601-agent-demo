@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 
+import numpy as np
 import pytest
 from jsonschema import Draft202012Validator, ValidationError
 from referencing import Registry, Resource
@@ -120,6 +121,33 @@ def test_all_contract_samples_validate_against_their_schemas():
     }
     for name, value in samples.items():
         validate(name, to_dict(value))
+
+
+@pytest.mark.parametrize(
+    "scene_confidence",
+    [
+        pytest.param(np.float32(0.5), id="float32"),
+        pytest.param(np.longdouble(0.5), id="longdouble"),
+    ],
+)
+def test_numpy_float_contract_value_serializes_as_a_schema_valid_json_number(scene_confidence):
+    scene = SceneResult(
+        "ir_air_000001",
+        "trace-1",
+        SceneLabel.AIR,
+        SensorType.IR,
+        scene_confidence,
+        "scene-v1",
+    )
+
+    payload = to_dict(scene)
+    serialized = json.dumps(payload, allow_nan=False)
+    decoded = json.loads(serialized)
+
+    assert isinstance(payload["scene_confidence"], float)
+    assert not isinstance(payload["scene_confidence"], np.generic)
+    assert decoded["scene_confidence"] == pytest.approx(0.5)
+    validate("scene_result.schema.json", payload)
 
 
 def test_schema_validation_rejects_missing_trace_bad_box_duplicate_warning_and_unknown_field():

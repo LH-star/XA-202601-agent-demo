@@ -2,6 +2,10 @@ import json
 import re
 from pathlib import Path
 
+from PIL import Image
+
+from common.contracts import PipelineResult
+
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCUMENTS = [
@@ -335,3 +339,141 @@ def test_contract_docs_distinguish_defined_interfaces_from_real_implementations(
     missing_terms = [term for term in required_terms if term not in content]
     assert not missing_terms, f"docs/module_contracts.md missing: {missing_terms}"
     assert "PR3 增加配置、模型注册、CPU backend、CI 与自动门禁" not in content
+
+
+def test_call_examples_execute_real_v1_pipeline_api(tmp_path: Path, capsys):
+    content = (ROOT / "docs/call_examples.md").read_text(encoding="utf-8")
+    required = [
+        "load_v1_image_input",
+        "build_v1_demo_pipeline",
+        ".run(item",
+        "PipelineResult",
+        "参考基线",
+    ]
+    forbidden = [
+        "scene_model.predict",
+        "decision_model.select_strategy",
+        "detector.predict",
+    ]
+
+    missing = [term for term in required if term not in content]
+    present_forbidden = [term for term in forbidden if term in content]
+    assert not missing, f"docs/call_examples.md missing: {missing}"
+    assert not present_forbidden, f"docs/call_examples.md obsolete APIs: {present_forbidden}"
+
+    matching_blocks = [
+        block
+        for block in re.findall(r"```python\s*(.*?)```", content, flags=re.DOTALL)
+        if "build_v1_demo_pipeline" in block
+    ]
+    assert len(matching_blocks) == 1
+    block = matching_blocks[0]
+    image_call = re.search(r"load_v1_image_input\((?P<argument>[^\n]+)\)", block)
+    assert image_call is not None
+
+    image_path = tmp_path / "ir_r1_base_air_000001.png"
+    Image.new("L", (32, 32), color=0).save(image_path)
+    executable = (
+        block[: image_call.start("argument")]
+        + repr(str(image_path))
+        + block[image_call.end("argument") :]
+    )
+    namespace: dict[str, object] = {}
+    exec(compile(executable, "docs/call_examples.md", "exec"), namespace)
+
+    result = namespace["result"]
+    assert isinstance(result, PipelineResult)
+    assert result.trace_id == "local-example"
+    assert result.scene.scene_label.value == "air"
+    assert result.requested_detector_id == "det_ir"
+    assert result.resolved_detector_id == "det_ir"
+    assert result.detections.boxes == ()
+
+    output = capsys.readouterr().out.splitlines()
+    assert output[:3] == ["air", "det_ir det_ir", "()"]
+    assert len(output) == 4
+    assert "reference_detector" in output[3]
+
+
+def test_data_docs_describe_hardened_materialization_and_validation_rules():
+    required = {
+        "data_pipeline/README.md": [
+            "不存在或为空",
+            "不得与输入目录重叠",
+            "copy + verify",
+            "禁止 hardlink",
+            "空 label 文件合法",
+            "missing / malformed label",
+            "CLAHE 必须安装 OpenCV",
+            "无静默 fallback",
+            "相对路径",
+            "unknown sensor/scene",
+            "fatal",
+        ],
+        "docs/manifest_schema.md": [
+            "空 label 文件合法",
+            "missing / malformed label",
+            "unknown sensor/scene",
+            "fatal",
+        ],
+        "docs/call_examples.md": [
+            "输出目录必须不存在或为空",
+            "不得与源数据集重叠",
+        ],
+    }
+
+    for name, terms in required.items():
+        content = (ROOT / name).read_text(encoding="utf-8")
+        missing = [term for term in terms if term not in content]
+        assert not missing, f"{name} missing hardened rules: {missing}"
+
+    manifest_docs = [
+        "data_pipeline/README.md",
+        "docs/manifest_schema.md",
+        "docs/call_examples.md",
+    ]
+    portable_terms = [
+        "base_split_manifest.csv",
+        "split_manifest.csv",
+        "scene_manifest.csv",
+        "incremental_split_manifest.csv",
+        "相对路径",
+    ]
+    local_audit_terms = [
+        "`artifacts/data_manifest.csv`",
+        "本地只读审计产物",
+        "受限原始数据绝对路径",
+        "不得提交或共享",
+        "不属于可移植下游 manifest",
+    ]
+    overbroad_claims = [
+        "生成的 manifest 使用相对路径",
+        "生成的 manifest 必须写相对路径",
+        "所有 manifest 使用相对路径",
+    ]
+
+    for name in manifest_docs:
+        content = (ROOT / name).read_text(encoding="utf-8")
+        missing = [
+            term for term in [*portable_terms, *local_audit_terms] if term not in content
+        ]
+        broad = [term for term in overbroad_claims if term in content]
+        assert not missing, f"{name} missing manifest scope rules: {missing}"
+        assert not broad, f"{name} overgeneralizes manifest paths: {broad}"
+
+
+def test_resource_docs_distinguish_draft_templates_from_formal_model_handoffs():
+    for name in ["README.md", "docs/model_integration_guide.md"]:
+        content = (ROOT / name).read_text(encoding="utf-8")
+        required = [
+            "`version`",
+            "`reproduce_command`",
+            "显式 `model_version`",
+            "草案模板",
+            "草案阶段",
+            "真实可访问路径",
+            "模型专用复现命令",
+            "`sha256`",
+        ]
+        missing = [term for term in required if term not in content]
+        assert not missing, f"{name} missing model handoff rules: {missing}"

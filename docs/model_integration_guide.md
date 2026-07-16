@@ -17,7 +17,8 @@ from pipeline.model_registry import load_model_registry
 
 registry = load_model_registry("configs/model_registry.yaml")
 det_ir = registry.get("det_ir_v1")
-print(det_ir.artifact_path, det_ir.backend, det_ir.dataset_version)
+print(det_ir.version, det_ir.artifact_path, det_ir.backend)
+print(det_ir.dataset_version, det_ir.reproduce_command)
 ```
 
 ## 岗位接入表
@@ -102,6 +103,7 @@ Git 只提交配置、校验值和指标，不提交大权重。
 | 字段 | 含义 |
 | --- | --- |
 | `model_id` | 稳定的小写 snake_case 资源 ID |
+| `version` | 必填的非空模型版本；不得使用含义漂移的 `latest` |
 | `owner` | 负责人，如 `student_4` |
 | `module` | `scene / quality / decision / detection / incremental / deployment` |
 | `backend` | `pytorch / onnxruntime / ascend_om` 等实际后端 |
@@ -109,15 +111,30 @@ Git 只提交配置、校验值和指标，不提交大权重。
 | `sha256` | 权重确定后填写的 64 位小写摘要 |
 | `input_size` | `[width, height]`；无固定尺寸时省略 |
 | `dataset_version` | 训练使用的数据和 split 版本 |
+| `reproduce_command` | 必填的非空训练、评估或导出命令 |
 | `config_path` | 可提交的训练或导出配置 |
 | `metrics_path` | 可提交的 JSON/CSV 指标文件 |
 
-权重通过团队约定的共享存储交付后，每位成员放到登记路径并核对 SHA256。清单不得记录某个人电脑的绝对路径。
+仓库中的 `configs/model_registry.example.yaml` 是**草案模板**，不是已经交付的真实模型清单。草案里的 `artifact_path`、`config_path`、`metrics_path`、样例输入路径和整条 `reproduce_command` 可能仍是占位内容；相应文件、权重和指标不保证存在。`sha256` 只可在权重尚未定稿的草案阶段省略。
+
+正式集成时，负责人必须把占位内容替换为团队成员可取得的真实可访问路径、能够在已声明环境中实际执行的模型专用复现命令、确定的 `version` 与 64 位小写 `sha256`，再核对配置和指标。清单不得记录某个人电脑的绝对路径，也不得把参考 Pipeline 命令冒充模型训练或导出命令。
+
+使用公共 `detection.yolo_backend.YoloDetector` 时必须传入显式 `model_version`，通常使用已校验 registry 条目的 `version`；禁止从 `model.pt` 或 `best.pt` 的 stem 推断：
+
+```python
+from detection.yolo_backend import YoloDetector
+
+detector = YoloDetector(
+    det_ir.artifact_path,
+    model_version=det_ir.version,
+    detector_id="det_ir",
+)
+```
 
 ## PR 验收
 
 - 实现对象通过对应 Protocol 的接口测试。
 - 返回值可由 `common.serialization.dumps_json()` 输出为标准 JSON，底层必须使用 `allow_nan=False`。
-- 模型资源已登记，路径、数据版本、配置、指标和 SHA256 可追踪。
+- 模型资源已登记，真实路径、`version`、`reproduce_command`、数据版本、配置、指标和 SHA256 可追踪。
 - 集成测试至少覆盖正常调用、空结果和可恢复后端失败。
 - 正式模型替换参考 baseline 后，README 的“当前状态”与指标同步更新。

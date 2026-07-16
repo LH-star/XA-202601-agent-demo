@@ -5,13 +5,22 @@ from __future__ import annotations
 import argparse
 import csv
 import hashlib
+import io
 import json
+import sys
+import tempfile
 from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Sequence
 
+if __package__ in {None, ""}:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 from PIL import Image, UnidentifiedImageError
+
+from common.errors import AgentError
+from data_pipeline.yolo_labels import YoloLabelError, parse_yolo_label
 
 
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff"}
@@ -92,48 +101,21 @@ def _sha256(path: Path) -> str:
 
 
 def read_yolo_label(label_path: Path, class_count: int | None = None) -> tuple[list[int], list[AuditIssue]]:
-    issues: list[AuditIssue] = []
-    class_ids: list[int] = []
-    if not label_path.is_file():
-        issues.append(AuditIssue("missing_label", str(label_path), "label file does not exist"))
-        return class_ids, issues
-
-    lines = label_path.read_text(encoding="utf-8-sig").splitlines()
-    non_empty_lines = [line for line in lines if line.strip()]
-    if not non_empty_lines:
-        issues.append(AuditIssue("empty_label", label_path.name, "label file has no boxes", fatal=False))
-        return class_ids, issues
-
-    for line_number, line in enumerate(lines, 1):
-        if not line.strip():
-            continue
-        fields = line.split()
-        if len(fields) != 5:
-            issues.append(AuditIssue("invalid_columns", label_path.name, f"line {line_number}: expected 5 columns"))
-            continue
-        try:
-            class_id = int(fields[0])
-            values = [float(value) for value in fields[1:]]
-        except ValueError:
-            issues.append(AuditIssue("invalid_number", label_path.name, f"line {line_number}: non-numeric value"))
-            continue
-        if class_count is not None and not 0 <= class_id < class_count:
-            issues.append(AuditIssue("invalid_class_id", label_path.name, f"line {line_number}: {class_id}"))
-            continue
-        x, y, width, height = values
-        eps = 1e-6
-        fields_in_range = -eps <= x <= 1 + eps and -eps <= y <= 1 + eps and 0 < width <= 1 + eps and 0 < height <= 1 + eps
-        edges_in_range = (
-            -eps <= x - width / 2
-            and x + width / 2 <= 1 + eps
-            and -eps <= y - height / 2
-            and y + height / 2 <= 1 + eps
-        )
-        if not (fields_in_range and edges_in_range):
-            issues.append(AuditIssue("invalid_box", label_path.name, f"line {line_number}: {values}"))
-            continue
-        class_ids.append(class_id)
-    return class_ids, issues
+    try:
+        boxes = parse_yolo_label(label_path, class_count)
+    except YoloLabelError as exc:
+        if exc.line_number is not None:
+            return [], [
+                AuditIssue(
+                    exc.code,
+                    exc.path.name,
+                    f"line {exc.line_number}: {exc.detail}",
+                )
+            ]
+        return [], [AuditIssue(exc.code, str(exc.path), exc.detail)]
+    if not boxes:
+        return [], [AuditIssue("empty_label", label_path.name, "label file has no boxes", fatal=False)]
+    return [box.class_id for box in boxes], []
 
 
 def audit_dataset(root: str | Path) -> AuditReport:
@@ -157,12 +139,50 @@ def audit_dataset(root: str | Path) -> AuditReport:
     labels = sorted(path for path in dataset_root.glob("*.txt") if path.name.lower() != "classes.txt")
     report.image_count = len(images)
     report.label_count = len(labels)
-    image_stems = {path.stem for path in images}
-    label_stems = {path.stem for path in labels}
+    images_by_stem: dict[str, list[Path]] = defaultdict(list)
+    labels_by_stem: dict[str, list[Path]] = defaultdict(list)
+    for path in images:
+        images_by_stem[path.stem.casefold()].append(path)
+    for path in labels:
+        labels_by_stem[path.stem.casefold()].append(path)
+    for paths in images_by_stem.values():
+        if len(paths) > 1:
+            report.issues.append(AuditIssue(
+                "duplicate_image_stem",
+                paths[0].stem,
+                f"multiple images share one stem identity: {[path.name for path in paths]}",
+            ))
+    for paths in labels_by_stem.values():
+        if len(paths) > 1:
+            report.issues.append(AuditIssue(
+                "duplicate_label_stem",
+                paths[0].stem,
+                f"multiple labels share one stem identity: {[path.name for path in paths]}",
+            ))
+    for stem_identity in sorted(set(images_by_stem) & set(labels_by_stem)):
+        image_paths = images_by_stem[stem_identity]
+        label_paths = labels_by_stem[stem_identity]
+        if (
+            len(image_paths) == 1
+            and len(label_paths) == 1
+            and image_paths[0].stem != label_paths[0].stem
+        ):
+            report.issues.append(AuditIssue(
+                "case_mismatched_label",
+                image_paths[0].name,
+                f"image stem {image_paths[0].stem!r} does not exactly match "
+                f"label stem {label_paths[0].stem!r}",
+            ))
+    image_stems = set(images_by_stem)
+    label_stems = set(labels_by_stem)
     for stem in sorted(image_stems - label_stems):
-        report.issues.append(AuditIssue("missing_label", stem, "image has no same-stem TXT label"))
+        report.issues.append(AuditIssue(
+            "missing_label", images_by_stem[stem][0].stem, "image has no same-stem TXT label"
+        ))
     for stem in sorted(label_stems - image_stems):
-        report.issues.append(AuditIssue("orphan_label", stem, "label has no same-stem image"))
+        report.issues.append(AuditIssue(
+            "orphan_label", labels_by_stem[stem][0].stem, "label has no same-stem image"
+        ))
 
     sizes: Counter[str] = Counter()
     sensors: Counter[str] = Counter()
@@ -170,6 +190,14 @@ def audit_dataset(root: str | Path) -> AuditReport:
     hashes: dict[str, list[str]] = defaultdict(list)
     for image_path in images:
         sensor, scene = _parse_name(image_path.stem)
+        if sensor == "unknown":
+            report.issues.append(
+                AuditIssue("unknown_sensor", image_path.name, "filename does not identify IR or SAR")
+            )
+        if scene == "unknown":
+            report.issues.append(
+                AuditIssue("unknown_scene", image_path.name, "filename does not identify supported scene")
+            )
         sensors[sensor] += 1
         scenes[scene] += 1
         width = 0
@@ -184,7 +212,12 @@ def audit_dataset(root: str | Path) -> AuditReport:
             report.issues.append(AuditIssue("invalid_image", image_path.name, str(exc)))
         digest = _sha256(image_path)
         hashes[digest].append(image_path.name)
-        label_path = dataset_root / f"{image_path.stem}.txt"
+        matching_labels = labels_by_stem.get(image_path.stem.casefold(), [])
+        label_path = (
+            matching_labels[0]
+            if len(matching_labels) == 1
+            else dataset_root / f"{image_path.stem}.txt"
+        )
         class_ids, label_issues = read_yolo_label(label_path, report.class_count) if label_path.is_file() else ([], [])
         report.issues.extend(label_issues)
         report.manifest_rows.append(ManifestRow(
@@ -215,6 +248,27 @@ def audit_dataset(root: str | Path) -> AuditReport:
     return report
 
 
+def _atomic_write_text(destination: Path, content: str, newline: str | None = None) -> None:
+    temporary: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            newline=newline,
+            dir=destination.parent,
+            prefix=f".{destination.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            temporary = Path(handle.name)
+            handle.write(content)
+        temporary.replace(destination)
+        temporary = None
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
 def write_audit_outputs(report: AuditReport, manifest_path: str | Path, report_path: str | Path) -> None:
     manifest_output = Path(manifest_path)
     report_output = Path(report_path)
@@ -233,11 +287,11 @@ def write_audit_outputs(report: AuditReport, manifest_path: str | Path, report_p
         "has_label",
         "num_boxes",
     ]
-    with manifest_output.open("w", newline="", encoding="utf-8") as handle:
-        writer = csv.DictWriter(handle, fieldnames=fieldnames)
-        writer.writeheader()
-        for row in report.manifest_rows:
-            writer.writerow(asdict(row))
+    manifest_buffer = io.StringIO(newline="")
+    writer = csv.DictWriter(manifest_buffer, fieldnames=fieldnames)
+    writer.writeheader()
+    for row in report.manifest_rows:
+        writer.writerow(asdict(row))
 
     issue_counts = Counter(issue.code for issue in report.issues)
     lines = [
@@ -270,7 +324,8 @@ def write_audit_outputs(report: AuditReport, manifest_path: str | Path, report_p
     else:
         lines.append("- none")
     lines.append("")
-    report_output.write_text("\n".join(lines), encoding="utf-8")
+    _atomic_write_text(manifest_output, manifest_buffer.getvalue(), newline="")
+    _atomic_write_text(report_output, "\n".join(lines))
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -279,12 +334,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--manifest", type=Path, default=Path("artifacts") / "data_manifest.csv")
     parser.add_argument("--report", type=Path, default=Path("docs") / "label_check_report.md")
     args = parser.parse_args(argv)
-    report = audit_dataset(args.root)
-    write_audit_outputs(report, args.manifest, args.report)
-    summary = report.to_dict()
-    summary.pop("manifest_rows", None)
-    print(json.dumps(summary, ensure_ascii=False, indent=2))
-    return 0 if report.valid else 2
+    try:
+        report = audit_dataset(args.root)
+        write_audit_outputs(report, args.manifest, args.report)
+        summary = report.to_dict()
+        summary.pop("manifest_rows", None)
+        print(json.dumps(summary, ensure_ascii=False, indent=2))
+        return 0 if report.valid else 2
+    except (AgentError, OSError, ValueError) as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False, allow_nan=False))
+        return 2
 
 
 if __name__ == "__main__":
