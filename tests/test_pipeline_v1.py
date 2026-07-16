@@ -4,6 +4,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+import pipeline.v1_controller as v1_controller
 from common.contracts_v1 import (
     DetectionRequest,
     DetectionResult,
@@ -55,17 +56,27 @@ class RecordingPreprocessor:
 
 
 class RecordingSceneAnalyzer:
-    def __init__(self, calls: list[str]) -> None:
+    def __init__(self, calls: list[str], warnings: tuple[str, ...] = ()) -> None:
         self.calls = calls
+        self.warnings = warnings
 
     def analyze(self, item: ImageInput, trace_id: str) -> SceneResult:
         self.calls.append("scene")
-        return SceneResult(item.meta.frame_id, trace_id, SceneLabel.AIR, SensorType.IR, 0.9, "scene-test-v1")
+        return SceneResult(
+            item.meta.frame_id,
+            trace_id,
+            SceneLabel.AIR,
+            SensorType.IR,
+            0.9,
+            "scene-test-v1",
+            self.warnings,
+        )
 
 
 class RecordingQualityEstimator:
-    def __init__(self, calls: list[str]) -> None:
+    def __init__(self, calls: list[str], warnings: tuple[str, ...] = ()) -> None:
         self.calls = calls
+        self.warnings = warnings
 
     def assess(self, item: ImageInput, trace_id: str) -> QualityResult:
         self.calls.append("quality")
@@ -78,12 +89,14 @@ class RecordingQualityEstimator:
             0.7,
             QualityLevel.HIGH,
             "quality-test-v1",
+            self.warnings,
         )
 
 
 class RecordingDecisionEngine:
-    def __init__(self, calls: list[str]) -> None:
+    def __init__(self, calls: list[str], warnings: tuple[str, ...] = ()) -> None:
         self.calls = calls
+        self.warnings = warnings
 
     def plan(self, scene: SceneResult, quality: QualityResult) -> StrategyResult:
         self.calls.append("decision")
@@ -98,14 +111,16 @@ class RecordingDecisionEngine:
             "none",
             False,
             "decision-test-v1",
+            self.warnings,
         )
 
 
 class RecordingDetector:
     detector_id = "det_ir"
 
-    def __init__(self, calls: list[str]) -> None:
+    def __init__(self, calls: list[str], warnings: tuple[str, ...] = ()) -> None:
         self.calls = calls
+        self.warnings = warnings
 
     def detect(self, item: ImageInput, request: DetectionRequest) -> DetectionResult:
         self.calls.append("detector")
@@ -119,6 +134,7 @@ class RecordingDetector:
             "xyxy_pixels",
             "det-ir-test-v1",
             1.0,
+            self.warnings,
         )
 
 
@@ -134,8 +150,9 @@ class RecordingRouter:
 
 
 class RecordingSelector:
-    def __init__(self, calls: list[str]) -> None:
+    def __init__(self, calls: list[str], warnings: tuple[str, ...] = ()) -> None:
         self.calls = calls
+        self.warnings = warnings
 
     def select(self, item: ImageInput, detections: DetectionResult) -> IncrementalSelectionResult:
         self.calls.append("incremental")
@@ -146,20 +163,29 @@ class RecordingSelector:
             "not_selected",
             0.1,
             "selector-test-v1",
+            self.warnings,
         )
 
 
-def make_recording_pipeline(preprocessor: Preprocessor | None = None) -> tuple[V1Pipeline, list[str]]:
+def make_recording_pipeline(
+    preprocessor: Preprocessor | None = None,
+    *,
+    scene_warnings: tuple[str, ...] = (),
+    quality_warnings: tuple[str, ...] = (),
+    strategy_warnings: tuple[str, ...] = (),
+    detection_warnings: tuple[str, ...] = (),
+    selection_warnings: tuple[str, ...] = (),
+) -> tuple[V1Pipeline, list[str]]:
     calls: list[str] = []
-    detector = RecordingDetector(calls)
+    detector = RecordingDetector(calls, detection_warnings)
     return (
         V1Pipeline(
             preprocessor=preprocessor or RecordingPreprocessor(calls),
-            scene_analyzer=RecordingSceneAnalyzer(calls),
-            quality_estimator=RecordingQualityEstimator(calls),
-            decision_engine=RecordingDecisionEngine(calls),
+            scene_analyzer=RecordingSceneAnalyzer(calls, scene_warnings),
+            quality_estimator=RecordingQualityEstimator(calls, quality_warnings),
+            decision_engine=RecordingDecisionEngine(calls, strategy_warnings),
             detector_router=RecordingRouter(calls, detector),
-            incremental_selector=RecordingSelector(calls),
+            incremental_selector=RecordingSelector(calls, selection_warnings),
             backend="cpu",
         ),
         calls,
@@ -191,11 +217,64 @@ def test_v1_pipeline_runs_contract_chain_and_returns_standard_json():
     assert '"trace_id": "trace-v1"' in payload
 
 
+def test_v1_pipeline_aggregates_nested_warnings_in_stage_order(monkeypatch: pytest.MonkeyPatch):
+    pipeline, _ = make_recording_pipeline(
+        scene_warnings=("scene_warning", "shared_warning"),
+        quality_warnings=("quality_warning", "shared_warning"),
+        strategy_warnings=("strategy_warning",),
+        detection_warnings=("detection_warning", "shared_warning"),
+        selection_warnings=("selection_warning",),
+    )
+    timing_result_type = v1_controller.DeploymentTimingResult
+
+    def recording_timing_result(**values: object):
+        return timing_result_type(**values, warnings=("timing_warning", "shared_warning"))
+
+    monkeypatch.setattr(v1_controller, "DeploymentTimingResult", recording_timing_result)
+
+    result = pipeline.run(make_item(), trace_id="trace-v1")
+
+    assert result.fallback_used is False
+    assert result.warnings == (
+        "scene_warning",
+        "shared_warning",
+        "quality_warning",
+        "strategy_warning",
+        "detection_warning",
+        "selection_warning",
+        "timing_warning",
+    )
+
+
+def test_v1_pipeline_reference_demo_aggregates_unknown_input_warnings():
+    meta = replace(
+        make_item().meta,
+        sensor_type=SensorType.UNKNOWN,
+        scene_label=SceneLabel.UNKNOWN,
+        image_path=Path("mystery.png"),
+    )
+    item = ImageInput(meta, np.zeros((512, 640), dtype=np.uint8))
+
+    result = build_v1_demo_pipeline(class_count=4).run(item, trace_id="trace-warnings")
+
+    assert result.warnings == (
+        "unknown_scene",
+        "quality_baseline",
+        "reference_detector",
+        "incremental_selection_only",
+    )
+
+
+def test_v1_pipeline_warning_merge_returns_empty_tuple_for_empty_groups():
+    assert V1Pipeline._merge_warnings((), (), ()) == ()
+
+
 class BaselineDetector:
     detector_id = "baseline"
 
-    def __init__(self, calls: list[str]) -> None:
+    def __init__(self, calls: list[str], warnings: tuple[str, ...] = ()) -> None:
         self.calls = calls
+        self.warnings = warnings
 
     def detect(self, item: ImageInput, request: DetectionRequest) -> DetectionResult:
         self.calls.append("baseline_detector")
@@ -208,6 +287,7 @@ class BaselineDetector:
             "xyxy_pixels",
             "baseline-test-v1",
             1.0,
+            self.warnings,
         )
 
 
@@ -254,6 +334,67 @@ def test_v1_pipeline_records_router_fallback_result():
         "baseline_detector",
         "incremental",
     ]
+
+
+class FailingRequestedDetector:
+    detector_id = "det_ir"
+
+    def __init__(self, calls: list[str]) -> None:
+        self.calls = calls
+
+    def detect(self, item: ImageInput, request: DetectionRequest) -> DetectionResult:
+        self.calls.append("failing_detector")
+        raise BackendUnavailable("det_ir failed")
+
+
+class DetectFallbackRouter:
+    def __init__(
+        self,
+        calls: list[str],
+        requested: FailingRequestedDetector,
+        baseline: BaselineDetector,
+    ) -> None:
+        self.calls = calls
+        self.requested = requested
+        self.baseline = baseline
+
+    def resolve(self, detector_id: str) -> FailingRequestedDetector | BaselineDetector:
+        self.calls.append(f"router:{detector_id}")
+        if detector_id == "det_ir":
+            return self.requested
+        assert detector_id == "baseline"
+        return self.baseline
+
+
+def test_v1_pipeline_appends_detector_fallback_warning_after_nested_warnings():
+    calls: list[str] = []
+    pipeline = V1Pipeline(
+        preprocessor=RecordingPreprocessor(calls),
+        scene_analyzer=RecordingSceneAnalyzer(calls, ("scene_warning", "shared_warning")),
+        quality_estimator=RecordingQualityEstimator(calls, ("quality_warning", "shared_warning")),
+        decision_engine=RecordingDecisionEngine(calls, ("strategy_warning",)),
+        detector_router=DetectFallbackRouter(
+            calls,
+            FailingRequestedDetector(calls),
+            BaselineDetector(calls, ("detection_warning", "shared_warning")),
+        ),
+        incremental_selector=RecordingSelector(calls, ("selection_warning",)),
+        default_detector_id="baseline",
+    )
+
+    result = pipeline.run(make_item(), trace_id="trace-fallback")
+
+    assert result.fallback_reason == "requested_detector_failed"
+    assert result.warnings == (
+        "scene_warning",
+        "shared_warning",
+        "quality_warning",
+        "strategy_warning",
+        "detection_warning",
+        "selection_warning",
+        "detector_fallback_used",
+    )
+    assert result.warnings.count("shared_warning") == 1
 
 
 class MetaReplacingPreprocessor:
