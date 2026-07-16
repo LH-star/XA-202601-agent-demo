@@ -64,14 +64,7 @@ class V1Pipeline:
 
     @staticmethod
     def _assert_preprocess_identity(original: ImageInput, processed: ImageInput) -> None:
-        before = original.meta
-        after = processed.meta
-        if (
-            after.frame_id != before.frame_id
-            or after.sensor_type != before.sensor_type
-            or after.image_path != before.image_path
-            or after.split != before.split
-        ):
+        if processed.meta != original.meta:
             raise ContractError("preprocessor must preserve FrameMeta identity")
 
     def _resolve_detector(self, requested_detector_id: str) -> tuple[Detector, bool, str | None, str | None]:

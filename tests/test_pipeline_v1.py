@@ -1,3 +1,4 @@
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -19,6 +20,7 @@ from common.contracts_v1 import (
 )
 from common.errors import BackendUnavailable
 from common.errors import ContractError
+from common.interfaces import Preprocessor
 from common.serialization import dumps_json
 from pipeline.v1_controller import V1Pipeline
 from pipeline.controller import build_v1_demo_pipeline, load_v1_image_input
@@ -147,18 +149,25 @@ class RecordingSelector:
         )
 
 
-def test_v1_pipeline_runs_contract_chain_and_returns_standard_json():
+def make_recording_pipeline(preprocessor: Preprocessor | None = None) -> tuple[V1Pipeline, list[str]]:
     calls: list[str] = []
     detector = RecordingDetector(calls)
-    pipeline = V1Pipeline(
-        preprocessor=RecordingPreprocessor(calls),
-        scene_analyzer=RecordingSceneAnalyzer(calls),
-        quality_estimator=RecordingQualityEstimator(calls),
-        decision_engine=RecordingDecisionEngine(calls),
-        detector_router=RecordingRouter(calls, detector),
-        incremental_selector=RecordingSelector(calls),
-        backend="cpu",
+    return (
+        V1Pipeline(
+            preprocessor=preprocessor or RecordingPreprocessor(calls),
+            scene_analyzer=RecordingSceneAnalyzer(calls),
+            quality_estimator=RecordingQualityEstimator(calls),
+            decision_engine=RecordingDecisionEngine(calls),
+            detector_router=RecordingRouter(calls, detector),
+            incremental_selector=RecordingSelector(calls),
+            backend="cpu",
+        ),
+        calls,
     )
+
+
+def test_v1_pipeline_runs_contract_chain_and_returns_standard_json():
+    pipeline, calls = make_recording_pipeline()
 
     result = pipeline.run(make_item(), trace_id="trace-v1")
 
@@ -247,37 +256,44 @@ def test_v1_pipeline_records_router_fallback_result():
     ]
 
 
-class IdentityBreakingPreprocessor:
+class MetaReplacingPreprocessor:
+    def __init__(self, **meta_changes: object) -> None:
+        self.meta_changes = meta_changes
+
     def process(self, item: ImageInput, ops: tuple[str, ...]) -> ImageInput:
-        changed_meta = FrameMeta(
-            frame_id=item.meta.frame_id,
-            image_path=item.meta.image_path,
-            label_path=item.meta.label_path,
-            sensor_type=SensorType.SAR,
-            scene_label=item.meta.scene_label,
-            split=item.meta.split,
-            width=item.meta.width,
-            height=item.meta.height,
-            sha256=item.meta.sha256,
-            process_version=item.meta.process_version,
-        )
-        return ImageInput(changed_meta, item.image)
+        changed_meta = replace(item.meta, **self.meta_changes)
+        changed_image = np.ones_like(item.image)
+        return ImageInput(changed_meta, changed_image)
 
 
-def test_v1_pipeline_rejects_preprocessor_identity_change():
-    calls: list[str] = []
-    detector = RecordingDetector(calls)
-    pipeline = V1Pipeline(
-        preprocessor=IdentityBreakingPreprocessor(),
-        scene_analyzer=RecordingSceneAnalyzer(calls),
-        quality_estimator=RecordingQualityEstimator(calls),
-        decision_engine=RecordingDecisionEngine(calls),
-        detector_router=RecordingRouter(calls, detector),
-        incremental_selector=RecordingSelector(calls),
-    )
+@pytest.mark.parametrize(
+    ("field_name", "replacement"),
+    (
+        ("frame_id", "ir_air_000002"),
+        ("image_path", Path("other.png")),
+        ("label_path", Path("sample.txt")),
+        ("sensor_type", SensorType.SAR),
+        ("scene_label", SceneLabel.SEA),
+        ("split", Split.TRAIN),
+        ("width", 320),
+        ("height", 256),
+        ("sha256", "a" * 64),
+        ("process_version", "normalized-v1"),
+    ),
+)
+def test_v1_pipeline_rejects_preprocessor_metadata_change(field_name: str, replacement: object):
+    pipeline, _ = make_recording_pipeline(MetaReplacingPreprocessor(**{field_name: replacement}))
 
     with pytest.raises(ContractError, match="preserve FrameMeta identity"):
-        pipeline.run(make_item(), trace_id="trace-identity")
+        pipeline.run(make_item(), trace_id="trace-v1")
+
+
+def test_v1_pipeline_accepts_equal_metadata_with_changed_image_pixels():
+    pipeline, calls = make_recording_pipeline(MetaReplacingPreprocessor())
+
+    pipeline.run(make_item(), trace_id="trace-v1")
+
+    assert "detector" in calls
 
 
 def test_reference_v1_factory_runs_on_a_real_image(tmp_path: Path):
