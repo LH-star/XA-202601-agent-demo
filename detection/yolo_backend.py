@@ -9,7 +9,7 @@ from typing import Any
 import numpy as np
 
 from common.contracts import DetectionRequest, DetectionResult, ImageInput
-from common.errors import BackendUnavailable, RecoverableModelError
+from common.errors import BackendUnavailable, ConfigError, RecoverableModelError
 
 
 def _to_numpy(value: Any, dtype: np.dtype) -> np.ndarray:
@@ -27,11 +27,15 @@ class YoloDetector:
         self,
         weights: str | Path,
         *,
+        model_version: str,
         detector_id: str = "yolo",
         device: str = "cpu",
         model: Any | None = None,
     ) -> None:
+        if not isinstance(model_version, str) or not model_version.strip():
+            raise ConfigError("model_version must be a non-empty string")
         self.weights = Path(weights)
+        self.model_version = model_version.strip()
         self.detector_id = detector_id
         self.device = device
         if model is not None:
@@ -82,6 +86,6 @@ class YoloDetector:
             scores=scores,
             labels=labels,
             coordinate_format="xyxy_pixels",
-            model_version=self.weights.stem or "yolo",
+            model_version=self.model_version,
             inference_time_ms=(perf_counter() - started) * 1000.0,
         )
