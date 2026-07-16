@@ -349,6 +349,21 @@ def test_deployment_results_separate_timing_and_benchmark():
         )
 
 
+def test_deployment_timing_rejects_unrepresentable_stage_time_as_contract_error():
+    with pytest.raises(
+        ContractError,
+        match=r"^stage_times_ms\[inference\] must be finite$",
+    ):
+        DeploymentTimingResult(
+            frame_id="ir_air_000001",
+            trace_id="trace-1",
+            backend="cpu",
+            model_versions=("det-ir-v1",),
+            stage_times_ms={"inference": 10**1000},
+            total_time_ms=0.0,
+        )
+
+
 def test_pipeline_result_records_requested_resolved_and_fallback_route():
     result = PipelineResult(
         trace_id="trace-1",
