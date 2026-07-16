@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DOCUMENTS = [
     "README.md",
     "common/README.md",
+    "tools/README.md",
     ".github/pull_request_template.md",
     "docs/team_collaboration.md",
     "docs/module_contracts.md",
@@ -259,6 +260,176 @@ def test_common_readme_documents_hardened_contract_migration():
         misleading_terms = [term for term in terms if term in sections[heading]]
         assert not misleading_terms, (
             f"common/README.md section '## {heading}' contains misleading terms: "
+            f"{misleading_terms}"
+        )
+
+
+def test_tools_readme_documents_public_cli_and_transaction_workflows():
+    content = (ROOT / "tools/README.md").read_text(encoding="utf-8")
+    required_terms_by_section = {
+        "当前状态": [
+            "数据审计",
+            "数据集生成",
+            "manifest",
+            "reference Pipeline",
+            "Demo",
+            "不等于正式模型已训练或部署",
+        ],
+        "两种调用方式": [
+            "audit_dataset",
+            "bootstrap_local_data",
+            "build_incremental_manifest",
+            "build_scene_manifest",
+            "make_processed_yolo_dataset",
+            "prepare_yolo_dataset",
+            "run_demo",
+            "run_pipeline_v1",
+            "python -m tools.",
+            "python tools/",
+            "两种调用方式",
+        ],
+        "错误接口": [
+            '"ok": false',
+            "退出码 2",
+            "stdout JSON",
+            "stderr",
+            "无 traceback",
+            "任意 Exception",
+        ],
+        "Raw 与 bootstrap": [
+            "copy + verify",
+            "禁止 hardlink",
+            "SHA256",
+            "source snapshot",
+            "精确文件集合",
+            "目录 identity",
+            "split_manifest.json",
+            "split_manifest.csv",
+            "dataset.yaml",
+            "最后完成标记",
+            "scene_manifest",
+            "incremental_manifest",
+            "成对事务",
+            "回滚",
+            "正常回滚成功",
+            "不留下混合代次",
+            "回滚失败",
+            "备份",
+            "恢复线索",
+            "均不得消费",
+            "人工核对",
+        ],
+        "Processed 数据集": [
+            "不存在或为空",
+            "不与输入重叠",
+            "staging",
+            "图像处理",
+            "标签复制",
+            "hash",
+            "尺寸",
+            "文件集合",
+            "完整校验",
+            "原子发布",
+            "回滚",
+            "隔离路径",
+        ],
+        "负责人需要操作": [
+            "缺失 label 是错误",
+            "空 label 是合法零目标",
+            "不要预放训练文件",
+            "dataset.yaml",
+            "split_manifest.json",
+            "split_manifest.csv",
+            "三份元数据",
+            "stdout JSON",
+            "code 2",
+        ],
+        "验收": [
+            "tests/test_tool_entrypoints.py",
+            "tests/test_dataset_split.py",
+            "tests/test_data_bootstrap.py",
+            "tests/test_data_engineering_manifests.py",
+        ],
+    }
+
+    sections = {
+        heading: _level_two_section(content, heading)
+        for heading in required_terms_by_section
+    }
+    for heading, terms in required_terms_by_section.items():
+        missing_terms = [term for term in terms if term not in sections[heading]]
+        assert not missing_terms, (
+            f"tools/README.md section '## {heading}' missing: {missing_terms}"
+        )
+
+    expected_tool_parameters = {
+        "audit_dataset": ("--manifest", "--report"),
+        "bootstrap_local_data": ("--source",),
+        "build_incremental_manifest": ("--input", "--output"),
+        "build_scene_manifest": ("--input", "--output", "--process-version"),
+        "make_processed_yolo_dataset": ("--input", "--output", "--mode"),
+        "prepare_yolo_dataset": ("--source", "--output", "--split-manifest"),
+        "run_demo": ("--image", "--classes"),
+        "run_pipeline_v1": ("--image", "--output-json"),
+    }
+    table_rows = []
+    for line_number, line in enumerate(
+        sections["两种调用方式"].splitlines(),
+        start=1,
+    ):
+        if not line.startswith("| `"):
+            continue
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        assert len(cells) == 3, (
+            "tools/README.md section '## 两种调用方式' table row "
+            f"{line_number} must have exactly 3 cells: {line}"
+        )
+        table_rows.append((line_number, cells))
+
+    for tool, parameters in expected_tool_parameters.items():
+        matching_rows = [
+            (line_number, cells)
+            for line_number, cells in table_rows
+            if cells[0] == f"`{tool}`"
+        ]
+        assert len(matching_rows) == 1, (
+            "tools/README.md section '## 两种调用方式' requires exactly one "
+            f"table row for {tool}; found {len(matching_rows)} at lines "
+            f"{[line_number for line_number, _ in matching_rows]}"
+        )
+        line_number, cells = matching_rows[0]
+        module_cell, script_cell = cells[1:]
+        assert module_cell.startswith(f"`python -m tools.{tool}"), (
+            f"tools/README.md table row {line_number} module command for {tool} "
+            f"must start with `python -m tools.{tool}`: {module_cell}"
+        )
+        assert script_cell.startswith(f"`python tools/{tool}.py"), (
+            f"tools/README.md table row {line_number} script command for {tool} "
+            f"must start with `python tools/{tool}.py`: {script_cell}"
+        )
+        for parameter in parameters:
+            assert parameter in module_cell, (
+                f"tools/README.md table row {line_number} module command for {tool} "
+                f"missing parameter {parameter}: {module_cell}"
+            )
+            assert parameter in script_cell, (
+                f"tools/README.md table row {line_number} script command for {tool} "
+                f"missing parameter {parameter}: {script_cell}"
+            )
+
+    forbidden_terms_by_section = {
+        "错误接口": ["错误写入 stderr traceback"],
+        "Raw 与 bootstrap": [
+            "允许 hardlink",
+            "第二份发布或已发布结果验证失败时，两份都回滚到原版本，"
+            "不能留下混合代次",
+        ],
+        "Processed 数据集": ["非空输出目录会被直接覆盖"],
+    }
+    for heading, terms in forbidden_terms_by_section.items():
+        misleading_terms = [term for term in terms if term in sections[heading]]
+        assert not misleading_terms, (
+            f"tools/README.md section '## {heading}' contains misleading terms: "
             f"{misleading_terms}"
         )
 
