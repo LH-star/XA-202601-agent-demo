@@ -4,6 +4,10 @@
 
 路径规则：Git 跟踪的 manifest 统一使用相对路径，解析基准是**相对于 manifest 文件所在目录**。`MultiModalManifestDataset` 自动按该规则解析，同时兼容历史绝对路径。Git pull 不包含 `artifacts/` 中的受限图片，成员必须先运行 `tools.bootstrap_local_data`。
 
+## 严格校验与路径语义
+
+Git 跟踪的 `docs/base_split_manifest.csv` 以及可移植下游 `split_manifest.csv`、`scene_manifest.csv`、`incremental_split_manifest.csv` 必须写相对路径，并相对于各自 manifest 文件所在目录解析。`artifacts/data_manifest.csv` 是本地只读审计产物，为核对受限数据身份而保留受限原始数据绝对路径；它不得提交或共享，不属于可移植下游 manifest。已存在的空 label 文件合法，`class_ids` 可以为空，表示零目标；missing / malformed label 会使生成或读取失败。原始数据 audit 中的 unknown sensor/scene 属于 fatal 问题，不能作为正常的 `sensor_type` 或 `scene_label` 继续交接。
+
 ## 0. docs/base_split_manifest.csv
 
 用途：冻结 `base_split_v1` 的样本身份和 train/val/test，普通成员不得重新随机划分。

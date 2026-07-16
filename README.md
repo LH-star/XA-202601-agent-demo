@@ -145,6 +145,8 @@ PR2 已完成参考运行时迁移：可处理单张真实图像并输出标准 
 | `metrics_path` | 可提交的 JSON/CSV 指标、评估口径和数据子集说明 |
 | `reproduce_command` | 可复制的训练、评估或导出命令，注明必要依赖和设备 |
 
+当前的 `configs/model_registry.example.yaml` 只是**草案模板**，用于说明字段结构；其中 `artifact_path`、`config_path`、`metrics_path`、样例输入路径以及整条 `reproduce_command` 都可能仍是占位内容，并不表示仓库已经包含可访问权重、配置、指标或训练产物。`sha256` 只允许在权重尚未定稿的草案阶段省略。正式集成前必须换成真实可访问路径、能够实际执行的模型专用复现命令、确定的 `version` 和 64 位 `sha256`。YOLO 接入还必须向 `YoloDetector` 传入显式 `model_version`，不得从 `model.pt`、`best.pt` 等文件名推断版本。
+
 原始数据、权重文件、本机 `artifacts/`、`runs/`、缓存和设备日志不提交 Git。正式模型必须先通过本模块单元测试、固定 test split 评估、资源哈希核对和 Pipeline 集成测试，才能替换默认 reference。
 
 ## 岗位阅读入口
