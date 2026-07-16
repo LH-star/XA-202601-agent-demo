@@ -714,3 +714,195 @@ def test_resource_docs_distinguish_draft_templates_from_formal_model_handoffs():
         ]
         missing = [term for term in required if term not in content]
         assert not missing, f"{name} missing model handoff rules: {missing}"
+
+
+def _migration_section(name: str) -> tuple[str, str]:
+    content = (ROOT / name).read_text(encoding="utf-8")
+    section = _level_two_section(content, "上一版与当前版")
+    for label in ["上一版", "当前版", "兼容性", "负责人需要操作"]:
+        assert f"**{label}：**" in section, (
+            f"{name} section '## 上一版与当前版' missing semantic label: {label}"
+        )
+    return content, section
+
+
+def _assert_semantic_groups(
+    name: str,
+    section: str,
+    groups: dict[str, tuple[str, ...]],
+) -> None:
+    for group, patterns in groups.items():
+        missing = [
+            pattern
+            for pattern in patterns
+            if re.search(pattern, section, flags=re.DOTALL) is None
+        ]
+        assert not missing, (
+            f"{name} section '## 上一版与当前版' missing semantic group "
+            f"{group!r}: {missing}"
+        )
+
+
+def _assert_section_forbids(name: str, section: str, terms: tuple[str, ...]) -> None:
+    misleading = [term for term in terms if term in section]
+    assert not misleading, (
+        f"{name} section '## 上一版与当前版' contains misleading terms: "
+        f"{misleading}"
+    )
+
+
+def test_affected_module_data_readme_explains_interface_migration():
+    name = "data_pipeline/README.md"
+    content, section = _migration_section(name)
+    _assert_semantic_groups(
+        name,
+        section,
+        {
+            "strict label behavior": (
+                r"空 label.*合法.*零目标",
+                r"missing",
+                r"malformed",
+                r"非法 UTF-8",
+                r"非有限",
+                r"越界框",
+            ),
+            "Dataset behavior": (
+                r'MultiModalManifestDataset\(mode="detection"\).*共享严格 YOLO parser',
+                r'MultiModalManifestDataset\(mode="classification"\).*未知 `scene_label`'
+                r".*`InputError`.*不再返回 `target = -1`",
+            ),
+            "stem validation responsibility": (
+                r"audit、bootstrap、prepare.*YOLO 物化",
+                r"拒绝.*stem 大小写.*case.*不一致",
+                r"Dataset.*manifest.*`label_path`.*不重新.*stem",
+            ),
+            "paths and publication": (
+                r"manifest.*相对于自身目录解析",
+                r"`artifacts/data_manifest.csv`.*本地绝对路径审计.*不得提交或共享",
+                r"stale extra files",
+                r"hardlink",
+                r"partial success metadata",
+            ),
+            "compatibility and owner action": (
+                r"构造函数.*返回结构保持不变",
+                r"同学 3/4/5.*正式 manifest.*Dataset",
+                r"存在但为空的 label",
+                r"`InputError`.*数据修复信号",
+            ),
+        },
+    )
+    _assert_section_forbids(
+        name,
+        section,
+        ("缺失 label 等同空 label", "未知场景继续返回 target = -1"),
+    )
+    assert "`complete`" in _level_two_section(content, "当前状态")
+
+
+def test_affected_module_pipeline_readme_explains_interface_migration():
+    name = "pipeline/README.md"
+    content, section = _migration_section(name)
+    _assert_semantic_groups(
+        name,
+        section,
+        {
+            "stable protocols and identity": (
+                r"Protocol 方法签名保持不变",
+                r"`analyze/assess/plan/detect/select`",
+                r"完整 `FrameMeta`.*`item.meta`",
+                r"`frame_id`/`trace_id` identity",
+            ),
+            "warning aggregation": (
+                r"Scene、Quality、Strategy、Detection、Incremental、Timing、Pipeline fallback",
+                r"首次出现顺序.*聚合去重",
+                r"`PipelineResult.warnings`.*`tuple\[str, \.\.\.\]`",
+                r"warnings.*唯一",
+                r"warnings.*非空.*`snake_case`",
+            ),
+            "registry validation": (
+                r"`version`.*`reproduce_command`",
+                r"仓库相对.*POSIX.*跨平台",
+                r"只校验元数据.*不加载模型权重",
+            ),
+            "compatibility and owner action": (
+                r"签名兼容.*行为约束更严格",
+                r"私有 tensor.*backend 缓冲",
+                r"reference 状态.*模型精度.*Ascend",
+                r"负责人需要操作.*warnings.*tuple",
+            ),
+        },
+    )
+    _assert_section_forbids(
+        name,
+        section,
+        ("只保留部分 `FrameMeta`", "registry 会加载模型权重"),
+    )
+    assert "`reference_v1`" in _level_two_section(content, "当前状态")
+
+
+def test_affected_module_detection_readme_explains_interface_migration():
+    name = "detection/README.md"
+    content, section = _migration_section(name)
+    _assert_semantic_groups(
+        name,
+        section,
+        {
+            "stable public interface": (
+                r"`Detector.detect\(ImageInput, DetectionRequest\)`",
+                r"`DetectionResult` 字段保持不变",
+            ),
+            "constructor and registry": (
+                r"`model_version`.*必填关键字参数",
+                r"不能从 `best.pt` 或 `model.pt` 推断",
+                r"`version`.*`reproduce_command`",
+                r"真实路径.*SHA256",
+                r"只校验元数据.*不加载模型权重",
+                r"`YoloDetector` 构造时",
+            ),
+            "data behavior": (
+                r"空 label.*合法零目标",
+                r"missing.*malformed.*非法编码.*越界框.*失败",
+                r"不忽略坏行继续训练",
+            ),
+            "compatibility and owner action": (
+                r"Detector Protocol 签名兼容",
+                r"`YoloDetector` 构造调用.*registry 配置需要修改",
+                r"`partial` 状态不变",
+                r"`resource.model_id`.*registry 资源 ID.*不等于.*稳定路由 ID",
+                r"resource.artifact_path.*resource.version.*稳定路由 ID `det_ir`",
+            ),
+            "example boundary": (
+                r"示例 registry 仅演示接口",
+                r"真实权重存在后才能实际构造",
+            ),
+        },
+    )
+    _assert_section_forbids(
+        name,
+        section,
+        ("model_version 可省略", "model_version 可从权重文件名推断"),
+    )
+    assert "`partial`" in _level_two_section(content, "当前状态")
+
+    blocks = re.findall(r"```python\s*(.*?)```", section, flags=re.DOTALL)
+    constructor_blocks = [
+        block
+        for block in blocks
+        if "YoloDetector" in block and "load_model_registry" in block
+    ]
+    assert len(constructor_blocks) == 1, (
+        f"{name} migration section requires one YoloDetector registry example"
+    )
+    constructor_block = constructor_blocks[0]
+    for term in [
+        '"configs/model_registry.example.yaml"',
+        'registry.get("det_ir_v1")',
+        "resource.artifact_path",
+        "model_version=resource.version",
+        'detector_id="det_ir"',
+    ]:
+        assert term in constructor_block, f"{name} constructor example missing: {term}"
+    assert "detector_id=resource.model_id" not in constructor_block, (
+        f"{name} constructor example must not use registry model_id as routing ID"
+    )
+    compile(constructor_block, name, "exec")
