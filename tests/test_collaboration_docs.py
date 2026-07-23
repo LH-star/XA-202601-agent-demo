@@ -460,6 +460,11 @@ def test_backlog_defines_executable_issue_workflow_and_current_queue():
     backlog = (ROOT / "docs/issue_backlog.md").read_text(encoding="utf-8")
     required_terms = [
         "## GitHub Issue 执行规则",
+        "W 表示项目里程碑周次",
+        "不是成员开始工作的日期",
+        "W1-S2-01",
+        "W2-S2-01",
+        "W1-S4-01",
         "## 当前发布队列",
         "W3-S2-01",
         "W1-S3-01",

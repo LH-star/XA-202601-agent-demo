@@ -13,7 +13,7 @@ body:
     id: task_id
     attributes:
       label: 任务编号
-      description: 使用 issue_backlog 中的稳定编号，例如 W2-S4-01。
+      description: 使用 issue_backlog 中的稳定编号。W 是项目里程碑周次，不是成员开始日期；S 是同学编号，例如 W2-S4-01。
       placeholder: W2-S4-01
     validations:
       required: true
