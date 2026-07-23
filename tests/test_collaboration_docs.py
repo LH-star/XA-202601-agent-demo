@@ -2,6 +2,7 @@ import json
 import re
 from pathlib import Path
 
+import yaml
 from PIL import Image
 
 from common.contracts import PipelineResult
@@ -434,11 +435,15 @@ def test_tools_readme_documents_public_cli_and_transaction_workflows():
         )
 
 
-def test_backlog_is_the_single_task_source_and_defines_member_acceptance_cards():
+def test_backlog_is_the_planning_source_and_github_issues_track_live_execution():
     root = (ROOT / "README.md").read_text(encoding="utf-8")
     backlog = (ROOT / "docs/issue_backlog.md").read_text(encoding="utf-8")
+    collaboration = (ROOT / "docs/team_collaboration.md").read_text(encoding="utf-8")
 
-    assert "唯一任务领取与进度登记入口" in root
+    assert "任务规划基线" in root
+    assert "GitHub Issues" in root
+    assert "GitHub Issues 保存实时状态" in backlog
+    assert "Closes #<Issue 编号>" in collaboration
     for heading in [
         "### 同学 3：场景认知与决策交付卡",
         "### 同学 4：目标检测交付卡",
@@ -449,6 +454,80 @@ def test_backlog_is_the_single_task_source_and_defines_member_acceptance_cards()
 
     for term in ["必须实现的接口", "资源与报告", "验收命令", "PR 必交", "同学 1 集成"]:
         assert backlog.count(term) >= 4
+
+
+def test_backlog_defines_executable_issue_workflow_and_current_queue():
+    backlog = (ROOT / "docs/issue_backlog.md").read_text(encoding="utf-8")
+    required_terms = [
+        "## GitHub Issue 执行规则",
+        "## 当前发布队列",
+        "W3-S2-01",
+        "W1-S3-01",
+        "W2-S4-01",
+        "W2-S4-02",
+        "W1-S5-01",
+        "W1-S6-01",
+        "每日执行节奏",
+        "每日进度回复",
+        "阻塞与错误上报",
+        "完整执行命令",
+        "完整错误日志",
+        "Definition of Done",
+        "模型共享位置",
+        "SHA256",
+        "不得自行修改 canonical split",
+    ]
+    missing_terms = [term for term in required_terms if term not in backlog]
+    assert not missing_terms, f"docs/issue_backlog.md missing: {missing_terms}"
+
+
+def test_repository_provides_required_github_task_issue_form():
+    form_path = ROOT / ".github/ISSUE_TEMPLATE/task.yml"
+    config_path = ROOT / ".github/ISSUE_TEMPLATE/config.yml"
+    assert form_path.is_file()
+    assert config_path.is_file()
+
+    form = form_path.read_text(encoding="utf-8")
+    form_data = yaml.safe_load(form)
+    assert isinstance(form_data, dict)
+    assert isinstance(form_data.get("body"), list)
+    done_blocks = [
+        block
+        for block in form_data["body"]
+        if block.get("id") == "definition_of_done"
+    ]
+    assert len(done_blocks) == 1
+    done_options = done_blocks[0]["attributes"]["options"]
+    assert all(not option.get("required", False) for option in done_options)
+    required_terms = [
+        "name:",
+        "description:",
+        "title:",
+        "任务编号",
+        "负责人",
+        "任务目标",
+        "前置依赖",
+        "允许修改",
+        "禁止修改",
+        "输入与资源",
+        "接口与输出",
+        "每日执行计划",
+        "交付物",
+        "验收命令",
+        "阻塞与错误",
+        "Definition of Done",
+        "我已从最新 develop 创建任务分支",
+        "我不会提交数据、权重、runs 或 artifacts",
+        "PR 目标将设置为 develop",
+    ]
+    missing_terms = [term for term in required_terms if term not in form]
+    assert not missing_terms, f"task issue form missing: {missing_terms}"
+
+    config = config_path.read_text(encoding="utf-8")
+    config_data = yaml.safe_load(config)
+    assert isinstance(config_data, dict)
+    assert "blank_issues_enabled: false" in config
+    assert "docs/issue_backlog.md" in config
 
 
 def test_member_readmes_link_to_backlog_cards_and_statuses_are_current():

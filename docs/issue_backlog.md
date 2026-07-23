@@ -1,6 +1,141 @@
 # XA-202601 第 1–4 周可领取任务清单
 
-本文档把六人分工拆成可独立领取、可验收、可通过 PR 合入 `develop` 的任务。它是项目的**唯一任务领取与进度登记入口**，每个任务对应一个短生命周期分支和一个 PR。字段、Protocol 和迁移规则只以 [模块契约](module_contracts.md) 为准，模型资源与装配方式只以 [正式模型接入指南](model_integration_guide.md) 为准；本清单引用接口，不另建一套 Contract。
+本文档把六人分工拆成可独立领取、可验收、可通过 PR 合入 `develop` 的任务。它是项目的**任务规划基线**，保存任务编号、依赖、边界和验收口径；[GitHub Issues](https://github.com/LH-star/XA-202601-agent-demo/issues) 保存实时状态、负责人、每日进度、阻塞和验收结果。每个任务对应一个短生命周期分支和一个 PR。字段、Protocol 和迁移规则只以 [模块契约](module_contracts.md) 为准，模型资源与装配方式只以 [正式模型接入指南](model_integration_guide.md) 为准；本清单引用接口，不另建一套 Contract。
+
+## GitHub Issue 执行规则
+
+1. 总负责人从本清单选择依赖已满足的任务发布到 GitHub；依赖阻塞任务保留在路线图，不提前分配。
+2. 成员只处理分配给自己的一个当前 Issue，在正文中回复预计完成日期并从最新 `develop` 创建同编号分支。
+3. 一个 Issue 对应一个短生命周期分支和一个 PR；PR 正文使用 `Closes #<Issue 编号>`。
+4. Issue 正文必须包含当前公共基线、输入资源、允许与禁止修改范围、接口、每日执行节奏、交付物、验收命令、阻塞模板和 Definition of Done。
+5. GitHub Issues 保存实时状态；本文件仅在任务范围、依赖、验收口径或四周排期发生变化时修改，不逐日复制评论。
+6. 未完成全部验收项不得关闭 Issue；依赖未满足时添加 `blocked` 标签并说明需要谁提供什么。
+
+### 当前公共基线
+
+```text
+base branch: develop
+contract version: 1.0
+data version: base_split_v1
+train/val/test: 540/104/106
+classes: soldier / small_aircraft / warship / tank
+```
+
+所有成员开始任务前必须拉取最新 `develop`、初始化本地固定数据并运行全量测试。数据哈希或文件集合不一致时立即停止，不得自行修改 canonical split、标签或 manifest 来绕过校验。
+
+## 当前发布队列
+
+当前只发布依赖已经满足或可以独立完成的任务。后续任务仍保留在第 1–4 周路线图中，前置 Issue 关闭后再发布。
+
+| 任务 | 负责人 | 当前目标 | 推荐分支 |
+| --- | --- | --- | --- |
+| `W3-S2-01` | 同学 2 | IR/SAR 独立增强候选与 excluded 清单 | `feat/data-independent-augmentation` |
+| `W1-S3-01` | 同学 3 | 场景与质量接口 baseline | `feat/scene-quality-baseline` |
+| `W2-S4-01` | 同学 4 | 训练 `det_ir` baseline | `feat/detection-ir-baseline` |
+| `W2-S4-02` | 同学 4 | 训练 `det_sar` baseline；与 IR 任务使用同一数据版本 | `feat/detection-sar-baseline` |
+| `W1-S5-01` | 同学 5 | 冻结 base/incremental 数据协议 | `feat/incremental-data-protocol` |
+| `W1-S6-01` | 同学 6 | ONNX 模型交付规范与 CPU 验证准备 | `feat/deployment-onnx-spec` |
+
+同学 1 当前负责 Issue 分配、Contract 答疑、PR 审核和公共基线维护；`W3-S1-01` 等同学 3、4 的正式模型入口完成后再发布。
+
+## 统一任务执行卡
+
+### 每日执行节奏
+
+每个 Issue 建议控制在 2–4 个工作日，不为每天单独创建 Issue：
+
+```text
+Day 0：同步 develop、确认依赖、初始化数据、运行基线测试
+Day 1：完成最小可运行实现或最小训练
+Day 2：完成测试、固定 test 评估、指标和错误路径
+Day 3：整理配置、复现命令、资源摘要、README 状态并提交 PR
+```
+
+成员可以按任务实际复杂度调整日期，但不得跳过测试、固定数据验证和资源追踪。
+
+### 每日进度回复
+
+成员每天在自己的 GitHub Issue 下回复：
+
+```markdown
+### YYYY-MM-DD 进度
+
+完成：
+- （填写）
+
+证据：
+- commit:
+- 测试命令与结果:
+- 指标或输出位置:
+
+当前问题：
+- 暂无 / 具体问题
+
+下一步：
+- （填写）
+```
+
+### 阻塞与错误上报
+
+不得只发送截图或“运行不了”。在 Issue 中提交：
+
+````markdown
+### 当前阻塞
+
+阻塞类型：数据 / Contract / 模型资源 / 环境 / 硬件 / Git
+
+完整执行命令：
+```powershell
+# 可复制命令
+```
+
+完整错误日志：
+```text
+# 从错误开始到结束，不只保留最后一行
+```
+
+环境：
+- branch / commit:
+- Python / PyTorch:
+- CUDA 或 CANN:
+- data_version:
+- model_id / model_version:
+
+已经尝试：
+1.
+
+需要谁提供什么：
+- （填写）
+````
+
+统一处理原则：
+
+| 问题 | 处理 |
+| --- | --- |
+| 数据 SHA256 或文件集合不一致 | 停止任务并联系同学 2，不重新划分或改 manifest |
+| Contract/Schema 不匹配 | 保留期望值、实际值和完整错误，不自行修改 `common/` |
+| 测试失败 | 不勾选完成，不把 PR 标记为 Ready |
+| 模型无法加载 | 核对模型共享位置、SHA256、`model_id/version` 和依赖版本 |
+| PT/ONNX 输出不一致 | 使用同一输入保存差异，由模型负责人修正导出或预处理 |
+| ATC 转换失败 | 记录完整命令、CANN、opset、`soc_version` 和转换日志 |
+| Git 冲突 | 不强推、不 `reset --hard`，按协作规范同步 `origin/develop` |
+| 缺少前置产物 | 添加 `blocked`，明确上游 Issue 和需要的文件/字段 |
+
+### Definition of Done
+
+```text
+[ ] 当前 Issue 的输入资源和依赖已经核对
+[ ] 只修改允许范围内的代码、测试和必要文档
+[ ] 使用固定 data_version、split 和 classes
+[ ] 公共 Contract 未被复制或私自修改
+[ ] 模块测试与全量 pytest 通过
+[ ] 指标、配置和复现命令已经记录
+[ ] 模型共享位置、model_id/version 和 SHA256 已记录（无模型则注明不适用）
+[ ] 未提交原始数据、权重、runs、artifacts、缓存或个人绝对路径
+[ ] 模块 README 状态与真实实现一致
+[ ] PR 目标为 develop，正文包含 Closes #<Issue 编号>
+[ ] 同学 1 和直接上下游完成审核
+```
 
 ## 1. 领取规则
 
@@ -20,7 +155,7 @@
 
 ## 2. 同学 3–6 岗位接口与验收卡
 
-以下任务卡用于领取任务和提交 PR。模块 README 说明代码用途，本节记录当前任务、验收命令和交付状态；任务状态只在本文件维护。
+以下任务卡用于定义任务边界和提交 PR。模块 README 说明代码用途，本节记录任务范围与验收口径；实时负责人、进度、阻塞和关闭状态只在 GitHub Issues 维护。
 
 ### 同学 3：场景认知与决策交付卡
 

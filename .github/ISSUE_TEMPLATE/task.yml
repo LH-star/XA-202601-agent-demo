@@ -1,0 +1,169 @@
+name: XA-202601 模块任务
+description: 领取一个可独立验收、通过 PR 合入 develop 的模块任务
+title: "[TASK-ID] "
+labels: ["task"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        本表单用于模块开发任务。任务范围以 `docs/issue_backlog.md` 为准，接口以 `docs/module_contracts.md` 为准。
+        一个 Issue 对应一个短生命周期分支和一个 PR；不要提交数据集、模型大权重、runs 或 artifacts。
+
+  - type: input
+    id: task_id
+    attributes:
+      label: 任务编号
+      description: 使用 issue_backlog 中的稳定编号，例如 W2-S4-01。
+      placeholder: W2-S4-01
+    validations:
+      required: true
+
+  - type: dropdown
+    id: owner_role
+    attributes:
+      label: 负责人
+      options:
+        - 同学 1：系统架构与集成
+        - 同学 2：数据工程
+        - 同学 3：场景认知与决策
+        - 同学 4：目标检测
+        - 同学 5：增量学习
+        - 同学 6：部署与工程化
+    validations:
+      required: true
+
+  - type: textarea
+    id: objective
+    attributes:
+      label: 任务目标
+      description: 用一句话描述完成后能够验证的能力，同时写明不属于本任务的内容。
+      placeholder: |
+        目标：
+        非目标：
+    validations:
+      required: true
+
+  - type: textarea
+    id: dependencies
+    attributes:
+      label: 前置依赖
+      description: 列出上游 Issue、数据版本、模型资源和当前是否已经满足。
+      placeholder: |
+        - 上游 Issue：
+        - data_version：
+        - 模型资源：
+    validations:
+      required: true
+
+  - type: textarea
+    id: allowed_changes
+    attributes:
+      label: 允许修改
+      description: 精确列出允许修改的目录、代码和测试。
+      placeholder: |
+        - module/
+        - tests/test_module.py
+    validations:
+      required: true
+
+  - type: textarea
+    id: forbidden_changes
+    attributes:
+      label: 禁止修改
+      description: 列出公共 Contract、canonical split、其他成员目录等禁止范围。
+      placeholder: |
+        - common/
+        - pipeline/v1_controller.py
+        - canonical split
+    validations:
+      required: true
+
+  - type: textarea
+    id: inputs
+    attributes:
+      label: 输入与资源
+      description: 记录输入路径、数据版本、模型共享位置、model_id/version 和 SHA256；不适用项明确写不适用。
+      placeholder: |
+        - 输入：
+        - data_version：
+        - model_id/version：
+        - 模型共享位置：
+        - SHA256：
+    validations:
+      required: true
+
+  - type: textarea
+    id: interfaces
+    attributes:
+      label: 接口与输出
+      description: 引用必须实现的 Protocol、Contract、坐标系、单位和输出文件。
+      placeholder: |
+        - Protocol：
+        - Contract：
+        - 输出：
+    validations:
+      required: true
+
+  - type: textarea
+    id: schedule
+    attributes:
+      label: 每日执行计划
+      description: 按 Day 0–3 拆分同步、最小实现、测试评估和 PR。
+      placeholder: |
+        Day 0：
+        Day 1：
+        Day 2：
+        Day 3：
+    validations:
+      required: true
+
+  - type: textarea
+    id: deliverables
+    attributes:
+      label: 交付物
+      description: 使用 Markdown 复选框列出代码、测试、配置、指标、资源摘要和复现命令。
+      placeholder: |
+        - [ ] 实现代码
+        - [ ] 单元测试
+        - [ ] 配置与指标
+        - [ ] 复现命令
+    validations:
+      required: true
+
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 验收命令
+      description: 提供可直接复制的模块测试和全量测试命令，并写明预期结果。
+      placeholder: |
+        python -m pytest -q tests/test_module.py
+        python -m pytest -q
+    validations:
+      required: true
+
+  - type: textarea
+    id: blocker_report
+    attributes:
+      label: 阻塞与错误
+      description: 当前无阻塞则写“无”；发生错误时提供完整命令、完整日志、环境、已尝试步骤和需要的帮助。
+      placeholder: |
+        阻塞类型：
+        完整执行命令：
+        完整错误日志：
+        环境：
+        已经尝试：
+        需要谁提供什么：
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: definition_of_done
+    attributes:
+      label: Definition of Done
+      options:
+        - label: 我已从最新 develop 创建任务分支
+        - label: 我已确认任务依赖、固定数据版本和公共接口
+        - label: 我不会私自修改 common、canonical split 或其他成员模块
+        - label: 我不会提交数据、权重、runs 或 artifacts
+        - label: 我会提交模块测试、全量测试结果和复现命令
+        - label: PR 目标将设置为 develop，并使用 Closes #Issue编号
