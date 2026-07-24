@@ -97,7 +97,7 @@ PR2 已完成参考运行时迁移：可处理单张真实图像并输出标准 
 
 ## 模块交接速查
 
-这张表用于第一次定位接口；字段、错误语义、资源交付和完整验收命令以 [模块接口契约](docs/module_contracts.md) 为准，任务状态只在 [任务清单](docs/issue_backlog.md) 更新。
+这张表用于第一次定位接口；字段、错误语义、资源交付和完整验收命令以 [模块接口契约](docs/module_contracts.md) 为准。[任务清单](docs/issue_backlog.md) 是任务规划基线，实时负责人、进度、阻塞和验收状态在 [GitHub Issues](https://github.com/LH-star/XA-202601-agent-demo/issues) 更新。
 
 | 岗位 | 主目录 | 上游/调用方 | 下游/调用对象 | 主要输入 | 主要输出 | 当前状态 | 最小验收入口 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -125,7 +125,7 @@ registry 资源 ID `det_ir_v1` 与稳定 Router ID `det_ir` 属于不同命名�
 
 按职责查看迁移细节：[公共 Contract 与序列化](common/README.md)、[数据读取与标签](data_pipeline/README.md)、[Pipeline identity、warnings 与 registry](pipeline/README.md)、[检测器构造与版本](detection/README.md)、[CLI 与事务流程](tools/README.md)。
 
-这些迁移说明不代表正式场景模型、独立 IR/SAR 检测器训练成果、增量学习成果或 Ascend 部署成果已交付；当前状态仍以各模块 README 和 [任务清单](docs/issue_backlog.md) 为准。
+这些迁移说明不代表正式场景模型、独立 IR/SAR 检测器训练成果、增量学习成果或 Ascend 部署成果已交付；能力边界以各模块 README 和 [任务清单](docs/issue_backlog.md) 为准，实时执行状态以 [GitHub Issues](https://github.com/LH-star/XA-202601-agent-demo/issues) 为准。
 
 ## 代码写在哪里
 
@@ -168,7 +168,7 @@ registry 资源 ID `det_ir_v1` 与稳定 Router ID `det_ir` 属于不同命名�
 
 ## 岗位阅读入口
 
-`docs/issue_backlog.md` 是项目的**唯一任务领取与进度登记入口**。成员必须先阅读自己的岗位交付卡、确认依赖和验收命令，再创建任务分支；模块 README 不单独维护任务状态。
+`docs/issue_backlog.md` 是项目的**任务规划基线**，保存任务编号、依赖和验收口径；[GitHub Issues](https://github.com/LH-star/XA-202601-agent-demo/issues) 是实时领取、每日进度、阻塞和关闭状态入口。成员必须先阅读自己的岗位交付卡，再领取已分配的 Issue 并创建同编号任务分支；模块 README 不单独维护任务进度。
 
 所有成员开始开发前都要按顺序阅读：
 
@@ -176,7 +176,7 @@ registry 资源 ID `det_ir_v1` 与稳定 Router ID `det_ir` 属于不同命名�
 2. [模块接口契约](docs/module_contracts.md)：确认跨模块输入输出、错误和 JSON 规则；
 3. [正式模型接入指南](docs/model_integration_guide.md)：确认模型代码、权重、注册和 Pipeline 装配位置；
 4. [团队协作说明](docs/team_collaboration.md)：确认分支、PR、评审和发布规则；
-5. [任务清单](docs/issue_backlog.md)：在唯一任务入口领取任务，确认岗位交付卡、状态、依赖和验收标准；
+5. [任务清单](docs/issue_backlog.md)：确认岗位交付卡、任务编号、依赖和验收标准，再到 [GitHub Issues](https://github.com/LH-star/XA-202601-agent-demo/issues) 领取和更新实时进度；
 6. 自己模块的 README：确认当前文件作用、reference 边界和退役条件。
 
 | 岗位 | 主要目录 | 必须补充阅读 |
@@ -416,7 +416,7 @@ git push origin --delete <任务分支名>
 | [docs/module_contracts.md](docs/module_contracts.md) | Contracts v1 类型、Protocol、JSON/序列化和迁移边界 |
 | [docs/model_integration_guide.md](docs/model_integration_guide.md) | 正式模型代码位置、权重目录、输入输出类型、资源登记与 `PipelineComponents` 装配方法 |
 | [docs/xa-202601-two-layer-architecture-v2.png](docs/xa-202601-two-layer-architecture-v2.png) | 业务流程图与模块交互图；包含当前完成度、接口和硬件流转链路 |
-| [docs/issue_backlog.md](docs/issue_backlog.md) | 唯一任务领取与进度登记入口；包含同学 3–6 岗位交付卡、第 1–4 周任务和验收标准 |
+| [docs/issue_backlog.md](docs/issue_backlog.md) | 任务规划基线；包含同学 3–6 岗位交付卡、第 1–4 周任务、依赖和验收标准，实时状态在 GitHub Issues |
 | [data_pipeline/README.md](data_pipeline/README.md) | 数据工程命令、manifest、Dataset 与专项验收 |
 | [docs/data_engineering_handoff.md](docs/data_engineering_handoff.md) | 数据资产向场景、检测、增量和集成岗位的交接说明 |
 | [docs/manifest_schema.md](docs/manifest_schema.md) | 各数据清单字段说明 |

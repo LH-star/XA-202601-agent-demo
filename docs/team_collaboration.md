@@ -1,6 +1,6 @@
 # XA-202601 团队协作与 PR 流程
 
-本文件是仓库唯一的 Git、分支、Pull Request（PR）、冲突与发布操作规范。模块输入输出与 Protocol 只在 [module_contracts.md](module_contracts.md) 定义；任务排期只在 [issue_backlog.md](issue_backlog.md) 维护。
+本文件是仓库唯一的 Git、分支、Pull Request（PR）、冲突与发布操作规范。模块输入输出与 Protocol 只在 [module_contracts.md](module_contracts.md) 定义；任务编号、依赖和验收口径在 [issue_backlog.md](issue_backlog.md) 维护，实时负责人、进度、阻塞和关闭状态在 [GitHub Issues](https://github.com/LH-star/XA-202601-agent-demo/issues) 维护。
 
 ## 分支职责
 
@@ -74,7 +74,7 @@ git push -u origin feat/<module>-<task>
 
 ## PR 与验收
 
-在 GitHub 创建 PR 时，选择“自己的 `feat/*` / `fix/*` / `docs/*` 分支 -> `develop`”。使用仓库的 PR 模板，说明负责模块、输入输出、Protocol、运行命令、测试结果和 Contracts 影响。
+在 GitHub 创建 PR 时，选择“自己的 `feat/*` / `fix/*` / `docs/*` 分支 -> `develop`”。使用仓库的 PR 模板，说明负责模块、输入输出、Protocol、运行命令、测试结果和 Contracts 影响。PR 正文必须写 `Closes #<Issue 编号>`；合并后由 GitHub 自动关闭对应任务，未关联 Issue 的普通功能 PR 不进入合并队列。
 
 评审清单：
 
