@@ -486,6 +486,44 @@ def test_backlog_defines_executable_issue_workflow_and_current_queue():
     assert not missing_terms, f"docs/issue_backlog.md missing: {missing_terms}"
 
 
+def test_backlog_defines_next_stage_deliverables_effort_and_acceptance_meaning():
+    backlog = (ROOT / "docs/issue_backlog.md").read_text(encoding="utf-8")
+    required_terms = [
+        "## 下一阶段已发布任务",
+        "W2-S3-01",
+        "W2-S5-01",
+        "W2-S6-01",
+        "预计工期",
+        "难度",
+        "4–7 个工作日",
+        "5–7 个工作日",
+        "2–3 个工作日",
+        "## 验收命令是什么意思",
+        "专项 pytest",
+        "全量 pytest",
+        "训练 smoke",
+        "固定 test 评估",
+        "manifest/SHA256",
+        "ONNX Runtime",
+        "ATC",
+        "ACL/310B benchmark",
+        "不能证明",
+        "只读取图像像素",
+        "不得读取文件名或 scene_label 推断场景",
+        "混淆矩阵",
+        "Macro-F1",
+        "old mAP before/after",
+        "KRR",
+        "New-mAP",
+        "deployment/check_onnx.py",
+        "PT→ONNX 由模型负责人完成",
+        "ONNX→OM 与 ACL/310B 由同学 6 完成",
+        "W4-S6-02",
+    ]
+    missing_terms = [term for term in required_terms if term not in backlog]
+    assert not missing_terms, f"docs/issue_backlog.md missing: {missing_terms}"
+
+
 def test_repository_provides_required_github_task_issue_form():
     form_path = ROOT / ".github/ISSUE_TEMPLATE/task.yml"
     config_path = ROOT / ".github/ISSUE_TEMPLATE/config.yml"
@@ -512,6 +550,8 @@ def test_repository_provides_required_github_task_issue_form():
         "负责人",
         "任务目标",
         "前置依赖",
+        "预计工期",
+        "难度",
         "允许修改",
         "禁止修改",
         "输入与资源",
@@ -519,6 +559,8 @@ def test_repository_provides_required_github_task_issue_form():
         "每日执行计划",
         "交付物",
         "验收命令",
+        "每条命令证明什么",
+        "每条命令不能证明什么",
         "阻塞与错误",
         "Definition of Done",
         "我已从最新 develop 创建任务分支",

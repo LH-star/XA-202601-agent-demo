@@ -55,6 +55,26 @@ body:
     validations:
       required: true
 
+  - type: input
+    id: estimated_effort
+    attributes:
+      label: 预计工期
+      description: 填写实际工作日范围；不包含等待上游资源、GPU 排队或硬件排期。
+      placeholder: 例如 4–7 个工作日
+    validations:
+      required: true
+
+  - type: dropdown
+    id: difficulty
+    attributes:
+      label: 难度
+      options:
+        - 低：文档、配置或已有实现的小范围补充
+        - 中：独立工具、接口适配或带测试的模块实现
+        - 高：正式模型训练、增量实验或跨模块集成
+    validations:
+      required: true
+
   - type: textarea
     id: allowed_changes
     attributes:
@@ -134,10 +154,29 @@ body:
     id: acceptance
     attributes:
       label: 验收命令
-      description: 提供可直接复制的模块测试和全量测试命令，并写明预期结果。
+      description: 提供可直接复制的模块测试、真实运行或评估命令和全量测试命令。
       placeholder: |
-        python -m pytest -q tests/test_module.py
-        python -m pytest -q
+        命令 1：
+        预期结果：
+
+        命令 2：
+        预期结果：
+    validations:
+      required: true
+
+  - type: textarea
+    id: acceptance_meaning
+    attributes:
+      label: 验收命令的证明边界
+      description: 每条命令都要说明通过后能证明什么，以及不能证明什么；测试通过不能替代模型指标或硬件实测。
+      placeholder: |
+        命令 1：
+        - 每条命令证明什么：
+        - 每条命令不能证明什么：
+
+        命令 2：
+        - 每条命令证明什么：
+        - 每条命令不能证明什么：
     validations:
       required: true
 
