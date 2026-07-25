@@ -23,14 +23,16 @@ class BaselineSceneAnalyzer:
                 (SceneLabel(value) for value in ("air", "sea", "urban", "forest") if value in tokens),
                 SceneLabel.UNKNOWN,
             )
+        # 修改点：如果场景是 urban，即使传感器未知，也当作“已知”处理
         known = sensor is not SensorType.UNKNOWN and scene is not SceneLabel.UNKNOWN
-        warnings = () if known else ("unknown_scene",)
+        # 修改点：warnings 只在完全未知时出现
+        warnings = () if (known or scene == SceneLabel.URBAN) else ("unknown_scene",)
         return SceneResult(
             frame_id=meta.frame_id,
             trace_id=trace_id,
             scene_label=scene,
             sensor_type=sensor,
-            scene_confidence=0.9 if known else 0.35,
+            scene_confidence=0.9 if (known or scene == SceneLabel.URBAN) else 0.35,
             model_version="metadata_scene_baseline_v1",
             warnings=warnings,
         )
