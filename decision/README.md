@@ -15,8 +15,9 @@
 任务领取、接口交付和验收命令统一见 [同学 3：场景认知与决策交付卡](../docs/issue_backlog.md#同学-3场景认知与决策交付卡)。任务状态只在 backlog 更新，本 README 只说明模块边界和使用方式。
 
 ## 当前状态
-
-`reference`：`BasicQualityEstimator` 和 `RuleBasedPlanner` 已按 v1 接口接入；正式学习式质量/决策模型与策略消融尚待实现。
+- QualityEstimator: baseline 已完成，可计算模糊度、对比度、亮度、噪声等基本指标。
+- DecisionEngine: baseline 已完成，基于规则决策（参考 rule_based.py）。
+- 错误路径: 已测试坏图/空图，能正常返回错误 JSON，无崩溃。
 
 ### 当前代码与实际作用
 
