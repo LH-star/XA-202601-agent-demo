@@ -18,7 +18,7 @@ ONNX/OM backend 放在对应 `SceneAnalyzer` 或 `Detector` 封装内部，并�
 
 ## 当前状态
 
-`todo`：仅有接口与验收规划，尚无正式 CLI、CPU backend 或真实设备 benchmark。
+`todo`：有接口与验收规划，W1 ONNX 交付规范已完成,尚无真实 backend,尚无正式 CLI、CPU backend 或真实设备 benchmark。
 
 ### 当前代码与实际作用
 
