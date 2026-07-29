@@ -15,9 +15,10 @@
 任务领取、接口交付和验收命令统一见 [同学 3：场景认知与决策交付卡](../docs/issue_backlog.md#同学-3场景认知与决策交付卡)。任务状态只在 backlog 更新，本 README 只说明模块边界和使用方式。
 
 ## 当前状态
+
 - QualityEstimator: baseline 已完成，可计算模糊度、对比度、亮度、噪声等基本指标。
 - DecisionEngine: baseline 已完成，基于规则决策（参考 rule_based.py）。
-- 错误路径测试: 已通过 tests/test_scene_baseline.py 和 tests/test_quality_baseline.py 覆盖坏图/空图/单像素等边界情况。
+- 错误路径测试: 已通过 tests/test_quality_baseline.py 覆盖空图、单像素等边界情况。
 
 ### 当前代码与实际作用
 

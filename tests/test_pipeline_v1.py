@@ -258,11 +258,12 @@ def test_v1_pipeline_reference_demo_aggregates_unknown_input_warnings():
     result = build_v1_demo_pipeline(class_count=4).run(item, trace_id="trace-warnings")
 
     assert result.warnings == (
-        "unknown_scene",
-        "quality_baseline",
-        "reference_detector",
-        "incremental_selection_only",
-    )
+    "unknown_scene",
+    "unknown_sensor",
+    "quality_baseline",
+    "reference_detector",
+    "incremental_selection_only",
+)
 
 
 def test_v1_pipeline_warning_merge_returns_empty_tuple_for_empty_groups():

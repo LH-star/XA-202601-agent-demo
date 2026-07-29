@@ -18,6 +18,10 @@
 
 `reference`：已有元数据/文件名解析的参考实现；正式场景分类模型、训练入口与独立评估尚待实现。
 
+当前 `BaselineSceneAnalyzer` 仅用于 Contracts v1 接口联调，**不是正式像素场景模型**。
+Issue #21 的正式四场景模型完成固定 test split 评估、模型登记和契约测试后，
+由同学 1 通过 `PipelineComponents.scene_analyzer` 替换当前 reference。
+
 ### 当前代码与实际作用
 
 - `baseline.py` 中的 `BaselineSceneAnalyzer` 从文件名解析 `IR/SAR` 和 `air/sea/urban/forest`。

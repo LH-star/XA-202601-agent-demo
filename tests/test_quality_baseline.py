@@ -1,6 +1,8 @@
 """测试 BasicQualityEstimator 的行为：分数范围、边界情况、非有限值。"""
 
 import numpy as np
+import pytest
+from common.errors import ContractError
 from pathlib import Path
 from common.contracts import ImageInput, FrameMeta, QualityLevel, SensorType, SceneLabel, Split
 from decision.quality_baseline import BasicQualityEstimator
@@ -98,3 +100,24 @@ class TestBasicQualityEstimator:
 
         assert 0.0 <= result.brightness_score <= 1.0
         assert 0.0 <= result.contrast_score <= 1.0
+
+    @pytest.mark.parametrize("value", [np.nan, np.inf, -np.inf])
+    def test_quality_rejects_non_finite_image(self, value):
+        """质量评估遇到 NaN/Inf 时应抛出 ContractError"""
+        meta = FrameMeta(
+            frame_id="test",
+            image_path=Path("/fake/nonfinite.png"),
+            label_path=Path("/fake/label.txt"),
+            split=Split.TEST,
+            width=10,
+            height=10,
+            sensor_type=SensorType.UNKNOWN,
+            scene_label=SceneLabel.UNKNOWN,
+            sha256=VALID_SHA256,
+            process_version="v1",
+        )
+        image = np.full((10, 10), value, dtype=np.float32)
+        item = ImageInput(image=image, meta=meta)
+
+        with pytest.raises(ContractError, match="must be finite"):
+            BasicQualityEstimator().assess(item, "trace_non_finite")

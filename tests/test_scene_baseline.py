@@ -99,7 +99,7 @@ class TestBaselineSceneAnalyzer:
         assert isinstance(result, SceneResult)
         assert result.scene_confidence in (0.35, 0.9)
 
-    def test_non_finite_values_handled_safely(self):
+    def test_zero_image_handled_safely(self):
         """极端输入值不应导致崩溃"""
         meta = FrameMeta(
             frame_id="test",
@@ -118,3 +118,76 @@ class TestBaselineSceneAnalyzer:
         
         assert isinstance(result.scene_confidence, float)
         assert 0.0 <= result.scene_confidence <= 1.0
+    def test_scene_sensor_warning_combinations(self):
+        """测试 scene_known 和 sensor_known 的四种组合警告"""
+        # 1. 已知场景 + 已知传感器 -> 无警告
+        meta = FrameMeta(
+            frame_id="test",
+            image_path=Path("/fake/air_image.png"),
+            label_path=Path("/fake/label.txt"),
+            split=Split.TEST,
+            width=100,
+            height=100,
+            sensor_type=SensorType.IR,
+            scene_label=SceneLabel.UNKNOWN,
+            sha256=VALID_SHA256,
+            process_version="v1",
+        )
+        item = ImageInput(image=np.zeros((100, 100)), meta=meta)
+        result = BaselineSceneAnalyzer().analyze(item, "trace-123")
+        assert result.scene_confidence == 0.9
+        assert result.warnings == ()
+
+        # 2. 已知场景 + 未知传感器 -> 只有 unknown_sensor
+        meta = FrameMeta(
+            frame_id="test",
+            image_path=Path("/fake/air_image.png"),
+            label_path=Path("/fake/label.txt"),
+            split=Split.TEST,
+            width=100,
+            height=100,
+            sensor_type=SensorType.UNKNOWN,
+            scene_label=SceneLabel.UNKNOWN,
+            sha256=VALID_SHA256,
+            process_version="v1",
+        )
+        item = ImageInput(image=np.zeros((100, 100)), meta=meta)
+        result = BaselineSceneAnalyzer().analyze(item, "trace-123")
+        assert result.scene_confidence == 0.9
+        assert result.warnings == ("unknown_sensor",)
+
+        # 3. 未知场景 + 已知传感器 -> 只有 unknown_scene
+        meta = FrameMeta(
+            frame_id="test",
+            image_path=Path("/fake/random.png"),
+            label_path=Path("/fake/label.txt"),
+            split=Split.TEST,
+            width=100,
+            height=100,
+            sensor_type=SensorType.IR,
+            scene_label=SceneLabel.UNKNOWN,
+            sha256=VALID_SHA256,
+            process_version="v1",
+        )
+        item = ImageInput(image=np.zeros((100, 100)), meta=meta)
+        result = BaselineSceneAnalyzer().analyze(item, "trace-123")
+        assert result.scene_confidence == 0.35
+        assert result.warnings == ("unknown_scene",)
+
+        # 4. 未知场景 + 未知传感器 -> 两个警告都有，顺序固定
+        meta = FrameMeta(
+            frame_id="test",
+            image_path=Path("/fake/random.png"),
+            label_path=Path("/fake/label.txt"),
+            split=Split.TEST,
+            width=100,
+            height=100,
+            sensor_type=SensorType.UNKNOWN,
+            scene_label=SceneLabel.UNKNOWN,
+            sha256=VALID_SHA256,
+            process_version="v1",
+        )
+        item = ImageInput(image=np.zeros((100, 100)), meta=meta)
+        result = BaselineSceneAnalyzer().analyze(item, "trace-123")
+        assert result.scene_confidence == 0.35
+        assert result.warnings == ("unknown_scene", "unknown_sensor")
