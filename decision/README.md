@@ -17,7 +17,7 @@
 ## 当前状态
 - QualityEstimator: baseline 已完成，可计算模糊度、对比度、亮度、噪声等基本指标。
 - DecisionEngine: baseline 已完成，基于规则决策（参考 rule_based.py）。
-- 错误路径: 已测试坏图/空图，能正常返回错误 JSON，无崩溃。
+- 错误路径测试: 已通过 tests/test_scene_baseline.py 和 tests/test_quality_baseline.py 覆盖坏图/空图/单像素等边界情况。
 
 ### 当前代码与实际作用
 
