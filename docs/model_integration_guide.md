@@ -96,6 +96,52 @@ Detector 不接收完整 `StrategyResult`。它只使用 `DetectionRequest` 中�
 
 部署后端位于 SceneAnalyzer 或 Detector 实现内部：其 ONNX/OM 原始输出必须先适配成对应 Contract，不能直接传给 Pipeline。逐帧阶段耗时由 Pipeline 生成 `DeploymentTimingResult`；离线设备评测返回 `DeploymentBenchmarkResult`。若以后需要统一推理后端 Protocol，必须单独提交契约 PR，不能在某个部署实现中私自冻结。
 
+## 模型预处理交接规范
+
+模型负责人必须在 registry 的 `config_path` 指向的可提交配置中记录实际训练、评估和导出预处理。同学 6 不得根据模型文件名猜测输入规则；PyTorch、ONNX Runtime 和 Ascend OM 必须消费同一份配置语义。
+
+唯一字段模板是 [ONNX 模型交付规范](../deployment/export_onnx_spec.md) 的 `input / preprocess / postprocess`，不得另建 `resize_mode`、`tensor_layout` 等同义字段。下面示例沿用该模板。当前 v1 的固定 `DetectionRequest.input_size` 和 registry `input_size` 均为 `[width, height] = [640, 512]`；静态模型的 `input.shape` 因此为 `[batch, channel, height, width] = [1, 3, 512, 640]`。
+
+```yaml
+input:
+  name: images
+  shape: [1, 3, 512, 640]
+  dtype: float32
+  layout: NCHW
+  dynamic_batch: false
+
+preprocess:
+  resize: letterbox_to_detection_request_input_size
+  interpolation: bilinear
+  padding: 114
+  color_space: RGB
+  channels: 3
+  normalize: divide_by_255
+  mean: [0.0, 0.0, 0.0]
+  std: [1.0, 1.0, 1.0]
+  layout_transform: HWC_TO_CHW
+
+postprocess:
+  decode: ultralytics_yolo
+  nms: host
+  sigmoid: model_defined
+  softmax: false
+  coordinate_restore: original_xyxy_pixels
+  reference: deployment/export_onnx_spec.md
+```
+
+`preprocess.resize` 指定使用运行时 `DetectionRequest.input_size`；registry `input_size` 和该运行时字段的顺序都是 `[width, height]`。`input.shape` 按模型 layout 展开；NCHW 时宽高位置相反。若正式权重使用动态尺寸或不同静态尺寸，模型负责人必须同步更新 registry、模型配置、导出说明和 Pipeline 决策配置，不能只改其中一处。灰度源图转换成 RGB 三通道的责任和具体实现写在模型配置说明中，但 canonical `channels` 字段只记录模型输入通道数。
+
+交接规则：
+
+1. `FrameMeta.width/height` 始终表示原图尺寸，预处理不得覆盖样本身份。
+2. letterbox 的缩放比例和 padding 必须可重建，检测框最终恢复到原图 `xyxy_pixels`。
+3. 当前 `YoloDetector` 的 PyTorch 路径由 Ultralytics 执行内部预处理；同学 4 必须用正式版本和样例确认其真实行为，再让 ONNX/OM 前处理复现，不能只凭经验填写。
+4. ONNX/OM 接口按唯一模板记录输入名、shape、dtype、layout、动态维度、opset 和输出语义。
+5. 同一组固定 test 样本分别经过 PyTorch、ONNX Runtime、Ascend；比较类别、score、bbox 和空检测行为。
+6. `raw/denoise` 是离线图像数据版本；`resize/padding/color_space/normalize` 是模型输入预处理。两层必须分别记录。
+7. 修改任一影响数值的字段后，必须重新导出模型并重新完成一致性测试，不能沿用旧 SHA256 或指标。
+
 ## 模型资源清单
 
 Git 只提交配置、校验值和指标，不提交大权重。
