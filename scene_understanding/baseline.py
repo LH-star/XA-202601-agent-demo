@@ -23,14 +23,24 @@ class BaselineSceneAnalyzer:
                 (SceneLabel(value) for value in ("air", "sea", "urban", "forest") if value in tokens),
                 SceneLabel.UNKNOWN,
             )
-        known = sensor is not SensorType.UNKNOWN and scene is not SceneLabel.UNKNOWN
-        warnings = () if known else ("unknown_scene",)
+
+        scene_known = scene is not SceneLabel.UNKNOWN
+        sensor_known = sensor is not SensorType.UNKNOWN
+
+        warnings: list[str] = []
+        if not scene_known:
+            warnings.append("unknown_scene")
+        if not sensor_known:
+            warnings.append("unknown_sensor")
+
+        scene_confidence = 0.9 if scene_known else 0.35
+
         return SceneResult(
             frame_id=meta.frame_id,
             trace_id=trace_id,
             scene_label=scene,
             sensor_type=sensor,
-            scene_confidence=0.9 if known else 0.35,
+            scene_confidence=scene_confidence,
             model_version="metadata_scene_baseline_v1",
-            warnings=warnings,
+            warnings=tuple(warnings),
         )

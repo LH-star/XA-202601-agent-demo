@@ -18,6 +18,10 @@
 
 `reference`：已有元数据/文件名解析的参考实现；正式场景分类模型、训练入口与独立评估尚待实现。
 
+当前 `BaselineSceneAnalyzer` 仅用于 Contracts v1 接口联调，**不是正式像素场景模型**。
+Issue #21 的正式四场景模型完成固定 test split 评估、模型登记和契约测试后，
+由同学 1 通过 `PipelineComponents.scene_analyzer` 替换当前 reference。
+
 ### 当前代码与实际作用
 
 - `baseline.py` 中的 `BaselineSceneAnalyzer` 从文件名解析 `IR/SAR` 和 `air/sea/urban/forest`。
@@ -99,3 +103,36 @@ class MySceneAnalyzer:
 - 输出只使用允许的场景、传感器和 warning code；
 - 提供可复现训练/推理配置、指标与按 sensor×scene 的报告；
 - 更新本 README 并通过新增测试。
+
+## 最小 PipelineComponents 注入示例
+
+以下示例展示如何使用当前 reference 组件构造 Pipeline：
+
+```python
+from decision.quality_baseline import BasicQualityEstimator
+from decision.rule_based import RuleBasedPlanner
+from detection.baseline import BaselineDetector
+from incremental.buffer import IncrementalBuffer
+from pipeline.controller import load_v1_image_input
+from pipeline.factory import PipelineComponents, build_pipeline
+from pipeline.preprocessing import IdentityPreprocessor
+from scene_understanding.baseline import BaselineSceneAnalyzer
+
+detectors = {
+    "baseline": BaselineDetector(4, detector_id="baseline"),
+    "det_ir": BaselineDetector(4, detector_id="det_ir"),
+    "det_sar": BaselineDetector(4, detector_id="det_sar"),
+}
+
+pipeline = build_pipeline(PipelineComponents(
+    preprocessor=IdentityPreprocessor(),
+    scene_analyzer=BaselineSceneAnalyzer(),
+    quality_estimator=BasicQualityEstimator(),
+    decision_engine=RuleBasedPlanner(),
+    detectors=detectors,
+    incremental_selector=IncrementalBuffer(),
+))
+
+item = load_v1_image_input(r"D:\path\to\image.png")
+result = pipeline.run(item, trace_id="demo")
+print(result.scene)

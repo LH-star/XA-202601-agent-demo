@@ -16,7 +16,9 @@
 
 ## 当前状态
 
-`reference`：`BasicQualityEstimator` 和 `RuleBasedPlanner` 已按 v1 接口接入；正式学习式质量/决策模型与策略消融尚待实现。
+- QualityEstimator: baseline 已完成，可计算模糊度、对比度、亮度、噪声等基本指标。
+- DecisionEngine: baseline 已完成，基于规则决策（参考 rule_based.py）。
+- 错误路径测试: 已通过 tests/test_quality_baseline.py 覆盖空图、单像素等边界情况。
 
 ### 当前代码与实际作用
 
