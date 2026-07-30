@@ -42,6 +42,13 @@ ONNX/OM backend 放在对应 `SceneAnalyzer` 或 `Detector` 封装内部，并�
 - 实现单帧阶段计时与多轮 benchmark，明确 warmup、测量次数、P50/P95/FPS 口径。
 - 与同学 3/4 核对模型输入名、shape、dtype、opset 和输出结构。
 - 获得真实 Ascend/CANN 环境后再实现 ATC/ACL 并报告实测结果；没有设备时不得宣称板端部署完成。
+
+## 模型预处理交接规范
+
+统一示例见 [正式模型接入指南](../docs/model_integration_guide.md#模型预处理交接规范)，唯一字段模板以本目录的 [ONNX 模型交付规范](export_onnx_spec.md) 为准。同学 6 必须从模型 `config_path` 读取或等价实现已经登记的 `input / preprocess / postprocess`，不得在 ONNX/ACL 代码中另写一套字段名或未登记默认值。
+
+部署验收必须使用同一组固定图片比较 PyTorch、ONNX Runtime 和 Ascend 输出。只有模型配置写 `postprocess.nms=host` 时才在模型外执行 NMS；图内或设备端已经执行 NMS 时不得重复执行。检测框始终按约定恢复到原图坐标，OM 原始输出不能被误认为最终 `DetectionResult`。
+
 - 最终交付独立可运行工程、模型转换脚本、环境说明、硬件演示素材和端侧性能报告。
 
 ## 输入类型（v1）

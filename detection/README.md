@@ -122,6 +122,12 @@ class EmptyDetector:
 yolo detect train data=artifacts/yolo_dataset/dataset.yaml model=yolov8n.pt imgsz=640 epochs=10 batch=4 workers=0 name=baseline_raw_10epoch
 ```
 
+## 模型预处理交接规范
+
+完整字段见 [正式模型接入指南](../docs/model_integration_guide.md#模型预处理交接规范)，唯一字段模板以 [ONNX 模型交付规范](../deployment/export_onnx_spec.md) 的 `input / preprocess / postprocess` 为准。同学 4 必须在 `det_ir_v1.yaml`、`det_sar_v1.yaml` 中记录实际的 `resize`、颜色空间、灰度转三通道规则、插值、padding、normalize、mean/std、dtype、layout、NMS 位置和坐标恢复方式，不得另建同义字段。
+
+当前 `YoloDetector` 把 `item.image` 交给 Ultralytics，因此不能仅根据常见 YOLO 经验填写 ONNX/昇腾预处理。正式权重确定后，应使用同一组固定 test 图片记录 PyTorch 实际输入行为，并让 ONNX Runtime 和 Ascend 前处理复现；最终 `DetectionResult.boxes` 始终恢复为原图 `xyxy_pixels`。
+
 ## 测试
 
 ```powershell
