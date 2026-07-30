@@ -1,6 +1,7 @@
 """测试 BaselineSceneAnalyzer 的行为：置信度逻辑、传感器影响、边界情况。"""
 
 import numpy as np
+import pytest
 from pathlib import Path
 from common.contracts import ImageInput, FrameMeta, SensorType, SceneLabel, SceneResult, Split
 from scene_understanding.baseline import BaselineSceneAnalyzer
@@ -99,25 +100,32 @@ class TestBaselineSceneAnalyzer:
         assert isinstance(result, SceneResult)
         assert result.scene_confidence in (0.35, 0.9)
 
-    def test_zero_image_handled_safely(self):
-        """极端输入值不应导致崩溃"""
+    @pytest.mark.parametrize("value", [np.nan, np.inf, -np.inf])
+    def test_scene_handles_non_finite_pixels_deterministically(self, value):
+        """SceneAnalyzer 不读取像素，遇到 NaN/Inf 时仍按 metadata/filename 返回确定结果"""
         meta = FrameMeta(
             frame_id="test",
-            image_path=Path("/fake/extreme.png"),
+            image_path=Path("/fake/ir_air_nonfinite.png"),
             label_path=Path("/fake/label.txt"),
             split=Split.TEST,
-            width=100,
-            height=100,
+            width=10,
+            height=10,
             sensor_type=SensorType.UNKNOWN,
             scene_label=SceneLabel.UNKNOWN,
             sha256=VALID_SHA256,
             process_version="v1",
         )
-        item = ImageInput(image=np.zeros((100, 100)), meta=meta)
-        result = BaselineSceneAnalyzer().analyze(item, "trace-123")
-        
-        assert isinstance(result.scene_confidence, float)
-        assert 0.0 <= result.scene_confidence <= 1.0
+        item = ImageInput(
+            meta=meta,
+            image=np.full((10, 10), value, dtype=np.float32),
+        )
+
+        result = BaselineSceneAnalyzer().analyze(item, "trace_non_finite")
+
+        assert result.scene_label == SceneLabel.AIR
+        assert result.sensor_type == SensorType.IR
+        assert result.scene_confidence == 0.9
+        assert result.warnings == ()
     def test_scene_sensor_warning_combinations(self):
         """测试 scene_known 和 sensor_known 的四种组合警告"""
         # 1. 已知场景 + 已知传感器 -> 无警告

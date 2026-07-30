@@ -103,3 +103,36 @@ class MySceneAnalyzer:
 - 输出只使用允许的场景、传感器和 warning code；
 - 提供可复现训练/推理配置、指标与按 sensor×scene 的报告；
 - 更新本 README 并通过新增测试。
+
+## 最小 PipelineComponents 注入示例
+
+以下示例展示如何使用当前 reference 组件构造 Pipeline：
+
+```python
+from decision.quality_baseline import BasicQualityEstimator
+from decision.rule_based import RuleBasedPlanner
+from detection.baseline import BaselineDetector
+from incremental.buffer import IncrementalBuffer
+from pipeline.controller import load_v1_image_input
+from pipeline.factory import PipelineComponents, build_pipeline
+from pipeline.preprocessing import IdentityPreprocessor
+from scene_understanding.baseline import BaselineSceneAnalyzer
+
+detectors = {
+    "baseline": BaselineDetector(4, detector_id="baseline"),
+    "det_ir": BaselineDetector(4, detector_id="det_ir"),
+    "det_sar": BaselineDetector(4, detector_id="det_sar"),
+}
+
+pipeline = build_pipeline(PipelineComponents(
+    preprocessor=IdentityPreprocessor(),
+    scene_analyzer=BaselineSceneAnalyzer(),
+    quality_estimator=BasicQualityEstimator(),
+    decision_engine=RuleBasedPlanner(),
+    detectors=detectors,
+    incremental_selector=IncrementalBuffer(),
+))
+
+item = load_v1_image_input(r"D:\path\to\image.png")
+result = pipeline.run(item, trace_id="demo")
+print(result.scene)

@@ -23,7 +23,7 @@ class BaselineSceneAnalyzer:
                 (SceneLabel(value) for value in ("air", "sea", "urban", "forest") if value in tokens),
                 SceneLabel.UNKNOWN,
             )
-        # === 修改开始 ===
+
         scene_known = scene is not SceneLabel.UNKNOWN
         sensor_known = sensor is not SensorType.UNKNOWN
 
