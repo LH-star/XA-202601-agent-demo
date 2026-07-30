@@ -5,17 +5,41 @@ should be a candidate for future incremental training.  It does **not**
 train, update model weights, or copy restricted image data to Git.
 
 Candidates are tracked with enough metadata to reconstruct a reproducible
-offline replay: fixed seed, data version, source stage, frame id, and
-selection reason.
+offline replay: data version, source stage (derived from the frameʼs split),
+frame id, and selection reason.
+
+Selection is a deterministic threshold decision — lower confidence scores
+fall below the threshold and trigger candidacy.  There is no randomised
+component; the ``seed`` field is retained solely for traceability in
+snapshots and logs.
 """
 
 from __future__ import annotations
 
-import random
 from dataclasses import dataclass, field
 from typing import Any
 
-from common.contracts import DetectionResult, ImageInput, IncrementalSelectionResult
+from common.contracts import (
+    DetectionResult,
+    ImageInput,
+    IncrementalSelectionResult,
+    Split,
+)
+
+# Split → stage mapping for deriving the source stage from approved
+# input metadata.  The selector does *not* accept a free‑form stage
+# parameter — it infers the stage from ``item.meta.split``.
+_SPLIT_TO_STAGE: dict[Split, str] = {
+    Split.TRAIN: "base_train",
+    Split.VAL: "base_val",
+    Split.TEST: "base_test",
+    Split.INCREMENTAL: "incremental",
+}
+
+# Splits whose samples must never enter the training candidate pool.
+# This set exists to prevent test‑/validation‑set leakage into future
+# Replay or KD training.
+_EVAL_ONLY_SPLITS: frozenset[Split] = frozenset({Split.VAL, Split.TEST})
 
 
 @dataclass
@@ -41,7 +65,8 @@ class IncrementalBuffer:
         Score below which a frame is considered a candidate (lower
         confidence → more likely to be selected).
     seed:
-        Fixed seed for reproducibility of any randomised selection logic.
+        Traceability seed recorded in snapshots.  The current selection
+        logic is deterministic and does **not** consume this seed.
     data_version:
         Identifier for the data split version (e.g. ``"base_split_v1"``).
     """
@@ -55,7 +80,6 @@ class IncrementalBuffer:
         self.uncertainty_threshold = uncertainty_threshold
         self.seed = seed
         self.data_version = data_version
-        self._rng = random.Random(seed)
         self.items: list[CandidateRecord] = []
 
     # ------------------------------------------------------------------
@@ -66,10 +90,15 @@ class IncrementalBuffer:
         self,
         item: ImageInput,
         detections: DetectionResult,
-        *,
-        stage: str = "",
     ) -> IncrementalSelectionResult:
         """Evaluate one frame and decide whether to keep it as a candidate.
+
+        Implements :class:`common.interfaces.IncrementalSelector`.
+
+        The source stage is derived from ``item.meta.split``.  Frames whose
+        split is ``VAL`` or ``TEST`` are **never** buffered (they are
+        evaluation‑only) — the selection result is still returned so the
+        pipeline can log the decision, but no candidate record is stored.
 
         Parameters
         ----------
@@ -77,10 +106,6 @@ class IncrementalBuffer:
             Frame metadata and image array.
         detections:
             Detection results for the frame.
-        stage:
-            Source stage string (e.g. ``"base_train"``, ``"base_val"``)
-            from the incremental manifest.  Recorded in the candidate log
-            to enable stage‑aware replay.
 
         Returns
         -------
@@ -92,7 +117,15 @@ class IncrementalBuffer:
         reason = "low_confidence" if selected else "not_selected"
         uncertainty = float(1.0 - maximum_score)
 
-        if selected:
+        # Derive stage from approved input metadata — never from a free-form
+        # caller parameter that the public protocol does not declare.
+        split = item.meta.split
+        stage = _SPLIT_TO_STAGE.get(split, split.value)
+
+        # Evaluation-only splits must never enter the training candidate pool.
+        can_buffer = split not in _EVAL_ONLY_SPLITS
+
+        if selected and can_buffer:
             self.items.append(
                 CandidateRecord(
                     frame_id=item.meta.frame_id,

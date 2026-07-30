@@ -293,6 +293,189 @@ class TestManifestErrorCases:
         with pytest.raises(ContractError, match="Unknown stage"):
             load_incremental_manifest(manifest)
 
+    # --- registered incremental stage -----------------------------------------
+
+    def test_loader_accepts_registered_incremental_stage(self, tmp_path):
+        manifest = tmp_path / "reg_inc.csv"
+        manifest.write_text(
+            "image_path,label_path,split,stage,class_ids,sensor_type,scene_label\n"
+            "../artifacts/x.png,../artifacts/x.txt,incremental,incremental_round_1,1,IR,air\n",
+            encoding="utf-8",
+        )
+        samples = load_incremental_manifest(
+            manifest,
+            allowed_incremental_stages={"incremental_round_1"},
+        )
+        assert len(samples) == 1
+        assert samples[0].stage == "incremental_round_1"
+
+    def test_loader_rejects_unregistered_incremental_stage(self, tmp_path):
+        """incremental_round_2 is NOT registered → loader must reject it."""
+        manifest = tmp_path / "unreg_inc.csv"
+        manifest.write_text(
+            "image_path,label_path,split,stage,class_ids,sensor_type,scene_label\n"
+            "../artifacts/x.png,../artifacts/x.txt,incremental,incremental_round_2,1,IR,air\n",
+            encoding="utf-8",
+        )
+        with pytest.raises(ContractError, match="Unknown stage"):
+            load_incremental_manifest(
+                manifest,
+                allowed_incremental_stages={"incremental_round_1"},
+            )
+
+    # --- split‑stage mismatch -------------------------------------------------
+
+    def test_loader_rejects_split_stage_mismatch_train_with_base_test(self, tmp_path):
+        manifest = tmp_path / "mismatch1.csv"
+        manifest.write_text(
+            "image_path,label_path,split,stage,class_ids,sensor_type,scene_label\n"
+            "../artifacts/x.png,../artifacts/x.txt,train,base_test,1,IR,air\n",
+            encoding="utf-8",
+        )
+        with pytest.raises(ContractError, match="split.*pair"):
+            load_incremental_manifest(manifest)
+
+    def test_loader_rejects_split_stage_mismatch_val_with_base_train(self, tmp_path):
+        manifest = tmp_path / "mismatch2.csv"
+        manifest.write_text(
+            "image_path,label_path,split,stage,class_ids,sensor_type,scene_label\n"
+            "../artifacts/x.png,../artifacts/x.txt,val,base_train,1,IR,air\n",
+            encoding="utf-8",
+        )
+        with pytest.raises(ContractError, match="split.*pair"):
+            load_incremental_manifest(manifest)
+
+    def test_loader_rejects_split_stage_mismatch_test_with_base_val(self, tmp_path):
+        manifest = tmp_path / "mismatch3.csv"
+        manifest.write_text(
+            "image_path,label_path,split,stage,class_ids,sensor_type,scene_label\n"
+            "../artifacts/x.png,../artifacts/x.txt,test,base_val,1,IR,air\n",
+            encoding="utf-8",
+        )
+        with pytest.raises(ContractError, match="split.*pair"):
+            load_incremental_manifest(manifest)
+
+    # --- out‑of‑range class_ids -----------------------------------------------
+
+    def test_loader_rejects_out_of_range_class_id(self, tmp_path):
+        manifest = tmp_path / "oor_class.csv"
+        manifest.write_text(
+            "image_path,label_path,split,stage,class_ids,sensor_type,scene_label\n"
+            "../artifacts/x.png,../artifacts/x.txt,train,base_train,99,IR,air\n",
+            encoding="utf-8",
+        )
+        with pytest.raises(ContractError, match="not in the allowed set"):
+            load_incremental_manifest(
+                manifest,
+                allowed_class_ids={0, 1, 2, 3},
+            )
+
+    def test_loader_rejects_multiple_out_of_range_class_ids(self, tmp_path):
+        manifest = tmp_path / "oor_multi.csv"
+        manifest.write_text(
+            "image_path,label_path,split,stage,class_ids,sensor_type,scene_label\n"
+            "../artifacts/x.png,../artifacts/x.txt,train,base_train,0|5|3,IR,air\n",
+            encoding="utf-8",
+        )
+        with pytest.raises(ContractError, match="not in the allowed set"):
+            load_incremental_manifest(
+                manifest,
+                allowed_class_ids={0, 1, 2, 3},
+            )
+
+    def test_allowed_class_ids_none_skips_range_check(self, tmp_path):
+        """When allowed_class_ids is None, all non‑negative IDs are accepted."""
+        manifest = tmp_path / "no_range.csv"
+        manifest.write_text(
+            "image_path,label_path,split,stage,class_ids,sensor_type,scene_label\n"
+            "../artifacts/x.png,../artifacts/x.txt,train,base_train,99,IR,air\n",
+            encoding="utf-8",
+        )
+        samples = load_incremental_manifest(manifest)  # no allowed_class_ids
+        assert samples[0].class_ids == (99,)
+
+    # --- UNKNOWN sensor / scene -----------------------------------------------
+
+    def test_loader_rejects_unknown_sensor(self, tmp_path):
+        manifest = tmp_path / "unknown_sensor.csv"
+        manifest.write_text(
+            "image_path,label_path,split,stage,class_ids,sensor_type,scene_label\n"
+            "../artifacts/x.png,../artifacts/x.txt,train,base_train,1,UNKNOWN,air\n",
+            encoding="utf-8",
+        )
+        with pytest.raises(ContractError, match="sensor_type.*UNKNOWN"):
+            load_incremental_manifest(manifest)
+
+    def test_loader_rejects_unknown_scene(self, tmp_path):
+        manifest = tmp_path / "unknown_scene.csv"
+        manifest.write_text(
+            "image_path,label_path,split,stage,class_ids,sensor_type,scene_label\n"
+            "../artifacts/x.png,../artifacts/x.txt,train,base_train,1,IR,unknown\n",
+            encoding="utf-8",
+        )
+        with pytest.raises(ContractError, match="scene_label.*UNKNOWN"):
+            load_incremental_manifest(manifest)
+
+    # --- absolute paths -------------------------------------------------------
+
+    def test_loader_rejects_absolute_image_path(self, tmp_path):
+        # Use a platform-native absolute path so Path.is_absolute() is True.
+        abs_path = str(tmp_path / "abs_image.png")
+        manifest = tmp_path / "abs_path.csv"
+        manifest.write_text(
+            "image_path,label_path,split,stage,class_ids,sensor_type,scene_label\n"
+            f"{abs_path},../artifacts/x.txt,train,base_train,1,IR,air\n",
+            encoding="utf-8",
+        )
+        with pytest.raises(ContractError, match="absolute path"):
+            load_incremental_manifest(manifest)
+
+    def test_loader_rejects_absolute_label_path(self, tmp_path):
+        abs_label = str(tmp_path / "abs_label.txt")
+        manifest = tmp_path / "abs_label.csv"
+        manifest.write_text(
+            "image_path,label_path,split,stage,class_ids,sensor_type,scene_label\n"
+            f"../artifacts/x.png,{abs_label},train,base_train,1,IR,air\n",
+            encoding="utf-8",
+        )
+        with pytest.raises(ContractError, match="absolute path"):
+            load_incremental_manifest(manifest)
+
+    def test_loader_rejects_empty_path(self, tmp_path):
+        manifest = tmp_path / "empty_path.csv"
+        manifest.write_text(
+            "image_path,label_path,split,stage,class_ids,sensor_type,scene_label\n"
+            " ,../artifacts/x.txt,train,base_train,1,IR,air\n",
+            encoding="utf-8",
+        )
+        with pytest.raises(ContractError, match="image_path"):
+            load_incremental_manifest(manifest)
+
+    # --- extra CSV cells ------------------------------------------------------
+
+    def test_loader_rejects_extra_csv_cells(self, tmp_path):
+        manifest = tmp_path / "extra_cells.csv"
+        with manifest.open("w", newline="", encoding="utf-8") as fh:
+            writer = csv.DictWriter(
+                fh,
+                fieldnames=[
+                    "image_path",
+                    "label_path",
+                    "split",
+                    "stage",
+                    "class_ids",
+                    "sensor_type",
+                    "scene_label",
+                ],
+            )
+            writer.writeheader()
+            # Write a row with one extra trailing cell (8 cells for 7 columns).
+            fh.write(
+                "../artifacts/x.png,../artifacts/x.txt,train,base_train,1,IR,air,extra_field\n"
+            )
+        with pytest.raises(ContractError, match="extra cells"):
+            load_incremental_manifest(manifest)
+
     def test_unknown_sensor_type_raises_contract_error(self, tmp_path):
         manifest = tmp_path / "bad_sensor.csv"
         manifest.write_text(

@@ -29,15 +29,17 @@
 
 `manifest`：增量 manifest loader 已完成 (#14)。支持 750 行全字段解析、相对路径解析、class_ids 去重、stage 校验和完整的错误测试。
 
-`buffer`：在线 `IncrementalBuffer.select()` 已实现 v1 `IncrementalSelector` 并返回结构化结果。固定 seed=42、data_version="base_split_v1"。候选追踪包含 frame_id、image_path、stage、reason、uncertainty_score。不复制受限图像、不复制原图、不训练模型。正式选样策略、离线 `IncrementalEvaluator`、Replay/KD/EWC 均未完成。
+`buffer`：在线 `IncrementalBuffer.select()` 已实现 v1 `IncrementalSelector` 并返回结构化结果。固定 seed=42（仅用于快照溯源，当前选择逻辑为确定性阈值判断）、data_version="base_split_v1"。候选追踪包含 frame_id、image_path、stage、reason、uncertainty_score。不复制受限图像、不复制原图、不训练模型。正式选样策略、离线 `IncrementalEvaluator`、Replay/KD/EWC 均未完成。
 
 ### 候选追踪规则
 
-1. **固定 seed (42)** — 确保可复现的随机选择。
-2. **data_version = "base_split_v1"** — 记录数据版本。
-3. **候选记录字段** — frame_id、image_path、stage、reason、uncertainty_score。
-4. **不复制原图** — 只存储元数据路径，不拷贝图像文件到 Git。
-5. **来源 stage** — 从 manifest 的 stage 字段追踪候选来源（base_train/base_val/base_test）。
+1. **确定性阈值选择** — 低置信度样本（最高分 < uncertainty_threshold）作为候选。
+2. **seed 仅作溯源** — seed=42 记录在快照中，当前不参与随机抽样。
+3. **data_version = "base_split_v1"** — 记录数据版本。
+4. **候选记录字段** — frame_id、image_path、stage、reason、uncertainty_score。
+5. **不复制原图** — 只存储元数据路径，不拷贝图像文件到 Git。
+6. **来源 stage** — 从 `item.meta.split` 自动推导（`train`→`base_train`，`val`→`base_val`，`test`→`base_test`）。
+7. **防泄漏** — `val` 和 `test` 样本只评估，不进入训练候选池。
 
 ## MVP/reference 边界
 
@@ -83,13 +85,16 @@ class IncrementalEvaluator(Protocol):
 ```python
 from incremental.manifest import load_incremental_manifest, validate_stage
 
-# 加载 canonical manifest
-samples = load_incremental_manifest("docs/incremental_split_manifest.csv")
+# 加载 canonical manifest（含类别范围和增量 stage 登记）
+samples = load_incremental_manifest(
+    "docs/incremental_split_manifest.csv",
+    allowed_class_ids={0, 1, 2, 3},
+)
 assert len(samples) == 750
 
 # 取一个样本
 s = samples[0]
-print(s.image_path)    # 绝对路径
+print(s.image_path)    # 绝对路径（由 loader 基于 manifest 目录解析）
 print(s.class_ids)     # (1,) 去重排序后的 tuple
 print(s.stage)         # "base_train"
 
@@ -105,7 +110,10 @@ validate_stage("incremental_round_1", {"incremental_round_1"})  # OK
 from incremental.buffer import IncrementalBuffer
 
 buffer = IncrementalBuffer(seed=42, data_version="base_split_v1")
-result = buffer.select(image_input, detections, stage="base_test")
+
+# stage 自动从 item.meta.split 推导，无需手动传递
+# val/test 样本始终不进入候选池
+result = buffer.select(image_input, detections)
 
 print(result.selected)          # bool
 print(result.reason)            # "low_confidence" | "not_selected"

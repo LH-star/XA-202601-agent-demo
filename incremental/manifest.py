@@ -6,10 +6,16 @@ Responsibilities
   ``IncrementalSample`` records.
 * Resolve relative paths against the manifestʼs parent directory so
   the loader works regardless of the callerʼs ``cwd``.
+* Reject absolute paths — manifests must use portable relative paths.
 * Validate and normalise the *stage* field — only explicitly registered
   incremental stages are accepted; prefix-based heuristics are rejected.
+* Enforce split‑stage correspondence (train↔base_train, val↔base_val,
+  test↔base_test).
 * Parse ``class_ids`` into a deduplicated, sorted tuple of non‑negative
-  integers.  Illegal values raise ``ContractError``.
+  integers within the allowed range.  Illegal values raise ``ContractError``.
+* Reject ``SensorType.UNKNOWN`` and ``SceneLabel.UNKNOWN`` — only confirmed
+  data domains (IR/SAR, air/sea/urban/forest) are accepted.
+* Reject rows with extra CSV cells beyond the declared header.
 """
 
 from __future__ import annotations
@@ -27,6 +33,43 @@ from common.errors import ContractError
 # ---------------------------------------------------------------------------
 
 _BASE_STAGES: frozenset[str] = frozenset({"base_train", "base_val", "base_test"})
+
+# Split → stage mapping for the frozen base split protocol.
+# Any row whose *split* and *stage* do not match these pairs is rejected.
+_SPLIT_STAGE_MAP: dict[Split, str] = {
+    Split.TRAIN: "base_train",
+    Split.VAL: "base_val",
+    Split.TEST: "base_test",
+}
+
+
+def validate_split_stage_pair(split: Split, stage: str) -> None:
+    """Raise ``ContractError`` if *split* and *stage* do not correspond.
+
+    The frozen protocol requires:
+
+    ========= ============
+    split      stage
+    ========= ============
+    ``train``  ``base_train``
+    ``val``    ``base_val``
+    ``test``   ``base_test``
+    ========= ============
+
+    Raises
+    ------
+    ContractError
+        If the pair is inconsistent.
+    """
+    expected = _SPLIT_STAGE_MAP.get(split)
+    if expected is None:
+        # Split.INCREMENTAL or future splits are not yet paired.
+        return
+    if stage != expected:
+        raise ContractError(
+            f"split={split.value!r} must pair with stage={expected!r}, "
+            f"got stage={stage!r}"
+        )
 
 
 def validate_stage(
@@ -181,21 +224,46 @@ def _parse_class_ids(raw: str) -> tuple[int, ...]:
 
 
 def _resolve_path(manifest_dir: Path, raw: str, *, column: str) -> Path:
-    """Resolve a relative path from the CSV against *manifest_dir*."""
+    """Resolve a *relative* path from the CSV against *manifest_dir*.
+
+    Absolute paths are rejected — manifests must use portable relative paths
+    so that every team member can reproduce the data layout after running
+    ``tools.bootstrap_local_data``.
+    """
     if not isinstance(raw, str) or not raw.strip():
         raise ContractError(f"{column} must be a non-empty string")
+    raw_path = Path(raw)
+    if raw_path.is_absolute():
+        raise ContractError(
+            f"{column} must be a relative path, got absolute path {raw!r}"
+        )
     candidate = manifest_dir / raw
     resolved = candidate.resolve()
     return resolved
 
 
-def load_incremental_manifest(path: str | Path) -> list[IncrementalSample]:
+def load_incremental_manifest(
+    path: str | Path,
+    *,
+    allowed_incremental_stages: Collection[str] = (),
+    allowed_class_ids: Collection[int] | None = None,
+) -> list[IncrementalSample]:
     """Load the tracked incremental manifest CSV.
 
     Parameters
     ----------
     path:
         Path to ``incremental_split_manifest.csv`` (or equivalent).
+    allowed_incremental_stages:
+        Extra stage values that are permitted beyond the built‑in
+        ``base_train / base_val / base_test`` set.  Stages whose name
+        merely *starts with* ``incremental_`` are **not** automatically
+        accepted — they must appear in this collection.
+    allowed_class_ids:
+        If provided, every ``class_id`` in the manifest must belong to
+        this collection.  Pass the set of class IDs from the frozen
+        dataset configuration (e.g. ``{0, 1, 2, 3}``) to reject
+        out‑of‑range values.  ``None`` (default) skips range validation.
 
     Returns
     -------
@@ -209,13 +277,18 @@ def load_incremental_manifest(path: str | Path) -> list[IncrementalSample]:
         If *path* does not exist.
     ContractError
         If the CSV is missing required columns, contains illegal values,
-        or references a stage that fails :func:`validate_stage`.
+        references a stage that fails :func:`validate_stage`, contains a
+        split‑stage mismatch, an out‑of‑range ``class_id``, an unknown
+        sensor/scene enum, an absolute path, or extra cells beyond the header.
     """
     manifest_path = Path(path).resolve()
     if not manifest_path.is_file():
         raise FileNotFoundError(f"Manifest not found: {manifest_path}")
 
     manifest_dir = manifest_path.parent
+    allowed_class_set: frozenset[int] | None = (
+        frozenset(allowed_class_ids) if allowed_class_ids is not None else None
+    )
 
     samples: list[IncrementalSample] = []
 
@@ -234,7 +307,16 @@ def load_incremental_manifest(path: str | Path) -> list[IncrementalSample]:
             )
 
         for row_num, row in enumerate(reader, start=2):  # header is line 1
-            # --- detect missing columns (DictReader returns '' for missing) ---
+            # --- reject extra cells beyond the header --------------------------------
+            if row.get(None):
+                extra = row[None]
+                raise ContractError(
+                    f"Row {row_num}: unexpected extra cells beyond header "
+                    f"({len(_EXPECTED_COLUMNS)} columns expected, "
+                    f"got extra: {extra!r})"
+                )
+
+            # --- detect missing columns (DictReader returns '' for missing) ---------
             missing = [col for col in _EXPECTED_COLUMNS if col not in row or row[col] is None]
             if missing:
                 raise ContractError(
@@ -278,10 +360,21 @@ def load_incremental_manifest(path: str | Path) -> list[IncrementalSample]:
             split = _SPLIT_MAP[split_lower]
 
             # --- stage validation --------------------------------------------------------
-            stage = validate_stage(raw_stage.strip())
+            stage = validate_stage(raw_stage.strip(), allowed_incremental_stages)
+
+            # --- split‑stage correspondence ----------------------------------------------
+            validate_split_stage_pair(split, stage)
 
             # --- class_ids ---------------------------------------------------------------
             class_ids = _parse_class_ids(raw_class_ids)
+
+            if allowed_class_set is not None:
+                for idx, cid in enumerate(class_ids):
+                    if cid not in allowed_class_set:
+                        raise ContractError(
+                            f"Row {row_num}: class_ids[{idx}]={cid} is not in "
+                            f"the allowed set {sorted(allowed_class_set)}"
+                        )
 
             # --- sensor_type enum --------------------------------------------------------
             try:
@@ -292,6 +385,12 @@ def load_incremental_manifest(path: str | Path) -> list[IncrementalSample]:
                     f"Allowed: {[s.value for s in SensorType]}"
                 ) from None
 
+            if sensor_type is SensorType.UNKNOWN:
+                raise ContractError(
+                    f"Row {row_num}: sensor_type must not be UNKNOWN. "
+                    f"Allowed: IR, SAR"
+                )
+
             # --- scene_label enum --------------------------------------------------------
             try:
                 scene_label = SceneLabel(raw_scene.strip().lower())
@@ -300,6 +399,12 @@ def load_incremental_manifest(path: str | Path) -> list[IncrementalSample]:
                     f"Row {row_num}: unknown scene_label {raw_scene!r}. "
                     f"Allowed: {[s.value for s in SceneLabel]}"
                 ) from None
+
+            if scene_label is SceneLabel.UNKNOWN:
+                raise ContractError(
+                    f"Row {row_num}: scene_label must not be UNKNOWN. "
+                    f"Allowed: air, sea, urban, forest"
+                )
 
             sample = IncrementalSample(
                 image_path=image_path,
