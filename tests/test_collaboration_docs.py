@@ -531,13 +531,15 @@ def test_backlog_lists_all_published_issues_and_synced_handoff_rules():
         13: "W1-S3-01",
         14: "W1-S5-01",
         15: "W1-S6-01",
-        16: "W3-S2-01",
+        16: "W2-S2-02",
         17: "W2-S4-01",
         18: "W2-S4-02",
         19: "总览",
         21: "W2-S3-01",
         22: "W2-S5-01",
         23: "W2-S6-01",
+        33: "W3-S2-01",
+        34: "W2-S1-02",
     }
     for issue_number, task_id in required_issue_links.items():
         issue_url = (
@@ -558,9 +560,10 @@ def test_backlog_lists_all_published_issues_and_synced_handoff_rules():
         "同学 4 负责 PT→ONNX",
         "同学 6 负责 ONNX Runtime",
         "blocked by #16",
+        "不阻塞 raw 检测 baseline",
         "不新增天气、雾、雨、遮挡或干扰监督标签",
         "截图、工作日志、官方示例图或官方原始预训练权重",
-        "暂缓，规划保留，本轮不实施",
+        "开放，优先实施",
         "暂缓不等于完成",
         "不记录 PR 复审进度",
     ]
@@ -569,6 +572,91 @@ def test_backlog_lists_all_published_issues_and_synced_handoff_rules():
     assert "等待 PR 复审" not in backlog
     for issue_number in required_issue_links:
         assert backlog.count(f"### [#{issue_number} ") == 1
+
+
+def test_backlog_splits_sensor_views_from_augmentation_and_keeps_contracts_v1():
+    backlog = (ROOT / "docs/issue_backlog.md").read_text(encoding="utf-8")
+    deployment = (ROOT / "deployment/README.md").read_text(encoding="utf-8")
+
+    required_terms = [
+        "W2-S2-02",
+        "构建 canonical IR/SAR YOLO 训练视图",
+        "只负责解除 #17/#18 的数据入口阻塞",
+        "W3-S2-01",
+        "生成分模态增强候选并维护排除清单",
+        "不阻塞 raw 检测 baseline",
+        "Contracts v1 正式组件装配",
+        "requested_detector_id",
+        "resolved_detector_id",
+        "轻量可部署决策策略模型 v1",
+        "PT/ONNX/OM 后处理与原图坐标一致性",
+        "ONNX Runtime CPU backend、benchmark 与 Pipeline 计时接入",
+        "更新 `docs/data_engineering_report.md`",
+        "`sensor_type` 只能是 `IR / SAR / UNKNOWN`",
+    ]
+    missing_terms = [term for term in required_terms if term not in backlog]
+    assert not missing_terms, f"docs/issue_backlog.md missing revised plan: {missing_terms}"
+
+    forbidden_terms = [
+        "Pipeline v2",
+        "Decision Model v1",
+        "IR/SAR sensor views、独立增强候选与 excluded 清单",
+    ]
+    misleading_terms = [term for term in forbidden_terms if term in backlog]
+    assert not misleading_terms, (
+        f"docs/issue_backlog.md contains obsolete plan terms: {misleading_terms}"
+    )
+    assert "平均/P95/FPS" in deployment
+    assert "P50/P95" not in deployment
+
+
+def test_backlog_aligns_published_and_future_work_with_competition_requirements():
+    backlog = (ROOT / "docs/issue_backlog.md").read_text(encoding="utf-8")
+    contracts = (ROOT / "docs/module_contracts.md").read_text(encoding="utf-8")
+    incremental = (ROOT / "incremental/README.md").read_text(encoding="utf-8")
+    decision = (ROOT / "decision/README.md").read_text(encoding="utf-8")
+    deployment = (ROOT / "deployment/README.md").read_text(encoding="utf-8")
+
+    required_terms = [
+        "无旧基础样本类别增量",
+        "增量阶段不得读取 base 图像或标签",
+        "多轮增量",
+        "KRR 允许大于 1",
+        "轻量可部署决策策略模型 v1",
+        "规则策略只作为 fallback",
+        "至少三个不同功能模型",
+        "场景描述",
+        "所有正式模型",
+        "2026 年 9 月 15 日",
+        "mAP50 与 mAP50-95",
+        "最终多模态输入格式",
+        "重开，先用 toy/正式 ONNX 并行开发",
+        "暂缓，GitHub Issue 已关闭",
+        "后续 Issue 发布门禁",
+        "8 月 7 日",
+        "接口、动作空间、配置、adapter、训练入口和测试",
+    ]
+    missing_terms = [term for term in required_terms if term not in backlog]
+    assert not missing_terms, (
+        f"docs/issue_backlog.md missing competition alignment: {missing_terms}"
+    )
+
+    obsolete_terms = [
+        "| Replay baseline |",
+        "| Replay + KD |",
+        "先实现 Replay，再实现 Replay+KD",
+    ]
+    present_obsolete_terms = [term for term in obsolete_terms if term in backlog]
+    assert not present_obsolete_terms, (
+        f"docs/issue_backlog.md keeps obsolete incremental plan: "
+        f"{present_obsolete_terms}"
+    )
+    assert "增量阶段不得读取 base 图像或标签" in contracts
+    assert "Replay + KD" not in contracts
+    assert "增量阶段只能使用增量数据集" in incremental
+    assert "旧基础样本 Replay" in incremental
+    assert "至少三个不同功能模型" in decision
+    assert "所有正式模型" in deployment
 
 
 def test_repository_provides_required_github_task_issue_form():
@@ -1227,3 +1315,18 @@ def test_model_integration_guide_defines_preprocessing_handoff():
     assert "唯一字段模板" in section
     assert "模型预处理交接规范" in detection
     assert "模型预处理交接规范" in deployment
+
+
+def test_model_handoff_covers_decision_and_no_old_data_incremental_learning():
+    root_readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    contracts = (ROOT / "docs" / "module_contracts.md").read_text(encoding="utf-8")
+    guide = (ROOT / "docs" / "model_integration_guide.md").read_text(
+        encoding="utf-8"
+    )
+
+    assert "无旧基础样本类别增量" in root_readme
+    assert "已登记的场景、决策、检测和增量候选 ONNX/OM" in root_readme
+    assert "无旧基础样本类别增量、KD/LwF/EWC" in contracts
+    assert "artifacts/models/decision/<model_id>/" in guide
+    assert "SceneAnalyzer、DecisionEngine 或 Detector" in guide
+    assert "场景、决策、检测模型以及晋级后的增量候选模型" in guide

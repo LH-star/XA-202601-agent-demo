@@ -51,6 +51,7 @@ def structured_path_with_component(field: str, component: str) -> str:
 def test_example_model_registry_is_loadable():
     registry = load_model_registry(ROOT / "configs/model_registry.example.yaml")
     model = registry.get("det_ir_v1")
+    decision_model = registry.get("decision_v1")
 
     assert registry.registry_version == "1.0"
     assert model.module == "detection"
@@ -60,6 +61,14 @@ def test_example_model_registry_is_loadable():
     assert model.version == "1.0.0"
     assert model.reproduce_command
     assert "python" in model.reproduce_command
+    assert decision_model.module == "decision"
+    assert decision_model.owner == "student_3"
+    assert decision_model.artifact_path == Path(
+        "artifacts/models/decision/decision_v1/model.pt"
+    )
+    assert {
+        artifact.dataset_version for artifact in registry.models.values()
+    } == {"base_split_v1"}
 
 
 @pytest.mark.parametrize("missing", ["version", "reproduce_command"])

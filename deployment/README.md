@@ -1,6 +1,6 @@
 # 昇腾 310B 部署与工程化模块
 
-ONNX/OM backend 放在对应 `SceneAnalyzer` 或 `Detector` 封装内部，并把私有输出适配成公共 Contract。逐帧耗时由 Pipeline 汇总为 `DeploymentTimingResult`，离线硬件测试返回 `DeploymentBenchmarkResult`；资源位置与边界见 [正式模型接入指南](../docs/model_integration_guide.md)。
+ONNX/OM backend 放在对应 `SceneAnalyzer`、`DecisionEngine` 或 `Detector` 封装内部，并把私有输出适配成公共 Contract。逐帧耗时由 Pipeline 汇总为 `DeploymentTimingResult`，离线硬件测试返回 `DeploymentBenchmarkResult`；资源位置与边界见 [正式模型接入指南](../docs/model_integration_guide.md)。
 
 ## 负责人
 
@@ -8,11 +8,11 @@ ONNX/OM backend 放在对应 `SceneAnalyzer` 或 `Detector` 封装内部，并�
 
 ## 模块职责
 
-接收同学 3 的场景 ONNX 和同学 4 的检测 ONNX，完成模型检查、CPU 对照、ATC 转换、CANN/ACL 推理、端到端计时和板端工程打包。获得真实 310B 设备后再完成 OM、量化、FPS/mAP 实测与演示视频；没有真实设备不得声明板端结果。
+接收模型负责人交付的场景、任务决策、检测和增量候选 ONNX，完成模型检查、CPU 对照、ATC 转换、CANN/ACL 推理、端到端计时和板端工程打包。获得真实 310B 设备后再完成所有正式模型的 OM、量化、FPS/mAP 实测与演示视频；没有真实设备不得声明板端结果。
 
 ## 代码放置位置
 
-`deployment/`；模型导出由同学 3、4 提供，Pipeline 调用由同学 1 集成。
+`deployment/`；模型导出由同学 3、4、5 按各自模型负责，Pipeline 调用由同学 1 集成。
 
 任务领取、接口交付和验收命令统一见 [同学 6：部署与工程化交付卡](../docs/issue_backlog.md#同学-6部署与工程化交付卡)。任务状态只在 backlog 更新，本 README 只说明模块边界和使用方式。
 
@@ -32,16 +32,16 @@ ONNX/OM backend 放在对应 `SceneAnalyzer` 或 `Detector` 封装内部，并�
 - 本目录当前没有部署 MVP、ONNX Runtime backend、OM 推理代码或真实设备 benchmark。
 - Contracts 中的计时和 benchmark 结果类型属于正式公共基础，不是部署成果。
 - CPU/mock 测试只能验证接口和统计口径，不能替代昇腾 310B 实测。
-- 部署 backend 应封装在对应 SceneAnalyzer 或 Detector 适配器内部，不能把设备私有输出泄露给 Pipeline。
+- 部署 backend 应封装在对应 SceneAnalyzer、DecisionEngine 或 Detector 适配器内部，不能把设备私有输出泄露给 Pipeline。
 
 **退役条件：**当前没有可退役的部署 MVP。未来若增加 CPU/mock reference，只有真实后端完成一致性测试、设备实测和模型资源登记，并且 Pipeline 不再依赖 mock 时，才能从默认运行路径移除；仍用于 CI 的 mock 应留在测试夹具中。
 
 ### 负责人接下来要完成的事项
 
 - 先实现 ONNX 输入输出检查和 CPU/ONNX Runtime backend，建立可在普通电脑验证的最小闭环。
-- 实现单帧阶段计时与多轮 benchmark，明确 warmup、测量次数、P50/P95/FPS 口径。
-- 与同学 3/4 核对模型输入名、shape、dtype、opset 和输出结构。
-- 获得真实 Ascend/CANN 环境后再实现 ATC/ACL 并报告实测结果；没有设备时不得宣称板端部署完成。
+- 实现单帧阶段计时与多轮 benchmark，明确 warmup、测量次数、平均/P95/FPS 口径。
+- 与同学 3/4/5 核对场景、决策、检测和增量候选模型的输入名、shape、dtype、opset 和输出结构。
+- 获得真实 Ascend/CANN 环境后实现全部正式模型的 ATC/ACL，并按完整单帧链路报告实测结果；没有设备时不得宣称板端部署完成。
 
 ## 模型预处理交接规范
 
@@ -95,5 +95,5 @@ def empty_timing(frame_id, trace_id):
 
 - 输出遵从 v1 类型，阶段耗时单位为 ms 且总耗时口径明确；
 - ONNX 输入输出名称、shape、dtype、opset 与模型方共同记录；
-- benchmark 记录设备/软件环境、warmup、次数、P50/P95 或说明缺失；
+- benchmark 记录设备/软件环境、warmup、次数、平均/P95/FPS 或说明缺失；
 - 测试与 README 明确区分 CPU/mock 和真实设备结果。
