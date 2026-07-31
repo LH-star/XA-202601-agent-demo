@@ -42,11 +42,11 @@ classes: soldier / small_aircraft / warship / tank
 - 2026 年 9 月 15 日前提交作品，最终交付必须包含总体方案、源代码、可执行程序、程序说明、实验结果、增强数据与生成说明、310B 演示视频；
 - 在线闭环至少包含场景认知、任务决策、目标检测三个不同功能模型，规则组件只能作为 reference 或 fallback；
 - 所有正式模型最终都要在昇腾 310B 上运行，CPU/ONNX Runtime 只用于开发验证；
-- 增量任务是多轮类别增量，每轮只使用官方增量数据集训练，并在旧类别与新增类别组成的测试集上报告 New-mAP 和 KRR；
+- 增量任务是多轮类别增量，每轮只使用官方增量数据集训练，并在旧类别与新增类别组成的测试集上报告 New-mAP50 和 KRR；
 - 增量阶段不得读取 base 图像或标签；是否允许基础模型之外的旧类原型、特征或 Fisher 信息，等待组委会进一步确认；
-- 当前基础检测同时报告 mAP50 与 mAP50-95；在组委会明确计分 IoU 口径前，不根据任一指标预先宣称比赛得分；
-- 最终文件名会屏蔽标识，正式场景模型不得读取文件名或 metadata 中的 scene 真值；最终多模态输入格式及 sensor_type 的外部来源仍需确认；
-- 当前无 IR/SAR 空间配准证据，继续采用独立专家与决策级协同，不提前实现像素级同步融合。
+- 比赛计分口径为 mAP50；基础检测、New-mAP 和 KRR 中的 old-mAP 均按同一 mAP50 口径计算，mAP50-95 只作为辅助诊断指标；
+- 最终文件名会屏蔽标识，正式场景模型不得读取文件名或 metadata 中的 scene 真值；sensor_type 的外部来源仍需确认；
+- IR 与 SAR 是独立模态数据，本次比赛不强制多模态融合；继续采用独立专家与决策级协同，不引入双图配对、像素级同步融合或同步增强。
 
 ### 9 月 15 日倒排
 
@@ -127,12 +127,12 @@ classes: soldier / small_aircraft / warship / tank
 ### [#34 W2-S1-02：对齐比赛评分契约与三模型验收](https://github.com/LH-star/XA-202601-agent-demo/issues/34)
 
 - **负责人：**同学 1；难度中；预计 2–3 个工作日。
-- **依据：**比赛方案第 4、6–8 页及组委会关于类别增量、隐藏测试文件名和 310B 的补充答复。
+- **依据：**比赛方案第 4、6–8 页及组委会关于类别增量、隐藏测试文件名、独立 IR/SAR 模态、mAP50 和 310B 的补充答复。
 - **必须修复：**`IncrementalEvaluationResult.krr` 不再错误限制为最大 1；KRR 允许大于 1，`old_map_before=0` 必须返回明确不可评估错误，不输出 NaN/Infinity。
 - **必须冻结：**正式 Pipeline 验收至少包含场景认知、轻量任务决策、目标检测三个不同功能模型；规则策略只作为 fallback，不能代替正式决策模型验收。
 - **场景输出：**给出结构化场景与质量结果生成场景描述的契约方案；没有真实标签的天气项输出 unknown，不虚构监督精度。
-- **暂不修改：**在组委会明确最终多模态输入格式、IR/SAR 是否配对和 sensor_type 来源前，不引入双图输入或同步融合 Contract。
-- **外部待确认：**基础检测 mAP 的 IoU 口径、增量阶段能否使用旧类原型/特征/Fisher 信息、最终端到端 FPS 的计时起止点。
+- **已冻结边界：**IR 与 SAR 作为独立模态数据输入，比赛不强制融合；v1 保持单个 `ImageInput`，不新增双图配对或同步融合 Contract。基础检测、New-mAP 和 KRR 中的 old-mAP 统一采用 mAP50。
+- **外部待确认：**增量阶段能否使用旧类原型/特征/Fisher 信息、sensor_type 的可靠外部来源、最终端到端 FPS 的计时起止点。
 - **验收：**契约、Schema、序列化和文档测试覆盖 KRR 大于 1、零分母、三模型装配门禁和场景描述字段；再运行全量 pytest。
 - **拒绝条件：**直接修改 v1 字段而不同步 Schema/测试；为了追求融合而假设配对；把未确认问题写成既定规则。
 
@@ -199,8 +199,8 @@ classes: soldier / small_aircraft / warship / tank
 - **固定数据：**IR train/val/test=380/77/83，三个 split 中 SAR=0，raw 为主基准。
 - **已有基础：**`detection/yolo_backend.py`、`detection/postprocess.py`、`pipeline/factory.py` 和 registry loader。
 - **代码落点：**`detection/configs/det_ir_v1.yaml`、训练/评估入口或完整 CLI 配置、正式 adapter 测试、`docs/metrics/det_ir_v1.json`、README。
-- **必须交付：**配置与完整命令；固定 IR test=83 的 Precision/Recall/mAP50/mAP50-95；权重共享位置、model/version、SHA256；runtime `detector_id=det_ir`；原图 `xyxy_pixels`；Pipeline 注入；PT→ONNX 交付信息。
-- **计分口径：**同时保留 mAP50 与 mAP50-95；组委会尚未明确基础检测计分采用哪一个口径，因此不得根据当前任一值提前宣称比赛得分。
+- **必须交付：**配置与完整命令；固定 IR test=83 的 Precision/Recall/mAP50，以及辅助 mAP50-95；权重共享位置、model/version、SHA256；runtime `detector_id=det_ir`；原图 `xyxy_pixels`；Pipeline 注入；PT→ONNX 交付信息。
+- **计分口径：**比赛分档使用 mAP50；mAP50-95 继续记录，但只作为模型定位和跨版本诊断指标。
 - **验收：**`python -m pytest -q tests/test_yolo_backend.py tests/test_detection_model.py tests/test_pipeline_factory.py tests/test_pipeline_v1.py`，再运行全量 pytest 和固定 IR test 评估。
 - **拒绝条件：**全部 750 张混合集指标；官方 `yolov8n.pt` 或猫图；只有截图/1 epoch smoke；无权重 SHA256；根目录临时脚本；resize 坐标未恢复。
 
@@ -212,7 +212,7 @@ classes: soldier / small_aircraft / warship / tank
 - **固定数据：**SAR train/val/test=160/27/23，三个 split 中 IR=0，先完成 raw 主基准。
 - **代码落点：**`detection/configs/det_sar_v1.yaml`、训练/评估入口或完整 CLI 配置、正式 adapter 测试、`docs/metrics/det_sar_v1.json`、README。
 - **必须交付：**固定 SAR test=23 指标；权重共享位置、model/version、SHA256；runtime `detector_id=det_sar`；原图坐标；Pipeline 注入；PT→ONNX 交付信息。
-- **计分口径：**同时保留 mAP50 与 mAP50-95；组委会尚未明确基础检测计分采用哪一个口径，因此不得根据当前任一值提前宣称比赛得分。
+- **计分口径：**比赛分档使用 mAP50；mAP50-95 继续记录，但只作为辅助诊断指标。
 - **候选对比：**SAR denoise 只能在 raw 完成后比较，并保持 split、初始化、epochs、imgsz 和评估口径一致。
 - **验收：**与 #17 相同的代码边界测试，再运行全量 pytest 和固定 SAR test 评估。
 - **拒绝条件：**750 张混合集指标；只有截图；用官方权重冒充；无 raw 基准；denoise 对比口径不同；绕过 Router/adapter。
@@ -241,7 +241,7 @@ classes: soldier / small_aircraft / warship / tank
 - **待确认边界：**旧类原型、特征摘要、Fisher 信息和之前增量轮次数据能否保留，必须等待组委会书面答复；未确认前正式路线不依赖这些资源。
 - **多轮增量：**每轮显式登记 `incremental_round_n`、新增 class IDs、数据版本、base/candidate 模型版本和随机种子；每轮训练输入只能来自当轮规则允许的增量数据。
 - **代码落点：**`incremental/train_incremental.py`、`incremental/distillation.py`、`incremental/evaluate.py`、`incremental/evaluator.py`、`incremental/configs/no_old_data_v1.yaml` 和专项测试。
-- **必须交付：**输出头扩展；冻结 teacher/base 权重；KD/LwF baseline；old mAP before/after、KRR、New-mAP、更新时间、迭代次数与收敛记录；结构化晋级或拒绝；候选权重 SHA256。
+- **必须交付：**输出头扩展；冻结 teacher/base 权重；KD/LwF baseline；old mAP50 before/after、KRR、New-mAP50、更新时间、迭代次数与收敛记录；结构化晋级或拒绝；候选权重 SHA256。
 - **KRR：**按 `old_map_after / old_map_before` 计算，KRR 允许大于 1；零分母与非有限值必须明确失败。
 - **验收：**运行无旧数据训练和固定版本评估；`python -m pytest -q tests/test_incremental_manifest.py tests/test_incremental_training.py tests/test_incremental_evaluator.py tests/test_pipeline_v1.py`；再运行全量 pytest。
 - **拒绝条件：**读取 base 图片/标签；把代理实验冒充正式结果；test 泄漏；只有最终 mAP；使用 `bool consider()` 替代结构化结果；逐帧在线训练。
@@ -473,9 +473,9 @@ IncrementalSelector.select(item: ImageInput, detections: DetectionResult) -> Inc
 IncrementalEvaluator.evaluate(base_model_version: str, candidate_model_version: str, stage: str) -> IncrementalEvaluationResult
 ```
 
-**输入输出限制：**在线 Selector 只判断样本是否进入候选池，返回 `selected`、稳定 reason code 和 `[0, 1]` 不确定度；不得在逐帧 Pipeline 中训练。离线 Evaluator 返回 old mAP before/after、KRR、New-mAP、更新时间、晋级结论和拒绝原因；不得退化成 `consider() -> bool`，也不得放入 `PipelineResult`。
+**输入输出限制：**在线 Selector 只判断样本是否进入候选池，返回 `selected`、稳定 reason code 和 `[0, 1]` 不确定度；不得在逐帧 Pipeline 中训练。离线 Evaluator 返回 old mAP50 before/after、KRR、New-mAP50、更新时间、晋级结论和拒绝原因；不得退化成 `consider() -> bool`，也不得放入 `PipelineResult`。
 
-**资源与报告：**候选模型放在 `artifacts/models/incremental/<model_id>/`。Git 提交阶段配置、随机种子、base/candidate 版本、每轮增量样本清单摘要、New-mAP/KRR、更新时间、迭代次数、收敛记录、晋级门槛和 KD/LwF 消融报告；不得保存或使用 base 图像/标签 replay buffer。
+**资源与报告：**候选模型放在 `artifacts/models/incremental/<model_id>/`。Git 提交阶段配置、随机种子、base/candidate 版本、每轮增量样本清单摘要、New-mAP50/KRR、更新时间、迭代次数、收敛记录、晋级门槛和 KD/LwF 消融报告；不得保存或使用 base 图像/标签 replay buffer。
 
 **当前任务与依赖：**`W1-S5-01` 数据阶段协议已经完成。`W2-S5-01` 重开后先实现通用输出头扩展、KD/LwF 和 Evaluator，并用明确标记的代理类别划分做 smoke；官方增量数据到达后由同学 2 审计并显式登记 `incremental_round_n`，再发布正式 New-mAP/KRR。增量阶段不得读取 base 图像或标签。
 
@@ -560,7 +560,7 @@ docs/onnx-export-spec
 | `W2-S3-01` | 同学 3 | 训练四类场景分类 baseline | W1-S3-01、W2-S2-01 | 模型、config、混淆矩阵、Macro-F1 | 独立 test split 评估，按 sensor×scene 报告 | 已重开 |
 | `W2-S4-01` | 同学 4 | 训练 `det_ir` baseline | W2-S2-01、#16 IR view | det_ir 权重、config、IR mAP 表 | IR test=83 指标和复现命令完整 | 依赖阻塞 |
 | `W2-S4-02` | 同学 4 | 训练 `det_sar` baseline | W2-S2-01、#16 SAR view | det_sar 权重、config、SAR mAP 表 | SAR test=23 指标和复现命令完整 | 依赖阻塞 |
-| `W2-S5-01` | 同学 5 | 无旧基础样本类别增量 baseline | W1-S5-01、W2-S1-02、基础检测器 | 输出头扩展、KD/LwF、训练入口、版本记录 | 不读取 base 图像/标签；输出 old mAP before/after、KRR、New-mAP | 已重开，正式指标待数据 |
+| `W2-S5-01` | 同学 5 | 无旧基础样本类别增量 baseline | W1-S5-01、W2-S1-02、基础检测器 | 输出头扩展、KD/LwF、训练入口、版本记录 | 不读取 base 图像/标签；输出 old mAP50 before/after、KRR、New-mAP50 | 已重开，正式指标待数据 |
 | `W2-S6-01` | 同学 6 | ONNX 检查脚本 | W1-S6-01；toy 或正式 ONNX | `deployment/check_onnx.py` | ONNX 可加载、schema/推理/错误报告可验收 | 已重开 |
 
 ## 5. 第 3 周：决策、独立增强、增量蒸馏和部署 backend
@@ -592,7 +592,7 @@ docs/onnx-export-spec
 | `W4-S2-01` | 同学 2 | 更新数据工程报告 v1 | W2-S2-02、W3-S2-01 | 更新 `docs/data_engineering_report.md`，汇总来源、审计、划分、增强和限制 | 任意样本可追溯到源、split 和处理版本；不新增重复报告 | 依赖阻塞 |
 | `W4-S3-01` | 同学 3 | 场景与决策实验报告 v1 | W3-S3-02 | 分类指标、质量示例、策略消融 | 不把无标签气象条件当监督类别 | 依赖阻塞 |
 | `W4-S4-01` | 同学 4 | IR/SAR mAP 报告 v1 | W3-S4-01 | det_ir/det_sar 指标、配置和可视化 | raw 与候选处理使用同一 split | 依赖阻塞 |
-| `W4-S5-01` | 同学 5 | New-mAP/KRR 报告 v1 | W3-S5-01 | 无旧数据 baseline/KD/LwF 对比和版本决策 | 每轮指标、更新时间、迭代/收敛和晋级原因完整 | 依赖阻塞 |
+| `W4-S5-01` | 同学 5 | New-mAP50/KRR 报告 v1 | W3-S5-01 | 无旧数据 baseline/KD/LwF 对比和版本决策 | 每轮指标、更新时间、迭代/收敛和晋级原因完整 | 依赖阻塞 |
 | `W4-S6-01` | 同学 6 | 部署准备报告 v1 | W3-S6-01 | ONNX 检查、CPU benchmark、ATC 模板 | CPU 数据和 310B 实测声明严格区分 | 依赖阻塞 |
 | `W4-S6-02` | 同学 6 | 昇腾 310B 全模型实机部署与性能验收 | W4-S6-01、可用 CANN/ATC/ACL 环境和 310B 设备 | Scene/Decision/Detector/增量候选 OM、ATC 日志、ACL 推理、延迟/P95/FPS、设备摘要 | 所有正式模型真实上板；完整单帧链路统计 FPS；不得用 CPU 或模拟数据代替 | 硬件阻塞 |
 

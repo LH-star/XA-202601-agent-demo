@@ -509,7 +509,7 @@ def run_detector(
 ### 资源交付
 
 - `det_ir`、`det_sar` 及可靠默认 Detector 的代码、配置和权重登记；
-- 权重共享位置、SHA256、`base_split_v1`、sensor 子集、mAP50 和 mAP50-95；
+- 权重共享位置、SHA256、`base_split_v1`、sensor 子集、比赛计分 mAP50 和辅助 mAP50-95；
 - ONNX、opset、输入名/shape/dtype、输出语义和导出命令；
 - raw 与候选预处理必须使用同一 split 和同一评估口径。
 
@@ -542,7 +542,7 @@ python -m pytest -q tests/test_yolo_backend.py tests/test_pipeline_v1.py -k "det
 
 - 定义 base/incremental 阶段协议；
 - 实现无旧基础样本的输出头扩展、KD/LwF，必要时评估不保存旧样本的 EWC；
-- 输出离线 IncrementalEvaluationResult，记录 New-mAP、KRR、更新时间和晋级决定；
+- 输出离线 IncrementalEvaluationResult，记录 New-mAP50、KRR、更新时间和晋级决定；
 - 保护稳定模型版本。
 
 ### 不负责
@@ -581,7 +581,7 @@ IncrementalEvaluator.evaluate(
 ### 输出
 
 - 在线 `IncrementalSelectionResult`：selected、reason、uncertainty、selector version；
-- 离线 `IncrementalEvaluationResult`：old mAP before/after、KRR、New-mAP、更新时间、是否晋级和拒绝原因。
+- 离线 `IncrementalEvaluationResult`：old mAP50 before/after、KRR、New-mAP50、更新时间、是否晋级和拒绝原因。
 
 ### 最小调用示例
 
@@ -599,7 +599,7 @@ evaluation = evaluator.evaluate(
 
 - stage 协议、输出头扩展、训练配置和随机种子；
 - 无蒸馏 baseline、KD/LwF、可选 EWC 的可复现对比；
-- 每轮基础/候选模型 ID、新增 class IDs、权重 SHA256、数据版本、New-mAP、KRR、更新时间和晋级理由。
+- 每轮基础/候选模型 ID、新增 class IDs、权重 SHA256、数据版本、New-mAP50、KRR、更新时间和晋级理由。
 
 ### 错误与 fallback
 
@@ -610,7 +610,7 @@ evaluation = evaluator.evaluate(
 
 ### 当前状态与正式替换
 
-`IncrementalEvaluationResult` 的结果 Contract 和公共 Protocol 已定义；在线 metadata Selector 是 reference，正式 Evaluator 尚未实现，无旧数据类别增量、KD/LwF/EWC、New-mAP 和 KRR 报告尚未交付。KRR 按 `old_map_after / old_map_before` 计算并允许大于 1，现有 Contract 上限由独立契约任务修复；零分母不得输出 NaN/Infinity。正式 Selector 接入后可以替换默认 metadata buffer；离线 Evaluator 不进入逐帧 Pipeline。
+`IncrementalEvaluationResult` 的结果 Contract 和公共 Protocol 已定义；在线 metadata Selector 是 reference，正式 Evaluator 尚未实现，无旧数据类别增量、KD/LwF/EWC、New-mAP50 和 KRR 报告尚未交付。赛事增量 AP 统一采用 mAP50，KRR 按 `old_mAP50_after / old_mAP50_before` 计算并允许大于 1；现有字段名保持兼容，Contract 上限由独立契约任务修复，零分母不得输出 NaN/Infinity。正式 Selector 接入后可以替换默认 metadata buffer；离线 Evaluator 不进入逐帧 Pipeline。
 
 ### 验收命令
 

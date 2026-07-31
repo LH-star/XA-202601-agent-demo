@@ -32,7 +32,7 @@ IR/SAR 帧 -> Preprocessor
 
 `IncrementalEvaluator` 用于离线比较基础模型和候选增量模型，不放进逐帧在线推理链路。Pipeline 只负责编排和追踪，不替代各岗位的模型算法。
 
-IR 与 SAR 默认独立建模和评估；项目没有空间配准或明确配对证据时，不强行做特征融合或同步增强。
+IR 与 SAR 是独立模态数据，本次比赛不强制多模态融合；项目按模态独立建模和评估，不假设空间配准，也不强行做特征融合或同步增强。比赛检测计分口径为 `mAP50`，`mAP50-95` 只作为辅助诊断指标。
 
 ## 团队本地数据初始化
 
@@ -108,7 +108,7 @@ PR2 已完成参考运行时迁移：可处理单张真实图像并输出标准 
 | 同学 5：增量学习 | `incremental/` | 在线 Pipeline；离线模型晋级流程 | 模型注册与同学 1 集成 | `ImageInput`、`DetectionResult`、基础/候选模型版本 | `IncrementalSelectionResult`、`IncrementalEvaluationResult` | **Selector reference，正式 Evaluator 待实现** | `python -m pytest -q tests/test_pipeline_v1.py -k incremental` |
 | 同学 6：部署与性能 | `deployment/` | 已登记的场景、决策、检测和增量候选 ONNX/OM、测试输入 | 同学 1 集成与比赛报告 | 模型资源、输入输出规范、设备环境 | 模块 Contract、`DeploymentTimingResult`、`DeploymentBenchmarkResult` | **待实现，无真实 Ascend 实测** | `python -m pytest -q tests/test_json_schemas.py -k deployment` |
 
-评分责任不因接口分层而改变：同学 4 对检测 mAP 负责，同学 5 对 New-mAP/KRR 负责，同学 6 对真实板端 FPS 负责；同学 1 负责统一集成但不代替其他岗位训练模型。
+评分责任不因接口分层而改变：同学 4 对检测 mAP50 负责，同学 5 对 New-mAP50/KRR 负责，同学 6 对真实板端 FPS 负责；同学 1 负责统一集成但不代替其他岗位训练模型。
 
 `pipeline/` 是跨模块编排层；`tools/` 是公共命令入口。任何跨边界字段都以 [Contracts v1](docs/module_contracts.md) 为准，不得在模块内重新定义 `FrameMeta`、`ImageInput`、`SceneResult`、`QualityResult`、`StrategyResult`、`DetectionRequest`、`DetectionResult`、`IncrementalSelectionResult`、`IncrementalEvaluationResult`、`DeploymentTimingResult` 或 `PipelineResult`。
 
