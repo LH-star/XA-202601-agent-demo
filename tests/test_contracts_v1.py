@@ -17,11 +17,13 @@ from common.contracts_v1 import (
     PipelineResult,
     QualityLevel,
     QualityResult,
+    SceneDescriptionResult,
     SceneLabel,
     SceneResult,
     SensorType,
     Split,
     StrategyResult,
+    calculate_krr,
 )
 from common.errors import ContractError
 
@@ -115,6 +117,56 @@ def test_scene_and_quality_results_validate_unit_scores():
             brightness_score=0.7,
             quality_level=QualityLevel.HIGH,
             model_version="quality-v1",
+        )
+
+
+def test_scene_description_contract_requires_unknown_weather():
+    values = {
+        "frame_id": "ir_air_000001",
+        "trace_id": "trace-1",
+        "scene_label": SceneLabel.AIR,
+        "sensor_type": SensorType.IR,
+        "scene_confidence": 0.9,
+        "quality_level": QualityLevel.HIGH,
+        "blur_score": 0.1,
+        "contrast_score": 0.8,
+        "noise_score": 0.2,
+        "brightness_score": 0.7,
+        "weather": "unknown",
+        "description": (
+            "scene=air; sensor=IR; scene_confidence=0.900000; quality=high; "
+            "blur=0.100000; contrast=0.800000; noise=0.200000; "
+            "brightness=0.700000; weather=unknown"
+        ),
+        "scene_model_version": "scene-v1",
+        "quality_model_version": "quality-v1",
+    }
+
+    result = SceneDescriptionResult(**values)
+    assert result.weather == "unknown"
+
+    values["weather"] = "rain"
+    with pytest.raises(ContractError, match="weather must be unknown"):
+        SceneDescriptionResult(**values)
+
+
+def test_scene_description_contract_rejects_text_inconsistent_with_structured_fields():
+    with pytest.raises(ContractError, match="description must match"):
+        SceneDescriptionResult(
+            frame_id="ir_air_000001",
+            trace_id="trace-1",
+            scene_label=SceneLabel.AIR,
+            sensor_type=SensorType.IR,
+            scene_confidence=0.9,
+            quality_level=QualityLevel.HIGH,
+            blur_score=0.1,
+            contrast_score=0.8,
+            noise_score=0.2,
+            brightness_score=0.7,
+            weather="unknown",
+            description="scene=sea; sensor=IR; weather=sunny",
+            scene_model_version="scene-v1",
+            quality_model_version="quality-v1",
         )
 
 
@@ -254,6 +306,25 @@ def make_selection(*, trace_id="trace-1") -> IncrementalSelectionResult:
     )
 
 
+def make_evaluation(**overrides) -> IncrementalEvaluationResult:
+    values = {
+        "evaluation_id": "eval-1",
+        "stage": "incremental_round_1",
+        "base_model_version": "det-ir-v1",
+        "candidate_model_version": "det-ir-r1",
+        "method": "replay_kd",
+        "old_map_before": 0.5,
+        "old_map_after": 0.49,
+        "krr": 0.98,
+        "new_map": 0.6,
+        "update_time_ms": 1250.0,
+        "promoted": True,
+        "rejection_reason": None,
+    }
+    values.update(overrides)
+    return IncrementalEvaluationResult(**values)
+
+
 def make_timing(*, trace_id="trace-1") -> DeploymentTimingResult:
     return DeploymentTimingResult(
         frame_id="ir_air_000001",
@@ -306,22 +377,64 @@ def test_detection_result_requires_aligned_original_coordinate_tuples():
 def test_incremental_results_keep_online_and_offline_identity_separate():
     assert make_selection().selected is True
 
-    evaluation = IncrementalEvaluationResult(
-        evaluation_id="eval-1",
-        stage="incremental_round_1",
-        base_model_version="det-ir-v1",
-        candidate_model_version="det-ir-r1",
-        method="replay_kd",
-        old_map_before=0.5,
-        old_map_after=0.49,
-        krr=0.98,
-        new_map=0.6,
-        update_time_ms=1250.0,
-        promoted=True,
-        rejection_reason=None,
-    )
+    evaluation = make_evaluation()
     assert evaluation.evaluation_id == "eval-1"
     assert not hasattr(evaluation, "frame_id")
+
+
+def test_krr_can_exceed_one_when_old_class_map_improves():
+    krr = calculate_krr(old_map_before=0.8, old_map_after=0.88)
+
+    evaluation = make_evaluation(
+        old_map_before=0.8,
+        old_map_after=0.88,
+        krr=krr,
+    )
+
+    assert krr == pytest.approx(1.1)
+    assert evaluation.krr == pytest.approx(1.1)
+
+
+def test_incremental_evaluation_accepts_krr_calculated_from_float32_metrics():
+    old_map_before = np.float32(0.8)
+    old_map_after = np.float32(0.88)
+    krr = old_map_after / old_map_before
+
+    evaluation = make_evaluation(
+        old_map_before=old_map_before,
+        old_map_after=old_map_after,
+        krr=krr,
+    )
+
+    assert evaluation.krr == krr
+
+
+@pytest.mark.parametrize(
+    ("old_map_before", "old_map_after", "message"),
+    [
+        pytest.param(0.0, 0.0, "old_map_before must be > 0", id="zero-denominator"),
+        pytest.param(float("nan"), 0.5, "old_map_before must be finite", id="nan"),
+        pytest.param(0.5, float("inf"), "old_map_after must be finite", id="infinity"),
+        pytest.param(
+            np.nextafter(0.0, 1.0),
+            1.0,
+            "krr must be finite",
+            id="ratio-overflow",
+        ),
+    ],
+)
+def test_calculate_krr_rejects_undefined_or_non_finite_inputs(
+    old_map_before,
+    old_map_after,
+    message,
+):
+    with pytest.raises(ContractError, match=message):
+        calculate_krr(old_map_before, old_map_after)
+
+
+def test_incremental_evaluation_rejects_krr_inconsistent_with_map_values():
+    with pytest.raises(ContractError, match="krr must equal"):
+        make_evaluation(krr=0.9)
 
 
 def test_deployment_results_separate_timing_and_benchmark():

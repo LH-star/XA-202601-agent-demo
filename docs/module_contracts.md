@@ -103,6 +103,15 @@ new_map, update_time_ms, promoted, rejection_reason, warnings
 
 它不包含 `frame_id` 或 `trace_id`，也不进入实时 PipelineResult。
 
+`calculate_krr(old_map_before, old_map_after)` 是统一的比赛 mAP50 计算入口。
+`KRR = old_map_after / old_map_before`，所以 KRR 可以大于 1；
+`old_map_before == 0` 时必须抛出 `ContractError`，不得生成 NaN 或 Infinity。
+`IncrementalEvaluationResult` 还会校验已填入的 KRR 与这两个 mAP50 字段一致。
+
+`SceneDescriptionResult` 是由 `SceneResult` 和 `QualityResult` 派生的独立审计结果，记录
+结构化场景、质量分数、来源模型版本、固定 `weather=unknown` 和确定性描述文本。它不进入
+现有 `PipelineResult`，不读取文件名、目录或标签 metadata，也不增加双图配对或同步融合契约。
+
 `DeploymentBenchmarkResult` 用于多轮性能测试：
 
 ```text
@@ -223,6 +232,8 @@ CLI 或上层应用创建 `ImageInput` 并调用 Pipeline。Pipeline 依次调�
 build_pipeline(components: PipelineComponents) -> V1Pipeline
 V1Pipeline.run(item: ImageInput, trace_id: str | None = None) -> PipelineResult
 DetectorRouter.resolve(detector_id: str) -> Detector
+validate_functional_model_assembly(scene_analyzer, decision_engine, detectors) -> None
+build_scene_description(scene: SceneResult, quality: QualityResult) -> SceneDescriptionResult
 ```
 
 Router 只消费 `detector_id`，不得重新解释完整 `StrategyResult`。Detector 只消费 `ImageInput` 和 `DetectionRequest`。
@@ -237,6 +248,7 @@ Router 只消费 `detector_id`，不得重新解释完整 `StrategyResult`。Det
 
 - `PipelineResult`，包含 scene、quality、strategy、detections、incremental selection 和 timing；
 - `requested_detector_id`、`resolved_detector_id`、`fallback_used`、`fallback_reason`；
+- 独立 `SceneDescriptionResult`，由结构化 scene/quality 生成且不改变 `PipelineResult`；
 - 可由 `common.serialization.dumps_json()` 安全输出的标准 JSON。
 
 ### 最小调用示例
@@ -263,15 +275,16 @@ result = pipeline.run(item)
 - Router 解析失败时由 Pipeline 明确请求默认 Detector 并记录 requested/resolved；
 - 可恢复 backend 错误只能触发有记录的 fallback，不能静默替换；
 - 非有限浮点在 Contract 或 `allow_nan=False` 序列化阶段被拒绝。
+- `calculate_krr()` 对 `old_map_before == 0` 显式失败；三功能装配缺少任一角色时由 `validate_functional_model_assembly()` 抛出 `ConfigError`。
 
 ### 当前状态与正式替换
 
-Contracts v1、Router、factory、模型注册基础和 reference Pipeline 已完成。默认 Scene、Quality、Decision、Detector 与 Selector 仍包含 reference；正式实现完成资源登记和集成测试后通过 `PipelineComponents` 替换，不修改 `pipeline/v1_controller.py` 的公共编排语义。GitHub Actions 尚未实现。
+Contracts v1、Router、factory、模型注册基础和 reference Pipeline 已完成。Issue #34 的 KRR 契约、`SceneDescriptionResult` 和 `validate_functional_model_assembly()` 契约门禁已完成；这只证明公共接口和 test-double 门禁，不代表正式模型权重已经交付。三种功能固定为场景理解、任务决策和目标检测，IR/SAR 两个 Detector 只算目标检测一种功能，不能替代任务决策。默认 Scene、Quality、Decision、Detector 与 Selector 仍包含 reference；正式实现完成资源登记和集成测试后通过 `PipelineComponents` 替换，不修改 `pipeline/v1_controller.py` 的公共编排语义。GitHub Actions 尚未实现。
 
 ### 验收命令
 
 ```powershell
-python -m pytest -q tests/test_contracts_v1.py tests/test_pipeline_v1.py tests/test_pipeline_factory.py
+python -m pytest -q tests/test_contracts_v1.py tests/test_json_schemas.py tests/test_serialization_v1.py tests/test_pipeline_factory.py tests/test_scene_description.py tests/test_pipeline_v1.py
 python -m tools.run_pipeline_v1 --image "D:\path\to\one_image.png"
 ```
 
@@ -610,7 +623,7 @@ evaluation = evaluator.evaluate(
 
 ### 当前状态与正式替换
 
-`IncrementalEvaluationResult` 的结果 Contract 和公共 Protocol 已定义；在线 metadata Selector 是 reference，正式 Evaluator 尚未实现，无旧数据类别增量、KD/LwF/EWC、New-mAP50 和 KRR 报告尚未交付。赛事增量 AP 统一采用 mAP50，KRR 按 `old_mAP50_after / old_mAP50_before` 计算并允许大于 1；现有字段名保持兼容，Contract 上限由独立契约任务修复，零分母不得输出 NaN/Infinity。正式 Selector 接入后可以替换默认 metadata buffer；离线 Evaluator 不进入逐帧 Pipeline。
+`IncrementalEvaluationResult` 的结果 Contract 和公共 Protocol 已定义；在线 metadata Selector 是 reference，正式 Evaluator 尚未实现，无旧数据类别增量、KD/LwF/EWC、New-mAP50 和 KRR 报告尚未交付。赛事增量 AP 统一采用 mAP50，KRR 按 `old_mAP50_after / old_mAP50_before` 计算并允许大于 1；现有字段名保持兼容，Contract、Schema 和序列化已允许 KRR 大于 1，并在 `old_map_before == 0` 时显式失败。正式 Selector 接入后可以替换默认 metadata buffer；离线 Evaluator 不进入逐帧 Pipeline。
 
 ### 验收命令
 

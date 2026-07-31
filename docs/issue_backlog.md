@@ -72,7 +72,7 @@ classes: soldier / small_aircraft / warship / tank
 | [#13](https://github.com/LH-star/XA-202601-agent-demo/issues/13) | `W1-S3-01` | 同学 3 | 场景与质量接口 baseline | 已完成；reference 不代表正式模型 | `feat/scene-quality-baseline` |
 | [#14](https://github.com/LH-star/XA-202601-agent-demo/issues/14) | `W1-S5-01` | 同学 5 | 冻结 base/incremental 数据协议 | 已完成；正式算法见 #22 | `feat/incremental-data-protocol` |
 | [#15](https://github.com/LH-star/XA-202601-agent-demo/issues/15) | `W1-S6-01` | 同学 6 | ONNX 模型交付规范 | 已完成；可执行工具见 #23 | `feat/deployment-onnx-spec` |
-| [#34](https://github.com/LH-star/XA-202601-agent-demo/issues/34) | `W2-S1-02` | 同学 1 | 对齐比赛评分契约与三模型验收 | 开放，优先修复 KRR 和验收缺口 | `codex/competition-contract-alignment` |
+| [#34](https://github.com/LH-star/XA-202601-agent-demo/issues/34) | `W2-S1-02` | 同学 1 | 对齐比赛评分契约与三模型验收 | 契约门禁已完成，待 PR 合并 | `codex/competition-contract-alignment` |
 | [#16](https://github.com/LH-star/XA-202601-agent-demo/issues/16) | `W2-S2-02` | 同学 2 | canonical IR/SAR YOLO sensor views | 开放，优先解除 #17/#18 数据入口阻塞 | `feat/data-sensor-views` |
 | [#17](https://github.com/LH-star/XA-202601-agent-demo/issues/17) | `W2-S4-01` | 同学 4 | 训练 `det_ir` baseline | 依赖 #16，当前阻塞 | `feat/detection-ir-baseline` |
 | [#18](https://github.com/LH-star/XA-202601-agent-demo/issues/18) | `W2-S4-02` | 同学 4 | 训练 `det_sar` baseline | 依赖 #16，当前阻塞 | `feat/detection-sar-baseline` |
@@ -129,6 +129,7 @@ classes: soldier / small_aircraft / warship / tank
 - **负责人：**同学 1；难度中；预计 2–3 个工作日。
 - **依据：**比赛方案第 4、6–8 页及组委会关于类别增量、隐藏测试文件名、独立 IR/SAR 模态、mAP50 和 310B 的补充答复。
 - **必须修复：**`IncrementalEvaluationResult.krr` 不再错误限制为最大 1；KRR 允许大于 1，`old_map_before=0` 必须返回明确不可评估错误，不输出 NaN/Infinity。
+- **本轮实现：**KRR 大于 1 已由 `calculate_krr`、Contract、Schema 和序列化统一支持；新增独立 `SceneDescriptionResult` / `build_scene_description`；新增 `validate_functional_model_assembly`，用 test double 验证 Scene、Decision、Detector 三个功能角色。IR/SAR 两个 Detector 仍只算目标检测一种功能。
 - **必须冻结：**正式 Pipeline 验收至少包含场景认知、轻量任务决策、目标检测三个不同功能模型；规则策略只作为 fallback，不能代替正式决策模型验收。
 - **场景输出：**给出结构化场景与质量结果生成场景描述的契约方案；没有真实标签的天气项输出 unknown，不虚构监督精度。
 - **已冻结边界：**IR 与 SAR 作为独立模态数据输入，比赛不强制融合；v1 保持单个 `ImageInput`，不新增双图配对或同步融合 Contract。基础检测、New-mAP 和 KRR 中的 old-mAP 统一采用 mAP50。
@@ -558,7 +559,7 @@ docs/onnx-export-spec
 | Issue | 负责人 | 任务 | 依赖 | 交付物 | 验收 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `W2-S1-01` | 同学 1 | CPU V1 reference Pipeline 已完成 | W1-S1-01、各模块 reference | Pipeline Controller、trace_id、结构化结果 | 单图输出标准 V1 JSON，reference 不代表正式模型指标 | 已完成 |
-| `W2-S1-02` | 同学 1 | 对齐比赛评分契约与三模型验收 | 比赛方案、Contracts v1 | KRR 修复、场景描述方案、三模型门禁和待确认清单 | KRR>1 合法、零分母失败、契约/Schema/测试一致 | 开放 |
+| `W2-S1-02` | 同学 1 | 对齐比赛评分契约与三模型验收 | 比赛方案、Contracts v1 | KRR 修复、场景描述方案、三模型门禁和待确认清单 | KRR>1 合法、零分母失败、契约/Schema/测试一致 | 契约门禁已完成；待 PR 合并 |
 | `W2-S2-01` | 同学 2 | 冻结防泄漏 canonical split 和本地 bootstrap | W1-S2-01 | `base_split_v1`、相对路径 manifest、dataset.yaml、SHA256 | 任意成员本地生成 train/val/test=540/104/106，group 无交叉 | 已完成 |
 | `W2-S2-02` | 同学 2 | 构建 canonical IR/SAR YOLO 训练视图 | W2-S2-01 | sensor-only YAML/TXT 生成工具与测试 | IR=380/77/83、SAR=160/27/23，重复运行一致 | 开放，优先实施 |
 | `W2-S3-01` | 同学 3 | 训练四类场景分类 baseline | W1-S3-01、W2-S2-01 | 模型、config、混淆矩阵、Macro-F1 | 独立 test split 评估，按 sensor×scene 报告 | 已重开 |
