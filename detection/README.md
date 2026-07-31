@@ -73,6 +73,7 @@ registry 条目必须提供 `version` 和 `reproduce_command`；正式资源还�
 ### 负责人接下来要完成的事项
 
 - 使用冻结 split 分别训练并评估 `det_ir`、`det_sar`，保存 config、seed、数据版本和 IR/SAR 独立指标。
+- 比赛检测计分使用 `mAP50`；同时记录 `mAP50-95` 作为辅助诊断，但不得用它替代比赛分档口径。
 - 保持 v1 `Detector.detect(ImageInput, DetectionRequest)`，不能恢复为接收完整 `StrategyResult`。
 - 与同学 1 对齐 `DetectorRouter.resolve(detector_id)` 和 fallback 记录责任。
 - 确保 boxes、scores、labels 等长，输出恢复到原图 `xyxy_pixels`，公共结果中不泄露 YOLO/torch 原生对象。
