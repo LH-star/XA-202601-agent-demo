@@ -51,7 +51,7 @@ JSON Schema 同步使用 `exclusiveMinimum: 0` 表达非零分母，并移除 `k
 
 - `frame_id`、`trace_id`：请求身份。
 - `scene_label`、`sensor_type`、`scene_confidence`：结构化场景来源。
-- `quality_level`、`blur`、`contrast`、`noise`、`brightness`：结构化质量来源。
+- `quality_level`、`blur_score`、`contrast_score`、`noise_score`、`brightness_score`：沿用 `QualityResult` 字段名的结构化质量来源。
 - `weather`：当前固定为 `unknown`。
 - `description`：由上述结构化字段确定性生成的可读描述。
 - `scene_model_version`、`quality_model_version`：来源模型审计字段。

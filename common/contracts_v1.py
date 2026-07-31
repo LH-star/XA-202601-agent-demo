@@ -132,7 +132,7 @@ def calculate_krr(old_map_before: float, old_map_after: float) -> float:
     after = _finite("old_map_after", old_map_after, 0.0, 1.0)
     if before == 0.0:
         raise ContractError("old_map_before must be > 0 to calculate krr")
-    return after / before
+    return _finite("krr", after / before, 0.0)
 
 
 @dataclass(frozen=True, slots=True)

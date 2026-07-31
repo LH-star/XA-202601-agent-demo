@@ -377,6 +377,12 @@ def test_krr_can_exceed_one_when_old_class_map_improves():
         pytest.param(0.0, 0.0, "old_map_before must be > 0", id="zero-denominator"),
         pytest.param(float("nan"), 0.5, "old_map_before must be finite", id="nan"),
         pytest.param(0.5, float("inf"), "old_map_after must be finite", id="infinity"),
+        pytest.param(
+            np.nextafter(0.0, 1.0),
+            1.0,
+            "krr must be finite",
+            id="ratio-overflow",
+        ),
     ],
 )
 def test_calculate_krr_rejects_undefined_or_non_finite_inputs(
