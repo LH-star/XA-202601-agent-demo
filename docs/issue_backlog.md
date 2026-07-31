@@ -133,6 +133,8 @@ classes: soldier / small_aircraft / warship / tank
 - **场景输出：**给出结构化场景与质量结果生成场景描述的契约方案；没有真实标签的天气项输出 unknown，不虚构监督精度。
 - **已冻结边界：**IR 与 SAR 作为独立模态数据输入，比赛不强制融合；v1 保持单个 `ImageInput`，不新增双图配对或同步融合 Contract。基础检测、New-mAP 和 KRR 中的 old-mAP 统一采用 mAP50。
 - **外部待确认：**增量阶段能否使用旧类原型/特征/Fisher 信息、sensor_type 的可靠外部来源、最终端到端 FPS 的计时起止点。
+- **#34 本轮关闭条件：**完成 KRR Contract、Schema、序列化与错误路径修复，并用测试替身验证三功能模型门禁；本轮不等待真实模型权重。
+- **后续真实验收：**真实权重执行由 `W3-S1-01` 验收，届时装配场景认知、轻量任务决策和目标检测三个正式模型，并记录版本、路由和 fallback 证据。
 - **验收：**契约、Schema、序列化和文档测试覆盖 KRR 大于 1、零分母、三模型装配门禁和场景描述字段；再运行全量 pytest。
 - **拒绝条件：**直接修改 v1 字段而不同步 Schema/测试；为了追求融合而假设配对；把未确认问题写成既定规则。
 
@@ -242,6 +244,8 @@ classes: soldier / small_aircraft / warship / tank
 - **多轮增量：**每轮显式登记 `incremental_round_n`、新增 class IDs、数据版本、base/candidate 模型版本和随机种子；每轮训练输入只能来自当轮规则允许的增量数据。
 - **代码落点：**`incremental/train_incremental.py`、`incremental/distillation.py`、`incremental/evaluate.py`、`incremental/evaluator.py`、`incremental/configs/no_old_data_v1.yaml` 和专项测试。
 - **必须交付：**输出头扩展；冻结 teacher/base 权重；KD/LwF baseline；old mAP50 before/after、KRR、New-mAP50、更新时间、迭代次数与收敛记录；结构化晋级或拒绝；候选权重 SHA256。
+- **#22 本轮关闭条件：**使用明确标记的代理类别划分完成输出头扩展、无旧样本 KD/LwF、Evaluator、指标计算与晋级测试；代理结果只能证明算法链路可运行，不得登记为比赛正式结果。
+- **后续正式验收：**正式官方增量指标由 `W3-S5-01` 验收；8 月官方增量训练集完成审计后，使用正式轮次重新训练并报告 New-mAP50、KRR、更新时间和收敛记录。
 - **KRR：**按 `old_map_after / old_map_before` 计算，KRR 允许大于 1；零分母与非有限值必须明确失败。
 - **验收：**运行无旧数据训练和固定版本评估；`python -m pytest -q tests/test_incremental_manifest.py tests/test_incremental_training.py tests/test_incremental_evaluator.py tests/test_pipeline_v1.py`；再运行全量 pytest。
 - **拒绝条件：**读取 base 图片/标签；把代理实验冒充正式结果；test 泄漏；只有最终 mAP；使用 `bool consider()` 替代结构化结果；逐帧在线训练。
