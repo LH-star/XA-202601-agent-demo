@@ -8,7 +8,7 @@
 
 ## 模块职责
 
-在线选择不确定或有价值的候选样本，离线完成少样本增量训练、旧类知识保持、新类表现评估与候选模型晋级。按低复杂度顺序实现 Replay、Replay+KD，旧类保持不足时再评估 EWC；不承担同学 4 的基础检测器训练。
+在线选择不确定或有价值的候选样本，离线完成少样本类别增量训练、旧类知识保持、新类表现评估与候选模型晋级。比赛增量阶段只能使用增量数据集，因此正式路线采用输出头扩展、KD/LwF，必要时评估不保存旧基础样本的 EWC；不承担同学 4 的基础检测器训练。
 
 **核心原则：在线只选择候选，离线才训练和评估。**
 
@@ -29,7 +29,7 @@
 
 `manifest`：增量 manifest loader 已完成 (#14)。支持 750 行全字段解析、相对路径解析、class_ids 去重、stage 校验和完整的错误测试。
 
-`buffer`：在线 `IncrementalBuffer.select()` 已实现 v1 `IncrementalSelector` 并返回结构化结果。固定 seed=42（仅用于快照溯源，当前选择逻辑为确定性阈值判断）、data_version="base_split_v1"。候选追踪包含 frame_id、image_path、stage、reason、uncertainty_score。不复制受限图像、不复制原图、不训练模型。正式选样策略、离线 `IncrementalEvaluator`、Replay/KD/EWC 均未完成。
+`buffer`：在线 `IncrementalBuffer.select()` 已实现 v1 `IncrementalSelector` 并返回结构化结果。固定 seed=42（仅用于快照溯源，当前选择逻辑为确定性阈值判断）、data_version="base_split_v1"。候选追踪包含 frame_id、image_path、stage、reason、uncertainty_score。不复制受限图像、不复制原图、不训练模型。正式选样策略、离线 `IncrementalEvaluator`、输出头扩展、KD/LwF/EWC 均未完成。
 
 ### 候选追踪规则
 
@@ -44,18 +44,20 @@
 ## MVP/reference 边界
 
 - `IncrementalBuffer` 是在线 reference Selector，只保存候选元数据，不复制图像、不确认标签、不训练模型。
-- 它当前被 reference Pipeline 使用，但不代表 Replay、KD、EWC、New-mAP 或 KRR 已实现。
+- 它当前被 reference Pipeline 使用，但不代表类别增量、KD/LwF/EWC、New-mAP 或 KRR 已实现，也不是旧基础样本 Replay。
 - 离线 `IncrementalEvaluator` 不进入逐帧在线 Pipeline。
 - 后续正式 Selector 可以替换选样规则，离线训练和模型晋级仍保持独立。
 
-**退役条件：**正式 Selector 完成选样协议、候选可追溯测试并通过 `PipelineComponents.incremental_selector` 接入后，可以停止默认使用该 buffer。若它仍作为简单选样基线，应保留用于消融；只有默认装配、测试和实验均不再引用时才可删除。Evaluator、Replay 和 KD 的完成不自动意味着在线 Selector 必须删除。
+**退役条件：**正式 Selector 完成选样协议、候选可追溯测试并通过 `PipelineComponents.incremental_selector` 接入后，可以停止默认使用该 buffer。若它仍作为简单选样基线，应保留用于消融；只有默认装配、测试和实验均不再引用时才可删除。Evaluator 和离线 KD/LwF 的完成不自动意味着在线 Selector 必须删除。
 
 ### 负责人接下来要完成的事项
 
 - 保持在线选样符合 v1 `IncrementalSelector`，并继续返回结构化 `IncrementalSelectionResult`。
 - 将离线评估实现为 `IncrementalEvaluator`，返回 `IncrementalEvaluationResult`；在线 Pipeline 不调用 Evaluator。
-- 先实现 Replay，再实现 Replay+KD；只有旧类保持不足时再评估 EWC。
-- 统一记录 base/candidate 版本、old mAP、KRR、New-mAP、更新时间和晋级/拒绝原因。
+- 以已登记 base checkpoint 为起点实现输出头扩展和无旧基础样本 KD/LwF；增量阶段不得读取 base 图像或标签。
+- 8 月官方数据到达前只允许用明确标记的代理类别划分验证算法，不得登记为比赛正式指标。
+- 统一记录每轮新增 class IDs、base/candidate 版本、old mAP、KRR、New-mAP、更新时间、迭代次数、收敛记录和晋级/拒绝原因。
+- KRR 按 `old_map_after / old_map_before` 计算并允许大于 1；当前 Contract 的上限问题由 #34 修正，零分母必须明确失败。
 - 未经人工确认的新样本不得进入训练，未达门槛的候选模型不得覆盖稳定模型。
 - 向同学 1 提交每轮 New-mAP、KRR、更新时间、对比图和创新方案说明，用于报告与答辩。
 
@@ -145,13 +147,14 @@ pytest -q
 - 不修改原始数据、标签、split 或随意创建新类别。
 - 在线 Pipeline 不得调用 `IncrementalEvaluator` 或触发训练。
 - 不用 `bool` 替代结构化评估结果，不覆盖稳定模型而跳过指标门槛。
-- 不提交 replay 数据、权重、缓存或训练产物。
+- 不读取或提交 base 图像/标签 replay buffer、权重、缓存或训练产物。
 - 不复制受限图像到 Git。
 
 ## PR 验收标准
 
 - 在线/离线 Protocol、类型和测试严格分离；
 - 每次评估记录 base/candidate 版本、方法、old mAP、KRR、New-mAP、耗时与晋级原因；
+- 正式训练输入仅来自组委会允许的当前增量数据；代理实验与正式结果明确隔离；
 - `promoted=false` 时稳定模型版本不变；
 - README、配置、可复现命令与指标摘要齐全；
 - manifest loader 可读取全部 7 个字段，stage validator 拒绝未登记的增量 stage。

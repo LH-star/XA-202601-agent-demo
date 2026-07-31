@@ -19,7 +19,7 @@
 
 | 当前任务 | 为什么不是 W1 |
 | --- | --- |
-| 同学 2：`W3-S2-01` | `W1-S2-01` 数据审计、`W2-S2-01` canonical split 与本地 bootstrap 已完成；第三阶段增强候选和 sensor views 规划保留但当前暂缓，恢复后仍不会重新划分数据 |
+| 同学 2：`W2-S2-02`、`W3-S2-01` | `W1-S2-01` 数据审计、`W2-S2-01` canonical split 与本地 bootstrap 已完成；`W2-S2-02` 先生成 sensor views 解除检测阻塞，`W3-S2-01` 再独立维护增强候选 |
 | 同学 4：`W2-S4-01/02` | `W1-S4-01` YOLO 最小训练与推理链路已完成，当前进入第二阶段 IR/SAR 独立基线 |
 | 同学 3、5、6 的 W1 任务 | 对应第一阶段接口或交付规范仍需正式验收，因此继续使用 W1 编号 |
 
@@ -37,24 +37,65 @@ classes: soldier / small_aircraft / warship / tank
 
 所有成员开始任务前必须拉取最新 `develop`、初始化本地固定数据并运行全量测试。数据哈希或文件集合不一致时立即停止，不得自行修改 canonical split、标签或 manifest 来绕过校验。
 
+### 比赛方案硬约束
+
+- 2026 年 9 月 15 日前提交作品，最终交付必须包含总体方案、源代码、可执行程序、程序说明、实验结果、增强数据与生成说明、310B 演示视频；
+- 在线闭环至少包含场景认知、任务决策、目标检测三个不同功能模型，规则组件只能作为 reference 或 fallback；
+- 所有正式模型最终都要在昇腾 310B 上运行，CPU/ONNX Runtime 只用于开发验证；
+- 增量任务是多轮类别增量，每轮只使用官方增量数据集训练，并在旧类别与新增类别组成的测试集上报告 New-mAP 和 KRR；
+- 增量阶段不得读取 base 图像或标签；是否允许基础模型之外的旧类原型、特征或 Fisher 信息，等待组委会进一步确认；
+- 当前基础检测同时报告 mAP50 与 mAP50-95；在组委会明确计分 IoU 口径前，不根据任一指标预先宣称比赛得分；
+- 最终文件名会屏蔽标识，正式场景模型不得读取文件名或 metadata 中的 scene 真值；最终多模态输入格式及 sensor_type 的外部来源仍需确认；
+- 当前无 IR/SAR 空间配准证据，继续采用独立专家与决策级协同，不提前实现像素级同步融合。
+
+### 9 月 15 日倒排
+
+| 截止窗口 | 必须完成 | 失守影响 |
+| --- | --- | --- |
+| 7 月 31 日–8 月 7 日 | #16 sensor views；#21 场景模型 smoke；#17/#18 配置与训练入口；#23 ORT 工具骨架 | 检测和部署关键路径继续阻塞 |
+| 8 月 8 日–8 月 16 日 | 场景、IR/SAR 检测正式权重与 ONNX；决策策略动作空间和离线收益生成 | 无法形成三个不同功能模型 |
+| 增量数据到达后 7 天内 | 数据审计、class map、incremental stage、无旧基础样本类别增量 baseline | 无法形成首轮 New-mAP/KRR |
+| 增量数据到达后 14 天内 | 多轮增量、KD/LwF 消融、更新时间和收敛记录 | 增量 20 分与效率 10 分风险高 |
+| 最迟 8 月 25 日 | 获得可用 310B/CANN/ATC/ACL 环境并开始全模型上板 | 最终参赛合规性进入高风险 |
+| 8 月 26 日–9 月 3 日 | Scene/Decision/Detector/增量候选模型 OM、ACL 与精度对齐 | 无法完成全模型 310B 验收 |
+| 9 月 4 日–9 月 9 日 | 正式 Pipeline、完整单帧计时、FPS、fallback、演示回归 | 无法留出材料修订时间 |
+| 9 月 10 日–9 月 12 日 | 总体报告、用户手册、数据说明、视频和安全交付包 | 作品完整性风险 |
+| 9 月 13 日–9 月 15 日 | 只做最终复核与提交，不新增模型路线 | 无提交缓冲 |
+
 ## 当前发布队列
 
-当前共发布 1 个总览 Issue 和 9 个岗位 Issue。GitHub Issues 与 PR 保存实时状态，本表只记录稳定任务范围、依赖和排期决定，不记录 PR 复审进度。发布不等于依赖已经满足；暂缓不等于完成，依赖未满足的任务不得绕过上游自行改数据或接口。
+当前共发布 1 个总览 Issue 和 11 个岗位 Issue。GitHub Issues 与 PR 保存实时状态，本表只记录稳定任务范围、依赖和排期决定，不记录 PR 复审进度。发布不等于依赖已经满足；暂缓不等于完成，依赖未满足的任务不得绕过上游自行改数据或接口。
 
 | GitHub | 任务 | 负责人 | 当前目标 | 执行规则 | 推荐分支 |
 | --- | --- | --- | --- | --- | --- |
 | [#19](https://github.com/LH-star/XA-202601-agent-demo/issues/19) | 总览 | 同学 1 | 领取、汇报与验收入口 | 开放，持续维护 | `develop` 上只做审核，不在总览分支写模型 |
-| [#13](https://github.com/LH-star/XA-202601-agent-demo/issues/13) | `W1-S3-01` | 同学 3 | 场景与质量接口 baseline | 实时状态与评审结论见 #13 | `feat/scene-quality-baseline` |
-| [#14](https://github.com/LH-star/XA-202601-agent-demo/issues/14) | `W1-S5-01` | 同学 5 | 冻结 base/incremental 数据协议 | 实时状态与评审结论见 #14 | `feat/incremental-data-protocol` |
-| [#15](https://github.com/LH-star/XA-202601-agent-demo/issues/15) | `W1-S6-01` | 同学 6 | ONNX 模型交付规范 | 实时状态与验收结论见 #15 | `feat/deployment-onnx-spec` |
-| [#16](https://github.com/LH-star/XA-202601-agent-demo/issues/16) | `W3-S2-01` | 同学 2 | sensor views、IR/SAR 独立增强候选与 excluded 清单 | 暂缓，规划保留，本轮不实施 | `feat/data-independent-augmentation` |
+| [#13](https://github.com/LH-star/XA-202601-agent-demo/issues/13) | `W1-S3-01` | 同学 3 | 场景与质量接口 baseline | 已完成；reference 不代表正式模型 | `feat/scene-quality-baseline` |
+| [#14](https://github.com/LH-star/XA-202601-agent-demo/issues/14) | `W1-S5-01` | 同学 5 | 冻结 base/incremental 数据协议 | 已完成；正式算法见 #22 | `feat/incremental-data-protocol` |
+| [#15](https://github.com/LH-star/XA-202601-agent-demo/issues/15) | `W1-S6-01` | 同学 6 | ONNX 模型交付规范 | 已完成；可执行工具见 #23 | `feat/deployment-onnx-spec` |
+| [#34](https://github.com/LH-star/XA-202601-agent-demo/issues/34) | `W2-S1-02` | 同学 1 | 对齐比赛评分契约与三模型验收 | 开放，优先修复 KRR 和验收缺口 | `codex/competition-contract-alignment` |
+| [#16](https://github.com/LH-star/XA-202601-agent-demo/issues/16) | `W2-S2-02` | 同学 2 | canonical IR/SAR YOLO sensor views | 开放，优先解除 #17/#18 数据入口阻塞 | `feat/data-sensor-views` |
 | [#17](https://github.com/LH-star/XA-202601-agent-demo/issues/17) | `W2-S4-01` | 同学 4 | 训练 `det_ir` baseline | 依赖 #16，当前阻塞 | `feat/detection-ir-baseline` |
 | [#18](https://github.com/LH-star/XA-202601-agent-demo/issues/18) | `W2-S4-02` | 同学 4 | 训练 `det_sar` baseline | 依赖 #16，当前阻塞 | `feat/detection-sar-baseline` |
-| [#21](https://github.com/LH-star/XA-202601-agent-demo/issues/21) | `W2-S3-01` | 同学 3 | 四场景像素分类模型 | 暂缓，后续重开 | `feat/scene-classifier-v1` |
-| [#22](https://github.com/LH-star/XA-202601-agent-demo/issues/22) | `W2-S5-01` | 同学 5 | Replay baseline | 暂缓，后续重开 | `feat/incremental-replay-v1` |
-| [#23](https://github.com/LH-star/XA-202601-agent-demo/issues/23) | `W2-S6-01` | 同学 6 | ONNX 检查与 CPU 推理验证 | 暂缓，后续重开 | `feat/deployment-onnx-check` |
+| [#21](https://github.com/LH-star/XA-202601-agent-demo/issues/21) | `W2-S3-01` | 同学 3 | 四场景像素分类模型 | 已重开，可按固定 test 开始正式实现 | `feat/scene-classifier-v1` |
+| [#22](https://github.com/LH-star/XA-202601-agent-demo/issues/22) | `W2-S5-01` | 同学 5 | 无旧基础样本类别增量 baseline | 重开，先开发通用算法；正式指标等待 8 月数据 | `feat/incremental-no-old-data-v1` |
+| [#23](https://github.com/LH-star/XA-202601-agent-demo/issues/23) | `W2-S6-01` | 同学 6 | ONNX 检查与 CPU 推理验证 | 重开，先用 toy/正式 ONNX 并行开发 | `feat/deployment-onnx-check` |
+| [#33](https://github.com/LH-star/XA-202601-agent-demo/issues/33) | `W3-S2-01` | 同学 2 | 分模态增强候选与排除清单 | 暂缓，GitHub Issue 已关闭，不阻塞 raw baseline | `feat/data-independent-augmentation` |
 
-同学 1 当前负责 Issue 分配、Contract 答疑、PR 审核和公共基线维护；`W3-S1-01` 等同学 3、4 的正式模型入口完成后再发布。
+同学 1 当前负责 Issue 分配、Contract 答疑、PR 审核和公共基线维护；`W3-S1-01` 等场景、决策、检测三个不同功能的正式模型入口具备后再发布。
+
+### 后续 Issue 发布门禁
+
+后续任务不按日期一次性全部发布，而是在上游产物达到可开发状态时发布：
+
+| 最晚检查点 | 可发布任务 | 发布条件与可先行工作 |
+| --- | --- | --- |
+| 8 月 7 日 | `W3-S3-01` 决策策略模型 | 即使 #17/#18 尚未产出最终指标，也应先发布接口、动作空间、配置、adapter、训练入口和测试；真实收益标签只等待检测 train/val 结果，不等待 test |
+| #23 合并后 | `W3-S6-01` ORT backend | 通用检查器和 toy ONNX 测试通过；正式模型到达后逐一补对照 |
+| 官方增量数据审计后 | `W3-S5-01` 无旧数据优化 | 增量类别、标签格式、轮次和数据许可已冻结；不得用旧基础样本填充等待期 |
+| Scene/Decision/Detector adapter 均可注入后 | `W3-S1-01` 正式装配 | 至少三个不同功能模型已有真实权重、配置和 registry 草案 |
+| 310B 环境可用后 | `W4-S6-02` 全模型实机部署 | CANN/ATC/ACL 版本、设备权限、测试输入和模型 ONNX 已准备 |
+
+`W3-S3-01` 是当前最容易被依赖链拖延的关键任务：同学 3 完成 #21 后立即切入，不需要等待同学 4 完成全部 test 报告；但不得用 test 结果生成决策监督或调动作。
 
 ## 已发布 Issue 逐项交付清单
 
@@ -82,6 +123,18 @@ classes: soldier / small_aircraft / warship / tank
 - **输入：**本 backlog、模块契约、最新 `develop` 和已发布任务。
 - **输出：**任务领取顺序、统一 8 步执行法、每日汇报模板和 PR 合并检查点。
 - **完成口径：**各任务 Issue 与本清单一致；实时状态只更新到 GitHub，不把每日评论复制回本文件。
+
+### [#34 W2-S1-02：对齐比赛评分契约与三模型验收](https://github.com/LH-star/XA-202601-agent-demo/issues/34)
+
+- **负责人：**同学 1；难度中；预计 2–3 个工作日。
+- **依据：**比赛方案第 4、6–8 页及组委会关于类别增量、隐藏测试文件名和 310B 的补充答复。
+- **必须修复：**`IncrementalEvaluationResult.krr` 不再错误限制为最大 1；KRR 允许大于 1，`old_map_before=0` 必须返回明确不可评估错误，不输出 NaN/Infinity。
+- **必须冻结：**正式 Pipeline 验收至少包含场景认知、轻量任务决策、目标检测三个不同功能模型；规则策略只作为 fallback，不能代替正式决策模型验收。
+- **场景输出：**给出结构化场景与质量结果生成场景描述的契约方案；没有真实标签的天气项输出 unknown，不虚构监督精度。
+- **暂不修改：**在组委会明确最终多模态输入格式、IR/SAR 是否配对和 sensor_type 来源前，不引入双图输入或同步融合 Contract。
+- **外部待确认：**基础检测 mAP 的 IoU 口径、增量阶段能否使用旧类原型/特征/Fisher 信息、最终端到端 FPS 的计时起止点。
+- **验收：**契约、Schema、序列化和文档测试覆盖 KRR 大于 1、零分母、三模型装配门禁和场景描述字段；再运行全量 pytest。
+- **拒绝条件：**直接修改 v1 字段而不同步 Schema/测试；为了追求融合而假设配对；把未确认问题写成既定规则。
 
 ### [#13 W1-S3-01：场景与质量接口 baseline](https://github.com/LH-star/XA-202601-agent-demo/issues/13)
 
@@ -115,18 +168,28 @@ classes: soldier / small_aircraft / warship / tank
 - **验收：**`python -m pytest -q tests/test_collaboration_docs.py tests/test_model_registry.py`，再运行全量 pytest。
 - **拒绝条件：**新增重复规范；手写另一套类别顺序；把 CPU、ORT 或 ATC 模板写成真实 310B 结果。
 
-### [#16 W3-S2-01：分模态增强、sensor views 与排除清单](https://github.com/LH-star/XA-202601-agent-demo/issues/16)
+### [#16 W2-S2-02：构建 canonical IR/SAR YOLO 训练视图](https://github.com/LH-star/XA-202601-agent-demo/issues/16)
 
-- **排期决定：**暂缓，规划保留，本轮不实现、不提交未完成工具；恢复时从最新 `develop` 重新建分支。
-- **负责人：**同学 2；难度中；按当前新增对接工作预计 4–6 个工作日。
-- **依赖：**`artifacts/yolo_dataset`、`base_split_v1`、train/val/test=540/104/106。
-- **已有基础：**三档 denoise preset、IR/SAR 独立 mode、候选数据集生成、manifest/report 复制和标签保护。
-- **新增上游工具：**`tools/build_sensor_yolo_views.py` 与 `tests/test_sensor_yolo_views.py`。
+- **排期决定：**开放并优先实施；只负责解除 #17/#18 的数据入口阻塞。
+- **负责人：**同学 2；难度中；预计 1–2 个工作日。
+- **依赖：**`artifacts/yolo_dataset`、`docs/base_split_manifest.csv`、`base_split_v1`。
+- **代码落点：**`tools/build_sensor_yolo_views.py`、`tests/test_sensor_yolo_views.py` 和 `data_pipeline/README.md`。
 - **固定视图：**`artifacts/yolo_dataset/views/ir/dataset.yaml`，IR：380 / 77 / 83；`artifacts/yolo_dataset/views/sar/dataset.yaml`，SAR：160 / 27 / 23；另一传感器数量必须为 0。
-- **必须交付：**两个只含路径列表的 sensor views；denoise light/medium/strong；IR raw+SAR denoise；label SHA256 不变；image-label stem 对应；`augmentation_report.md`；`docs/excluded_samples.csv`。
-- **边界：**不复制或重分原图；不覆盖 raw；不假设 IR/SAR 配准；CLAHE/sharpen 不作为主方向。
-- **验收：**`python -m pytest -q tests/test_sensor_yolo_views.py tests/test_data_engineering_manifests.py tests/test_dataset_split.py tests/test_data_bootstrap.py`，再运行全量 pytest。
-- **拒绝条件：**手工建立子集；改变 label/split；只交增强截图；sensor 数量不一致；提交生成数据到 Git。
+- **必须交付：**工具和专项测试；两个只含 canonical 图像路径列表的 sensor views；重复运行输出一致；image/label stem 一一对应；Windows 不同仓库安装目录可运行。
+- **边界：**不复制或重分原图，不复制或修改 label，不写个人绝对路径；增强候选和排除清单属于 #33。
+- **验收：**`python -m pytest -q tests/test_sensor_yolo_views.py tests/test_dataset_split.py tests/test_data_bootstrap.py`，再运行全量 pytest。
+- **拒绝条件：**手工建立子集；改变 label/split；sensor 数量不一致；只有本地 YAML 而无生成工具；提交生成数据到 Git。
+
+### [#33 W3-S2-01：生成分模态增强候选并维护排除清单](https://github.com/LH-star/XA-202601-agent-demo/issues/33)
+
+- **排期决定：**暂缓，GitHub Issue 已关闭；不阻塞 raw 检测 baseline，#17/#18 应先完成 raw 主基准，空闲后再重开。
+- **负责人：**同学 2；难度中；预计 2–4 个工作日。
+- **依赖：**`W2-S2-01` canonical split、本地 `artifacts/yolo_dataset` 和现有图像处理 preset。
+- **已有基础：**三档 denoise preset、IR/SAR 独立 mode、候选数据集生成、manifest/report 复制和标签保护。
+- **必须交付：**denoise light/medium/strong；IR raw+SAR denoise；label SHA256 不变；image-label stem 对应；每个版本的 `augmentation_report.md`；`docs/excluded_samples.csv`。
+- **边界：**不覆盖 raw；不假设 IR/SAR 配准；CLAHE/sharpen 不作为主方向；没有排除样本时 CSV 保留表头和 0 行，不虚构原因。
+- **验收：**运行四条候选数据集生成命令；`python -m pytest -q tests/test_data_engineering_manifests.py tests/test_dataset_split.py tests/test_data_bootstrap.py`，再运行全量 pytest。
+- **拒绝条件：**改变 label/split；只交增强截图；候选处理反向阻塞 raw baseline；提交生成图片到 Git。
 
 ### [#17 W2-S4-01：训练并交付 IR 检测基线 det_ir](https://github.com/LH-star/XA-202601-agent-demo/issues/17)
 
@@ -137,6 +200,7 @@ classes: soldier / small_aircraft / warship / tank
 - **已有基础：**`detection/yolo_backend.py`、`detection/postprocess.py`、`pipeline/factory.py` 和 registry loader。
 - **代码落点：**`detection/configs/det_ir_v1.yaml`、训练/评估入口或完整 CLI 配置、正式 adapter 测试、`docs/metrics/det_ir_v1.json`、README。
 - **必须交付：**配置与完整命令；固定 IR test=83 的 Precision/Recall/mAP50/mAP50-95；权重共享位置、model/version、SHA256；runtime `detector_id=det_ir`；原图 `xyxy_pixels`；Pipeline 注入；PT→ONNX 交付信息。
+- **计分口径：**同时保留 mAP50 与 mAP50-95；组委会尚未明确基础检测计分采用哪一个口径，因此不得根据当前任一值提前宣称比赛得分。
 - **验收：**`python -m pytest -q tests/test_yolo_backend.py tests/test_detection_model.py tests/test_pipeline_factory.py tests/test_pipeline_v1.py`，再运行全量 pytest 和固定 IR test 评估。
 - **拒绝条件：**全部 750 张混合集指标；官方 `yolov8n.pt` 或猫图；只有截图/1 epoch smoke；无权重 SHA256；根目录临时脚本；resize 坐标未恢复。
 
@@ -148,41 +212,47 @@ classes: soldier / small_aircraft / warship / tank
 - **固定数据：**SAR train/val/test=160/27/23，三个 split 中 IR=0，先完成 raw 主基准。
 - **代码落点：**`detection/configs/det_sar_v1.yaml`、训练/评估入口或完整 CLI 配置、正式 adapter 测试、`docs/metrics/det_sar_v1.json`、README。
 - **必须交付：**固定 SAR test=23 指标；权重共享位置、model/version、SHA256；runtime `detector_id=det_sar`；原图坐标；Pipeline 注入；PT→ONNX 交付信息。
+- **计分口径：**同时保留 mAP50 与 mAP50-95；组委会尚未明确基础检测计分采用哪一个口径，因此不得根据当前任一值提前宣称比赛得分。
 - **候选对比：**SAR denoise 只能在 raw 完成后比较，并保持 split、初始化、epochs、imgsz 和评估口径一致。
 - **验收：**与 #17 相同的代码边界测试，再运行全量 pytest 和固定 SAR test 评估。
 - **拒绝条件：**750 张混合集指标；只有截图；用官方权重冒充；无 raw 基准；denoise 对比口径不同；绕过 Router/adapter。
 
 ### [#21 W2-S3-01：训练并交付四场景图像分类 baseline](https://github.com/LH-star/XA-202601-agent-demo/issues/21)
 
-- **排期决定：**暂缓，GitHub Issue 后续进入该阶段时重新开启；暂缓不等于完成。
+- **排期决定：**已重开；此前因排期暂缓而关闭不代表完成，现在按固定 test 正式实施。
 - **负责人：**同学 3；难度高；预计 4–7 个工作日。
 - **依赖：**#13、`docs/scene_manifest.csv`、`base_split_v1`。
 - **已有基础：**`MultiModalManifestDataset(mode="classification", transform=...)`、reference scene baseline 和 `PipelineComponents`。
 - **代码落点：**`scene_understanding/model.py`、`train.py`、`evaluate.py`、`adapter.py`、`configs/scene_v1.yaml`、`tests/test_scene_model.py`、`docs/metrics/scene_v1.json`。
 - **必须交付：**固定 test=106 的 Accuracy、Macro-F1、混淆矩阵、sensor×scene 指标；权重/version/SHA256；像素 SceneAnalyzer；Pipeline 注入；防 metadata/文件名泄漏测试。
+- **隐藏测试约束：**最终文件名会屏蔽标识；正式预测不得依赖文件名、目录、manifest 标签或 `FrameMeta.scene_label`。`sensor_type` 只能来自明确的采集元数据或像素识别结果，来源不可用时返回 `UNKNOWN`。
 - **预处理：**Dataset 默认返回 RGB PIL image，正式训练必须通过可选 `transform` 明确 ToTensor、归一化和 resize。
+- **后续场景描述：**本任务先交付可信的四类像素分类与质量输入；`W3-S3-03` 再把结构化场景、置信度和质量属性生成可审计的场景描述，不在本任务创造天气标签。
 - **部署对接：**提供 ONNX 导出信息供 #23 使用，但在没有 ONNX 样例时不把部署实测作为场景模型训练本身的完成证明。
 - **验收：**运行训练和固定 test CLI；`python -m pytest -q tests/test_scene_model.py tests/test_pipeline_factory.py`；再运行全量 pytest。
 - **拒绝条件：**从文件名、目录或 metadata 推断 scene；test 参与训练/调参；只交 notebook/截图；创造新场景标签。
 
-### [#22 W2-S5-01：实现并评估 Replay 增量学习 baseline](https://github.com/LH-star/XA-202601-agent-demo/issues/22)
+### [#22 W2-S5-01：实现无旧基础样本类别增量 baseline](https://github.com/LH-star/XA-202601-agent-demo/issues/22)
 
-- **排期决定：**暂缓，GitHub Issue 后续进入该阶段时重新开启；暂缓不等于完成。
-- **负责人：**同学 5；难度高；依赖满足后预计 5–7 个工作日。
-- **依赖：**#14，以及 #17/#18 至少一个可复现 base detector；未满足时只完成 loader/config/test 并标记 blocked。
-- **已有基础：**在线 `IncrementalSelector` reference 和 `IncrementalEvaluationResult`；在线 Pipeline 不调用训练器。
-- **代码落点：**`incremental/replay.py`、`train_replay.py`、`evaluate.py`、`evaluator.py`、`configs/replay_v1.yaml` 和专项测试。
-- **必须交付：**固定 seed/stage/版本；每轮样本追踪；old mAP before/after、KRR、New-mAP、更新时间；结构化晋级或拒绝；候选权重 SHA256。
-- **验收：**运行 replay 训练和固定版本评估；`python -m pytest -q tests/test_incremental_manifest.py tests/test_incremental_replay.py tests/test_incremental_evaluator.py tests/test_pipeline_v1.py`；再运行全量 pytest。
-- **拒绝条件：**无正式 base detector；test 泄漏；只有最终 mAP；使用 `bool consider()` 替代结构化结果；逐帧在线训练。
+- **排期决定：**重开；现在完成通用算法、配置和代理 smoke，正式 New-mAP/KRR 仅在 8 月官方增量训练集到达并完成审计后发布。
+- **负责人：**同学 5；难度高；算法骨架预计 4–6 个工作日，正式数据到达后首轮结果再预留 5–7 个工作日。
+- **依赖：**#14、#34，以及 #17/#18 至少一个可复现 base detector。依赖未满足时可用明确标记的代理类别划分验证代码，但不得登记成比赛正式指标。
+- **比赛边界：**增量阶段不得读取 base 图像或标签，不建立旧基础样本 replay buffer；以已登记 base checkpoint 为起点，扩展类别输出并使用新类监督与 KD/LwF，必要时评估不保存旧样本的 EWC。
+- **待确认边界：**旧类原型、特征摘要、Fisher 信息和之前增量轮次数据能否保留，必须等待组委会书面答复；未确认前正式路线不依赖这些资源。
+- **多轮增量：**每轮显式登记 `incremental_round_n`、新增 class IDs、数据版本、base/candidate 模型版本和随机种子；每轮训练输入只能来自当轮规则允许的增量数据。
+- **代码落点：**`incremental/train_incremental.py`、`incremental/distillation.py`、`incremental/evaluate.py`、`incremental/evaluator.py`、`incremental/configs/no_old_data_v1.yaml` 和专项测试。
+- **必须交付：**输出头扩展；冻结 teacher/base 权重；KD/LwF baseline；old mAP before/after、KRR、New-mAP、更新时间、迭代次数与收敛记录；结构化晋级或拒绝；候选权重 SHA256。
+- **KRR：**按 `old_map_after / old_map_before` 计算，KRR 允许大于 1；零分母与非有限值必须明确失败。
+- **验收：**运行无旧数据训练和固定版本评估；`python -m pytest -q tests/test_incremental_manifest.py tests/test_incremental_training.py tests/test_incremental_evaluator.py tests/test_pipeline_v1.py`；再运行全量 pytest。
+- **拒绝条件：**读取 base 图片/标签；把代理实验冒充正式结果；test 泄漏；只有最终 mAP；使用 `bool consider()` 替代结构化结果；逐帧在线训练。
 
 ### [#23 W2-S6-01：实现 ONNX 检查与 CPU 推理验证工具](https://github.com/LH-star/XA-202601-agent-demo/issues/23)
 
-- **排期决定：**暂缓，GitHub Issue 后续进入该阶段时重新开启；暂缓不等于完成。
-- **负责人：**同学 6；难度中；ONNX 样例就绪后预计 2–3 个工作日。
-- **依赖：**#15，以及同学 3/4 至少一个正式 ONNX；无正式模型时只能使用明确标记的 toy model 开发。
+- **排期决定：**重开，先用 toy/正式 ONNX 并行开发；工具实现不等待正式模型，正式一致性报告等待模型负责人交付。
+- **负责人：**同学 6；难度中；预计 2–3 个工作日。
+- **依赖：**#15；无正式模型时使用明确标记的 toy model 开发，随后必须使用同学 3/4/5 的正式 ONNX 重新验收。
 - **代码落点：**`deployment/check_onnx.py`、必要的 ORT backend/reporting 和 `tests/test_deployment_backend.py`、`tests/test_deployment_benchmark.py`。
-- **必须交付：**文件/SHA256/opset/schema/dynamic axis 检查；ORT CPU warmup/measured；PT/ONNX 同输入比较或不可比较原因；标准 JSON/Markdown 报告；失败退出码；ATC 参数模板。
+- **必须交付：**适用于场景、决策、检测和增量候选模型的文件/SHA256/opset/schema/dynamic axis 检查；ORT CPU warmup/measured；PT/ONNX 同输入比较或不可比较原因；标准 JSON/Markdown 报告；失败退出码；ATC 参数模板。
 - **序列化与命名：**JSON 不允许 NaN/Infinity，使用 `allow_nan=False` 或等价保护；CPU 报告使用 `backend=onnxruntime_cpu`，不得标注为 310B。
 - **验收：**运行 `python -m deployment.check_onnx ...`；`python -m pytest -q tests/test_deployment_backend.py tests/test_deployment_benchmark.py`；再运行全量 pytest。
 - **拒绝条件：**只有 Netron/命令截图；toy 结果冒充正式模型；ORT CPU 冒充 310B；错误仍返回成功；报告缺少版本、SHA256、backend 或环境。
@@ -337,11 +407,11 @@ QualityEstimator.assess(item: ImageInput, trace_id: str) -> QualityResult
 DecisionEngine.plan(scene: SceneResult, quality: QualityResult) -> StrategyResult
 ```
 
-**输入输出限制：**`SceneResult.scene_label` 只能是 `air / sea / urban / forest / unknown`，`sensor_type` 只能是 `IR / SAR / unknown`；晴天、雾天、雨天、遮挡和干扰不能伪装成监督标签。质量分数必须是 `[0, 1]` 内有限值。`StrategyResult.detector_id` 只是请求值，Decision 不解析 Router，也不运行检测器；所有在线结果必须保持同一 `frame_id` 和 `trace_id`。
+**输入输出限制：**`SceneResult.scene_label` 只能是 `air / sea / urban / forest / unknown`，`sensor_type` 只能是 `IR / SAR / UNKNOWN`；晴天、雾天、雨天、遮挡和干扰不能伪装成监督标签。质量分数必须是 `[0, 1]` 内有限值。`StrategyResult.detector_id` 只是请求值，Decision 不解析 Router，也不运行检测器；所有在线结果必须保持同一 `frame_id` 和 `trace_id`。
 
 **资源与报告：**权重放在 `artifacts/models/scene/<model_id>/`，Git 提交训练配置、类别来源、数据版本、混淆矩阵、Macro-F1、按 `sensor×scene` 的指标和复现命令。正式模型登记到 `configs/model_registry.yaml`，不得登记个人电脑绝对路径。
 
-**当前任务与依赖：**先运行 `tools.bootstrap_local_data` 初始化 `base_split_v1`，完成并验收 `W1-S3-01`。`W2-S3-01` 当前暂缓；后续重开并完成场景分类 baseline 后，才进入 `W3-S3-01` Decision Model 和 `W3-S3-02` 策略消融。消融依赖同学 4 的固定检测权重和相同 test split。
+**当前任务与依赖：**先运行 `tools.bootstrap_local_data` 初始化 `base_split_v1`，完成并验收 `W1-S3-01`。`W2-S3-01` 已重开，当前先完成像素场景分类 baseline；之后进入 `W3-S3-01` 轻量可部署决策策略模型 v1、`W3-S3-02` 策略消融和 `W3-S3-03` 场景描述输出。决策模型的监督来自 train/val 上固定候选策略的检测收益，不使用 test 生成标签；规则策略只作为 fallback。
 
 **验收命令：**
 
@@ -375,7 +445,7 @@ Detector.detect(item: ImageInput, request: DetectionRequest) -> DetectionResult
 
 **导出责任：**同学 4 负责把自己的 PyTorch 权重按固定预处理和后处理导出为 ONNX，并交付导出命令、opset、输入输出名、shape、dtype、固定参考输入和 PT 参考输出；同学 6 负责 ONNX Runtime 与 PT/ONNX 一致性验证、ATC 转换、OM、ACL 和 310B benchmark。模型结构、导出或一致性结果存在问题时，由模型负责人根据同学 6 的检查报告修正。
 
-**当前任务与依赖：**先等待 #16 生成统一 sensor views：IR 使用 `artifacts/yolo_dataset/views/ir/dataset.yaml`，数量为 380/77/83 且 SAR=0；SAR 使用 `artifacts/yolo_dataset/views/sar/dataset.yaml`，数量为 160/27/23 且 IR=0。视图缺失时标记 `blocked by #16`，不得自行筛选、复制或重新随机划分。随后完成 `W2-S4-01`、`W2-S4-02` 的独立 IR/SAR baseline，再完成 `W3-S4-01` 坐标恢复、NMS 和可视化。所有对比使用同一 canonical split；raw 为主基准，denoise 只作为候选，不默认替换 raw。
+**当前任务与依赖：**先等待 #16 生成统一 sensor views：IR 使用 `artifacts/yolo_dataset/views/ir/dataset.yaml`，数量为 380/77/83 且 SAR=0；SAR 使用 `artifacts/yolo_dataset/views/sar/dataset.yaml`，数量为 160/27/23 且 IR=0。视图缺失时标记 `blocked by #16`，不得自行筛选、复制或重新随机划分。随后完成 `W2-S4-01`、`W2-S4-02` 的独立 IR/SAR baseline，再完成 `W3-S4-01` PT/ONNX/OM 后处理与原图坐标一致性。只有模型配置声明 `postprocess.nms=host` 时才在模型外执行 NMS，避免重复后处理。所有对比使用同一 canonical split；raw 为主基准，#33 的 denoise 只作为候选，不默认替换 raw，也不阻塞 raw baseline。
 
 **验收命令：**
 
@@ -394,7 +464,7 @@ python -m pytest -q
 
 ### 同学 5：增量学习交付卡
 
-**代码边界：**在线选样、离线训练、Replay/KD/EWC 和评估代码写入 `incremental/`，测试写入 `tests/test_incremental_selector.py`、`tests/test_incremental_evaluator.py`。不得修改基础检测训练、原始数据、Pipeline 调用顺序或部署 backend。
+**代码边界：**在线选样、无旧基础样本的离线增量训练、KD/LwF/EWC 和评估代码写入 `incremental/`，测试写入 `tests/test_incremental_selector.py`、`tests/test_incremental_training.py`、`tests/test_incremental_evaluator.py`。不得修改基础检测训练、原始数据、Pipeline 调用顺序或部署 backend。
 
 **必须实现的接口：**
 
@@ -405,9 +475,9 @@ IncrementalEvaluator.evaluate(base_model_version: str, candidate_model_version: 
 
 **输入输出限制：**在线 Selector 只判断样本是否进入候选池，返回 `selected`、稳定 reason code 和 `[0, 1]` 不确定度；不得在逐帧 Pipeline 中训练。离线 Evaluator 返回 old mAP before/after、KRR、New-mAP、更新时间、晋级结论和拒绝原因；不得退化成 `consider() -> bool`，也不得放入 `PipelineResult`。
 
-**资源与报告：**候选模型放在 `artifacts/models/incremental/<model_id>/`，候选样本和 replay buffer 放在被 Git 忽略的 artifacts 目录。Git 提交阶段配置、随机种子、base/candidate 版本、每轮样本清单摘要、New-mAP/KRR、更新时间、晋级门槛和 Replay/KD 消融报告。
+**资源与报告：**候选模型放在 `artifacts/models/incremental/<model_id>/`。Git 提交阶段配置、随机种子、base/candidate 版本、每轮增量样本清单摘要、New-mAP/KRR、更新时间、迭代次数、收敛记录、晋级门槛和 KD/LwF 消融报告；不得保存或使用 base 图像/标签 replay buffer。
 
-**当前任务与依赖：**先完成并验收 `W1-S5-01` 数据阶段协议。`W2-S5-01` 当前暂缓；后续重开且同学 4 基础检测器可复现后，再完成 Replay baseline 和 `W3-S5-01` Replay + KD。不得随意创建新类别；阶段先使用已有 `base_train/base_val/base_test` 结构。
+**当前任务与依赖：**`W1-S5-01` 数据阶段协议已经完成。`W2-S5-01` 重开后先实现通用输出头扩展、KD/LwF 和 Evaluator，并用明确标记的代理类别划分做 smoke；官方增量数据到达后由同学 2 审计并显式登记 `incremental_round_n`，再发布正式 New-mAP/KRR。增量阶段不得读取 base 图像或标签。
 
 **验收命令：**
 
@@ -418,11 +488,11 @@ python -m pytest -q
 
 验收必须覆盖选中/不选中、稳定 reason、候选可追溯、晋级/拒绝、指标有限值、版本身份和“在线 Pipeline 不调用 Evaluator”。
 
-**PR 必交：**Selector/Evaluator 实现、测试、阶段配置、指标与消融摘要、模型版本记录、复现命令和 README 状态更新；候选权重、缓存图像和 replay 原始内容不提交 Git。
+**PR 必交：**Selector/Evaluator、无旧数据训练实现、测试、阶段配置、指标与消融摘要、模型版本记录、复现命令和 README 状态更新；候选权重和受限数据不提交 Git。
 
 **同学 1 集成：**只交付在线 Selector 的导入路径、构造参数和版本，供 `PipelineComponents.incremental_selector` 注入；Evaluator 的命令、输入版本和结构化结果交给同学 1 做离线晋级审查，不接入逐帧 Pipeline。
 
-**reference 边界：**当前 metadata buffer 只验证在线结构化选样，不代表 Replay、KD、EWC、New-mAP 或 KRR 已完成。正式 Selector 接入后可停止默认使用该 buffer；若仍作为消融基线则保留，Evaluator 完成不自动意味着在线 reference 必须删除。
+**reference 边界：**当前 metadata buffer 只验证在线结构化选样，不代表 KD/LwF/EWC、New-mAP 或 KRR 已完成，也不能作为旧基础样本 Replay。正式 Selector 接入后可停止默认使用该 buffer；Evaluator 完成不自动意味着在线 reference 必须删除。
 
 ### 同学 6：部署与工程化交付卡
 
@@ -434,7 +504,7 @@ python -m pytest -q
 
 **资源与报告：**ONNX/OM 和设备侧资源放在 `artifacts/models/deployment/<model_id>/` 或对应模型目录，Git 提交导出配置、输入输出 schema、opset、ATC 命令模板、环境版本、SHA256、benchmark JSON/CSV 和设备测试说明。
 
-**当前任务与依赖：**先正式验收 `W1-S6-01` 导出规范。`W2-S6-01` 当前暂缓；后续重开且获得同学 4 的 ONNX 样例后，再完成检查脚本、`W3-S6-01` CPU backend 与计时，最后在可用硬件上补 OM、ACL 和 310B 实测。
+**当前任务与依赖：**`W1-S6-01` 导出规范已经完成。`W2-S6-01` 立即重开，可先用明确标记的 toy ONNX 完成检查脚本和测试，随后用场景、决策、检测及增量候选正式 ONNX 重跑一致性验证。`W3-S6-01` 完成 ONNX Runtime CPU backend、benchmark 与 Pipeline 计时接入，最后在可用硬件上补全部正式模型的 OM、ACL 和 310B 实测。Pipeline 已有阶段计时，不再另建一套 Timer。
 
 **责任分界：**PT→ONNX 由模型负责人完成；同学 6 验证 ONNX 是否符合交付规范，并负责 ONNX→OM 与 ACL/310B。没有正式 ONNX 时可以使用明确标记的 toy model 开发检查工具，但不得把 toy model 结果登记成正式模型结果。
 
@@ -461,10 +531,10 @@ python -m pytest -q
 | --- | --- | --- | --- | --- | --- | --- |
 | `W1-S1-01` | 同学 1 | Contracts v1 已完成：冻结公共契约和错误语义 | 无 | `docs/module_contracts.md`、契约变更流程 | `python -m pytest -q tests/test_contracts_v1.py tests/test_errors.py` | 已完成 |
 | `W1-S2-01` | 同学 2 | 生成原始数据审计清单 | 原始数据、classes.txt | `artifacts/data_manifest.csv`、`docs/label_check_report.md` | 750 图、750 标签、2957 框、无 fatal issue | 已完成 |
-| `W1-S3-01` | 同学 3 | 场景与质量接口 baseline | 场景 manifest、公共契约 | Scene/Quality Mock 与 baseline 调用 | 单图返回合法 SceneResult 和 QualityResult | 进行中 |
+| `W1-S3-01` | 同学 3 | 场景与质量接口 baseline | 场景 manifest、公共契约 | Scene/Quality Mock 与 baseline 调用 | 单图返回合法 SceneResult 和 QualityResult | 已完成 |
 | `W1-S4-01` | 同学 4 | YOLO 最小训练和推理链路 | raw dataset.yaml | smoke 权重、配置、`DetectionResult` 示例 | 一轮训练完成，权重可被 `YoloDetector` 加载 | 已完成 |
-| `W1-S5-01` | 同学 5 | 冻结 base/incremental 数据协议 | incremental manifest | stage、版本和指标字段定义 | base_train/base_val/base_test 均可读取 | 进行中 |
-| `W1-S6-01` | 同学 6 | 完成 ONNX 模型交付规范 | 最新 Contracts 和模型接入指南 | `deployment/export_onnx_spec.md` | 写明输入名、shape、dtype、opset、预处理、后处理和责任边界 | 实时状态见 GitHub #15 |
+| `W1-S5-01` | 同学 5 | 冻结 base/incremental 数据协议 | incremental manifest | stage、版本和指标字段定义 | base_train/base_val/base_test 均可读取 | 已完成 |
+| `W1-S6-01` | 同学 6 | 完成 ONNX 模型交付规范 | 最新 Contracts 和模型接入指南 | `deployment/export_onnx_spec.md` | 写明输入名、shape、dtype、opset、预处理、后处理和责任边界 | 已完成 |
 
 推荐分支：
 
@@ -477,33 +547,40 @@ docs/incremental-protocol
 docs/onnx-export-spec
 ```
 
-## 4. 第 2 周：冻结 split，形成三个真实模型入口
+## 4. 第 2 周：冻结 split，形成场景与检测正式模型入口
 
-目标：数据 split 不再随意变化；Scene、IR Detector、SAR Detector 和 Replay baseline 都有可运行入口。
+目标：数据 split 不再随意变化；Scene、IR Detector、SAR Detector 和无旧基础样本类别增量训练骨架都有可运行入口。IR/SAR Detector 是同一功能的两个模型实例，不能单独凑成三个不同功能模型。
 
 | Issue | 负责人 | 任务 | 依赖 | 交付物 | 验收 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `W2-S1-01` | 同学 1 | CPU V1 reference Pipeline 已完成 | W1-S1-01、各模块 reference | Pipeline Controller、trace_id、结构化结果 | 单图输出标准 V1 JSON，reference 不代表正式模型指标 | 已完成 |
+| `W2-S1-02` | 同学 1 | 对齐比赛评分契约与三模型验收 | 比赛方案、Contracts v1 | KRR 修复、场景描述方案、三模型门禁和待确认清单 | KRR>1 合法、零分母失败、契约/Schema/测试一致 | 开放 |
 | `W2-S2-01` | 同学 2 | 冻结防泄漏 canonical split 和本地 bootstrap | W1-S2-01 | `base_split_v1`、相对路径 manifest、dataset.yaml、SHA256 | 任意成员本地生成 train/val/test=540/104/106，group 无交叉 | 已完成 |
-| `W2-S3-01` | 同学 3 | 训练四类场景分类 baseline | W1-S3-01、W2-S2-01 | 模型、config、混淆矩阵、Macro-F1 | 独立 test split 评估，按 sensor×scene 报告 | 暂缓，后续重开 |
+| `W2-S2-02` | 同学 2 | 构建 canonical IR/SAR YOLO 训练视图 | W2-S2-01 | sensor-only YAML/TXT 生成工具与测试 | IR=380/77/83、SAR=160/27/23，重复运行一致 | 开放，优先实施 |
+| `W2-S3-01` | 同学 3 | 训练四类场景分类 baseline | W1-S3-01、W2-S2-01 | 模型、config、混淆矩阵、Macro-F1 | 独立 test split 评估，按 sensor×scene 报告 | 已重开 |
 | `W2-S4-01` | 同学 4 | 训练 `det_ir` baseline | W2-S2-01、#16 IR view | det_ir 权重、config、IR mAP 表 | IR test=83 指标和复现命令完整 | 依赖阻塞 |
 | `W2-S4-02` | 同学 4 | 训练 `det_sar` baseline | W2-S2-01、#16 SAR view | det_sar 权重、config、SAR mAP 表 | SAR test=23 指标和复现命令完整 | 依赖阻塞 |
-| `W2-S5-01` | 同学 5 | Replay baseline | W1-S5-01、基础检测器 | replay_buffer、训练入口、版本记录 | 输出 old mAP before/after、KRR、New-mAP | 暂缓，后续重开 |
-| `W2-S6-01` | 同学 6 | ONNX 检查脚本 | W1-S6-01、检测 ONNX 样例 | `deployment/check_onnx.py` | ONNX 可加载并打印输入输出 schema | 暂缓，后续重开 |
+| `W2-S5-01` | 同学 5 | 无旧基础样本类别增量 baseline | W1-S5-01、W2-S1-02、基础检测器 | 输出头扩展、KD/LwF、训练入口、版本记录 | 不读取 base 图像/标签；输出 old mAP before/after、KRR、New-mAP | 已重开，正式指标待数据 |
+| `W2-S6-01` | 同学 6 | ONNX 检查脚本 | W1-S6-01；toy 或正式 ONNX | `deployment/check_onnx.py` | ONNX 可加载、schema/推理/错误报告可验收 | 已重开 |
 
 ## 5. 第 3 周：决策、独立增强、增量蒸馏和部署 backend
 
-目标：把“场景认知→任务决策→检测器路由”变成独立模型链路，补齐端到端 backend。
+目标：把“场景认知模型→任务决策模型→目标检测模型”变成至少三个不同功能模型组成的正式链路，补齐端到端 backend 和可审计场景描述。
 
 | Issue | 负责人 | 任务 | 依赖 | 交付物 | 验收 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `W3-S1-01` | 同学 1 | 集成 Scene/Quality/Strategy/Detection | W2-S1-01、W2-S3-01、W2-S4-01/02 | Pipeline v2、fallback、阶段日志 | 契约测试与端到端测试通过 | 依赖阻塞 |
-| `W3-S2-01` | 同学 2 | IR/SAR sensor views、独立增强候选与 excluded 清单 | W2-S2-01 | sensor-only YAML、增强报告、`excluded_samples.csv` | 视图计数固定、标签 hash 不变、参数可追溯 | 暂缓，未实现 |
-| `W3-S3-01` | 同学 3 | Decision Model v1 | W2-S3-01、检测接口 | StrategyResult、策略配置、fallback | IR/SAR 正确路由，阈值范围合法 | 依赖阻塞 |
+| `W3-S1-01` | 同学 1 | Contracts v1 正式组件装配 | W2-S1-01/02、W2-S3-01、W2-S4-01/02、W3-S3-01 | 正式 factory、registry、fallback、阶段日志 | 三个不同功能模型真实执行；记录 requested/resolved detector 与 fallback 原因 | 依赖阻塞 |
+| `W3-S2-01` | 同学 2 | 生成分模态增强候选并维护排除清单 | W2-S2-01 | 增强报告、`excluded_samples.csv` | 标签 hash 不变、参数可追溯；不阻塞 raw 检测 baseline | 暂缓 |
+| `W3-S3-01` | 同学 3 | 轻量可部署决策策略模型 v1 | W2-S3-01、W2-S4-01/02 | 决策树/小型 MLP、StrategyResult、ONNX、规则 fallback | train/val 收益生成策略监督；test 不生成标签；可注入 Pipeline | 依赖阻塞 |
 | `W3-S3-02` | 同学 3 | 固定策略 vs 决策策略消融 | W3-S3-01、W2-S4-01/02 | `docs/strategy_ablation.csv` | 同一 test split、同检测权重完成对比 | 依赖阻塞 |
-| `W3-S4-01` | 同学 4 | 统一后处理与可视化 | W2-S4-01/02 | NMS、坐标恢复、可视化样例 | 输出原图 `xyxy_pixels`，类别顺序正确 | 依赖阻塞 |
-| `W3-S5-01` | 同学 5 | Replay + KD | W2-S5-01 | distillation、候选版本和消融表 | 与 Replay-only 使用同一增量轮次比较 | 依赖阻塞 |
-| `W3-S6-01` | 同学 6 | CPU backend 与全链路 Timer | W2-S6-01、W3-S1-01 | CPU backend、timer、benchmark | 分阶段耗时之和与总耗时口径一致 | 依赖阻塞 |
+| `W3-S3-03` | 同学 3 | 场景描述输出与示例分析 | W2-S1-02、W2-S3-01、QualityResult | 可审计场景描述、unknown 语义、样例报告 | 不虚构天气标签；描述可回溯到结构化字段 | 依赖阻塞 |
+| `W3-S4-01` | 同学 4 | PT/ONNX/OM 后处理与原图坐标一致性 | W2-S4-01/02 | 后处理配置、坐标恢复、可视化与跨 backend 对照 | 输出原图 `xyxy_pixels`；仅配置为 host 时执行 NMS | 依赖阻塞 |
+| `W3-S5-01` | 同学 5 | 无旧数据 KD/LwF 优化 | W2-S5-01、官方多轮增量数据 | distillation、候选版本和消融表 | 与无蒸馏 baseline 使用同一增量轮次比较 | 依赖阻塞 |
+| `W3-S6-01` | 同学 6 | ONNX Runtime CPU backend、benchmark 与 Pipeline 计时接入 | W2-S6-01、W3-S1-01 | ORT backend、benchmark、现有计时接入 | 平均/P95/FPS 与环境可追溯，不重复实现 Pipeline Timer | 依赖阻塞 |
+
+`W3-S1-01` 发布前必须至少具备正式 Scene adapter、Decision adapter 和 Detector adapter；三个组件必须执行不同功能，IR/SAR 两个检测器不能替代任务决策模型。实现沿用已评审 Contract，不新增平行 Pipeline。正式装配必须提交 `configs/model_registry.yaml`、验证登记 SHA256，确认默认检测器与候选检测器使用兼容的输入/预处理约定，或者在 fallback 时为实际检测器重新构造请求。最终结果必须同时记录 `requested_detector_id`、`resolved_detector_id`、`fallback_used` 和 `fallback_reason`。
+
+`W3-S3-01` 使用 train/val 上固定候选策略的检测收益构建策略标签，训练小型决策树或 MLP；规则策略只作为 fallback。不得使用 test 选择动作或生成监督。`W3-S4-01` 只在配置声明 host 后处理时执行 NMS，并以 PT/ONNX/OM 同输入结果和原图坐标恢复作为验收。`W3-S6-01` 复用 Pipeline 已有阶段计时，只增加 ORT backend、离线 benchmark 和正式装配所需的计时对接。
 
 ## 6. 第 4 周：第一阶段报告和接口冻结
 
@@ -511,13 +588,13 @@ docs/onnx-export-spec
 
 | Issue | 负责人 | 任务 | 依赖 | 交付物 | 验收 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `W4-S1-01` | 同学 1 | 集成报告和演示脚本 v1 | W3 全链路任务 | `docs/integration_report.md`、演示步骤 | 新环境按文档完成一次 CPU 运行 | 依赖阻塞 |
-| `W4-S2-01` | 同学 2 | 数据资源说明 v1 | W3-S2-01 | 数据来源、审计、划分、增强和限制 | 任意样本可追溯到源、split 和处理版本 | 依赖阻塞 |
+| `W4-S1-01` | 同学 1 | 集成报告和演示脚本 v1 | W3 全链路任务 | 总体方案草稿、用户手册、演示步骤、提交清单 | 新环境完成 CPU 运行；报告覆盖研究现状、架构、算法、部署和性能 | 依赖阻塞 |
+| `W4-S2-01` | 同学 2 | 更新数据工程报告 v1 | W2-S2-02、W3-S2-01 | 更新 `docs/data_engineering_report.md`，汇总来源、审计、划分、增强和限制 | 任意样本可追溯到源、split 和处理版本；不新增重复报告 | 依赖阻塞 |
 | `W4-S3-01` | 同学 3 | 场景与决策实验报告 v1 | W3-S3-02 | 分类指标、质量示例、策略消融 | 不把无标签气象条件当监督类别 | 依赖阻塞 |
 | `W4-S4-01` | 同学 4 | IR/SAR mAP 报告 v1 | W3-S4-01 | det_ir/det_sar 指标、配置和可视化 | raw 与候选处理使用同一 split | 依赖阻塞 |
-| `W4-S5-01` | 同学 5 | New-mAP/KRR 报告 v1 | W3-S5-01 | Replay/KD 对比和版本决策 | 每轮指标和晋级原因完整 | 依赖阻塞 |
+| `W4-S5-01` | 同学 5 | New-mAP/KRR 报告 v1 | W3-S5-01 | 无旧数据 baseline/KD/LwF 对比和版本决策 | 每轮指标、更新时间、迭代/收敛和晋级原因完整 | 依赖阻塞 |
 | `W4-S6-01` | 同学 6 | 部署准备报告 v1 | W3-S6-01 | ONNX 检查、CPU benchmark、ATC 模板 | CPU 数据和 310B 实测声明严格区分 | 依赖阻塞 |
-| `W4-S6-02` | 同学 6 | 昇腾 310B 实机部署与性能验收 | W4-S6-01、可用 CANN/ATC/ACL 环境和 310B 设备 | OM、ATC 日志、ACL 推理、延迟/P95/FPS、设备环境摘要 | 真实设备完成推理；不得用 CPU 或模拟数据代替 | 硬件阻塞 |
+| `W4-S6-02` | 同学 6 | 昇腾 310B 全模型实机部署与性能验收 | W4-S6-01、可用 CANN/ATC/ACL 环境和 310B 设备 | Scene/Decision/Detector/增量候选 OM、ATC 日志、ACL 推理、延迟/P95/FPS、设备摘要 | 所有正式模型真实上板；完整单帧链路统计 FPS；不得用 CPU 或模拟数据代替 | 硬件阻塞 |
 
 ## 7. 第 4 周阶段验收
 
@@ -526,9 +603,11 @@ docs/onnx-export-spec
 ```text
 [ ] data/split/classes 已冻结并可追溯
 [ ] SceneResult、QualityResult、StrategyResult、DetectionResult 已串通
+[ ] 场景、决策、检测至少三个不同功能模型真实执行
 [ ] det_ir 和 det_sar 有独立指标或明确未完成原因
-[ ] Replay baseline 至少有一轮可复现实验
+[ ] 无旧基础样本类别增量至少有一轮可复现实验
 [ ] CPU backend 输出完整阶段耗时和端到端 FPS
+[ ] 所有正式模型具备 ONNX 交付信息和 310B 部署计划
 [ ] pytest 全量通过
 [ ] 所有模块 README 与真实实现状态一致
 [ ] develop 可由单一命令完成演示

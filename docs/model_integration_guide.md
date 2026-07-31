@@ -26,7 +26,7 @@ print(det_ir.dataset_version, det_ir.reproduce_command)
 | 岗位 | 代码位置 | 必须实现 | 输入 | 输出 | 资源示例 |
 | --- | --- | --- | --- | --- | --- |
 | 同学 2 数据工程 | `data_pipeline/`、数据类 `tools/` | `Preprocessor`（在线需要时） | `ImageInput`、处理操作 | 保持身份信息的 `ImageInput` | `artifacts/yolo_dataset/`、manifest |
-| 同学 3 场景与决策 | `scene_understanding/`、`decision/` | `SceneAnalyzer`、`QualityEstimator`、`DecisionEngine` | `ImageInput` 或场景/质量结果 | `SceneResult`、`QualityResult`、`StrategyResult` | `artifacts/models/scene/<model_id>/` |
+| 同学 3 场景与决策 | `scene_understanding/`、`decision/` | `SceneAnalyzer`、`QualityEstimator`、`DecisionEngine` | `ImageInput` 或场景/质量结果 | `SceneResult`、`QualityResult`、`StrategyResult` | `artifacts/models/scene/<model_id>/`、`artifacts/models/decision/<model_id>/` |
 | 同学 4 检测 | `detection/` | `Detector` | `ImageInput`、`DetectionRequest` | `DetectionResult`，原图 `xyxy_pixels` | `artifacts/models/detection/<model_id>/` |
 | 同学 5 增量 | `incremental/` | 在线 `IncrementalSelector`；离线 `IncrementalEvaluator` | 图像与检测结果；或模型版本 | `IncrementalSelectionResult`；`IncrementalEvaluationResult` | `artifacts/models/incremental/<model_id>/` |
 | 同学 6 部署 | `deployment/` | 模型封装层与离线 benchmark | ONNX/OM、测试输入 | 模块 Contract；`DeploymentBenchmarkResult` | `artifacts/models/deployment/<model_id>/` |
@@ -44,7 +44,9 @@ components = PipelineComponents(
     preprocessor=MyPreprocessor(),
     scene_analyzer=MySceneAnalyzer("artifacts/models/scene/scene_v1/model.pt"),
     quality_estimator=MyQualityEstimator(),
-    decision_engine=MyDecisionEngine(),
+    decision_engine=MyDecisionEngine(
+        "artifacts/models/decision/decision_v1/model.pt"
+    ),
     detectors={
         "baseline": BaselineDetectorAdapter(...),
         "det_ir": IrYoloDetector("artifacts/models/detection/det_ir_v1/model.pt"),
@@ -74,6 +76,12 @@ class MySceneAnalyzer:
 
 场景输出只允许 `air / sea / urban / forest / unknown`。晴天、雾天、雨天、遮挡和干扰不能伪装成监督 scene 标签。
 
+决策模型代码放在 `decision/`，权重放在
+`artifacts/models/decision/<model_id>/`。它消费 `SceneResult` 和
+`QualityResult`，输出 `StrategyResult`；不得加载检测权重或直接执行检测。
+`RuleBasedPlanner` 只作为 reference、消融对照和 fallback。正式验收需要轻量、
+可部署的 Decision Model，并与场景模型和检测模型一起交付 ONNX/OM。
+
 ### 同学 4：检测模型
 
 ```python
@@ -94,7 +102,7 @@ Detector 不接收完整 `StrategyResult`。它只使用 `DetectionRequest` 中�
 
 ### 同学 6：部署模块
 
-部署后端位于 SceneAnalyzer 或 Detector 实现内部：其 ONNX/OM 原始输出必须先适配成对应 Contract，不能直接传给 Pipeline。逐帧阶段耗时由 Pipeline 生成 `DeploymentTimingResult`；离线设备评测返回 `DeploymentBenchmarkResult`。若以后需要统一推理后端 Protocol，必须单独提交契约 PR，不能在某个部署实现中私自冻结。
+部署后端位于 SceneAnalyzer、DecisionEngine 或 Detector 实现内部：其 ONNX/OM 原始输出必须先适配成对应 Contract，不能直接传给 Pipeline。逐帧阶段耗时由 Pipeline 生成 `DeploymentTimingResult`；离线设备评测返回 `DeploymentBenchmarkResult`。赛事正式链路中的场景、决策、检测模型以及晋级后的增量候选模型都必须完成 CPU 对照与 310B 实测。若以后需要统一推理后端 Protocol，必须单独提交契约 PR，不能在某个部署实现中私自冻结。
 
 ## 模型预处理交接规范
 

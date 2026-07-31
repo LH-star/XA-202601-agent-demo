@@ -541,7 +541,7 @@ python -m pytest -q tests/test_yolo_backend.py tests/test_pipeline_v1.py -k "det
 ### 负责
 
 - 定义 base/incremental 阶段协议；
-- 实现 Replay、Replay + KD，必要时评估 EWC；
+- 实现无旧基础样本的输出头扩展、KD/LwF，必要时评估不保存旧样本的 EWC；
 - 输出离线 IncrementalEvaluationResult，记录 New-mAP、KRR、更新时间和晋级决定；
 - 保护稳定模型版本。
 
@@ -550,6 +550,7 @@ python -m pytest -q tests/test_yolo_backend.py tests/test_pipeline_v1.py -k "det
 - 不修改基础 split；
 - 不训练初始基础检测器；
 - 不实现设备 backend；
+- 增量阶段不得读取 base 图像或标签，也不建立旧基础样本 replay buffer；
 - 不把在线 SelectionResult 当作训练评估结果。
 
 ### 调用关系
@@ -574,7 +575,7 @@ IncrementalEvaluator.evaluate(
 ### 输入
 
 - 在线：当前帧、检测结果和可解释的不确定性规则；
-- 离线：基础/候选模型版本、stage、固定 base/增量数据和评估配置；
+- 离线：基础/候选模型版本、stage、仅由当前规则允许的增量训练数据和评估配置；
 - 不自动读取或确认人工标签。
 
 ### 输出
@@ -596,9 +597,9 @@ evaluation = evaluator.evaluate(
 
 ### 资源交付
 
-- stage 协议、Replay buffer、训练配置和随机种子；
-- Replay-only、Replay + KD、可选 EWC 的可复现对比；
-- 每轮基础/候选模型 ID、权重 SHA256、数据版本、New-mAP、KRR 和晋级理由。
+- stage 协议、输出头扩展、训练配置和随机种子；
+- 无蒸馏 baseline、KD/LwF、可选 EWC 的可复现对比；
+- 每轮基础/候选模型 ID、新增 class IDs、权重 SHA256、数据版本、New-mAP、KRR、更新时间和晋级理由。
 
 ### 错误与 fallback
 
@@ -609,7 +610,7 @@ evaluation = evaluator.evaluate(
 
 ### 当前状态与正式替换
 
-`IncrementalEvaluationResult` 的结果 Contract 和公共 Protocol 已定义；在线 metadata Selector 是 reference，正式 Evaluator 尚未实现，Replay/KD/EWC、New-mAP 和 KRR 报告尚未交付。正式 Selector 接入后可以替换默认 metadata buffer；离线 Evaluator 不进入逐帧 Pipeline。
+`IncrementalEvaluationResult` 的结果 Contract 和公共 Protocol 已定义；在线 metadata Selector 是 reference，正式 Evaluator 尚未实现，无旧数据类别增量、KD/LwF/EWC、New-mAP 和 KRR 报告尚未交付。KRR 按 `old_map_after / old_map_before` 计算并允许大于 1，现有 Contract 上限由独立契约任务修复；零分母不得输出 NaN/Infinity。正式 Selector 接入后可以替换默认 metadata buffer；离线 Evaluator 不进入逐帧 Pipeline。
 
 ### 验收命令
 
@@ -623,7 +624,7 @@ python -m pytest -q tests/test_interfaces.py tests/test_contracts_v1.py tests/te
 
 ### 模块定位
 
-同学 6 把同学 3/4 的已登记模型转换成可运行 backend，并将后端私有输入输出适配回现有 Contract；部署不重新定义场景、决策或检测业务语义。
+同学 6 把同学 3/4/5 的已登记场景、决策、检测和增量候选模型转换成可运行 backend，并将后端私有输入输出适配回现有 Contract；部署不重新定义场景、决策或检测业务语义。
 
 ### 负责
 
@@ -639,7 +640,7 @@ python -m pytest -q tests/test_interfaces.py tests/test_contracts_v1.py tests/te
 
 ### 调用关系
 
-上游是已登记的场景/检测权重、ONNX/OM、配置和测试输入。部署 backend 位于具体 SceneAnalyzer 或 Detector adapter 内部，输出仍为 `SceneResult` 或 `DetectionResult`；单帧耗时由 Pipeline 汇总，离线 benchmark 提供给同学 1 和比赛报告。
+上游是已登记的场景/决策/检测/增量候选权重、ONNX/OM、配置和测试输入。部署 backend 位于具体 SceneAnalyzer、DecisionEngine 或 Detector adapter 内部，输出仍为对应公共 Contract；单帧耗时由 Pipeline 汇总，离线 benchmark 提供给同学 1 和比赛报告。
 
 ### Protocol / 方法签名
 
@@ -689,7 +690,7 @@ assert isinstance(result, DetectionResult)
 
 ### 当前状态与正式替换
 
-当前只有 Contract、Schema、README 和任务规划，没有真实 Ascend 实测；任何 FPS 或延迟必须标注 backend、设备、warmup 和 measured runs。CPU/ONNX Runtime、OM/ACL 和 310B 结果仍待同学 6 交付，完成后通过对应 SceneAnalyzer/Detector adapter 接入。
+当前只有 Contract、Schema、README 和任务规划，没有真实 Ascend 实测；任何 FPS 或延迟必须标注 backend、设备、warmup 和 measured runs。CPU/ONNX Runtime、OM/ACL 和 310B 结果仍待同学 6 交付，最终必须覆盖所有正式模型，并通过对应 SceneAnalyzer、DecisionEngine 或 Detector adapter 接入。
 
 ### 验收命令
 
@@ -774,7 +775,7 @@ warning 是程序可聚合的稳定 code，不是自然语言日志。每项必�
 | 同学 2 | [data_pipeline/README.md](../data_pipeline/README.md) | Dataset、Preprocessor、bootstrap | audit、`base_split_v1`、manifest、字段和增强报告 | `python -m pytest -q tests/test_dataset_audit.py tests/test_dataset_split.py tests/test_data_bootstrap.py` |
 | 同学 3 | [scene README](../scene_understanding/README.md)、[decision README](../decision/README.md) | SceneAnalyzer、QualityEstimator、DecisionEngine | 模型/配置/指标、Strategy 和消融 | `python -m pytest -q tests/test_interfaces.py tests/test_pipeline_v1.py -k "scene or quality or strategy"` |
 | 同学 4 | [detection/README.md](../detection/README.md) | Detector、YOLO adapter | `det_ir/det_sar`、mAP、坐标恢复、ONNX | `python -m pytest -q tests/test_yolo_backend.py` |
-| 同学 5 | [incremental/README.md](../incremental/README.md) | IncrementalSelector、IncrementalEvaluator | stage、Replay/KD、New-mAP/KRR 和晋级记录 | `python -m pytest -q tests/test_interfaces.py tests/test_contracts_v1.py -k incremental` |
+| 同学 5 | [incremental/README.md](../incremental/README.md) | IncrementalSelector、IncrementalEvaluator | stage、无旧基础样本类别增量、KD/LwF/EWC、New-mAP/KRR 和晋级记录 | `python -m pytest -q tests/test_interfaces.py tests/test_contracts_v1.py -k incremental` |
 | 同学 6 | [deployment/README.md](../deployment/README.md) | 业务 adapter、Timing/Benchmark Contract | ONNX/OM、环境、benchmark、板端步骤 | `python -m pytest -q tests/test_contracts_v1.py tests/test_json_schemas.py -k deployment` |
 
 每个岗位还必须满足 [任务清单](issue_backlog.md) 中对应交付卡。模块 README 说明内部实现，本文档冻结跨模块边界；两者冲突时先以 Python Contract/Protocol 和 Schema 为真源，再由同学 1 组织契约 PR 修正文档。

@@ -14,7 +14,7 @@
 
 ## 当前状态
 
-`complete`（正式数据工程 v1）：最初的 MVP 已通过审计、测试和下游交接升级为正式基础。750 样本 manifest、固定 train/val/test、YOLO 导出、raw/denoise 等候选处理与 Dataset 已可用。后续仅在不改原始数据与 split 的前提下扩展候选策略。
+`complete`（正式数据工程 v1）：最初的 MVP 已通过审计、测试和下游交接升级为正式基础。750 样本 manifest、固定 train/val/test、YOLO 导出、raw/denoise 等候选处理与 Dataset 已可用。当前新增工作已拆成两个独立 Issue：[#16](https://github.com/LH-star/XA-202601-agent-demo/issues/16) 生成 canonical IR/SAR sensor views，优先解除检测训练入口阻塞；[#33](https://github.com/LH-star/XA-202601-agent-demo/issues/33) 维护增强候选和排除清单，当前暂缓且不阻塞 raw baseline。
 
 ### 当前代码与实际作用
 
@@ -66,6 +66,8 @@
 
 ### 负责人接下来要完成的事项
 
+- 先完成 #16 的 IR/SAR sensor-only YAML/TXT 生成工具和固定计数测试，不手工复制数据。
+- #33 当前暂缓；重开后再生成三档 denoise 与 SAR-only denoise 候选，候选处理不反向阻塞 #17/#18 的 raw baseline。
 - 保持原始数据、classes 和已冻结 split 不变，新增处理版本必须保留参数报告和 manifest。
 - 配合同学 3/4/5 核对真实训练入口，发现字段缺口时先走契约/manifest 评审。
 - 补充候选处理版本的训练结果，但不把未经实验验证的增强设为默认方案。
