@@ -37,6 +37,26 @@ class MultiRoleModelDouble(SceneModelDouble, DecisionModelDouble, DetectorModelD
     pass
 
 
+class NonCallableSceneModelDouble:
+    analyze = 1
+
+
+class NonCallableDecisionModelDouble:
+    plan = 1
+
+
+class NonCallableDetectorModelDouble:
+    detector_id = "det_ir"
+    detect = 1
+
+
+class EmptyIdDetectorModelDouble:
+    detector_id = " "
+
+    def detect(self, item, request):
+        raise NotImplementedError
+
+
 def _components(**overrides):
     values = {
         "preprocessor": IdentityPreprocessor(),
@@ -90,6 +110,53 @@ def test_three_functional_model_gate_accepts_independent_test_doubles():
     ],
 )
 def test_three_functional_model_gate_rejects_a_missing_role(
+    scene_analyzer,
+    decision_engine,
+    detectors,
+    message,
+):
+    with pytest.raises(ConfigError, match=message):
+        validate_functional_model_assembly(
+            scene_analyzer=scene_analyzer,
+            decision_engine=decision_engine,
+            detectors=detectors,
+        )
+
+
+@pytest.mark.parametrize(
+    ("scene_analyzer", "decision_engine", "detectors", "message"),
+    [
+        pytest.param(
+            NonCallableSceneModelDouble(),
+            DecisionModelDouble(),
+            {"det_ir": DetectorModelDouble("det_ir")},
+            "scene_understanding",
+            id="scene-analyze-not-callable",
+        ),
+        pytest.param(
+            SceneModelDouble(),
+            NonCallableDecisionModelDouble(),
+            {"det_ir": DetectorModelDouble("det_ir")},
+            "task_decision",
+            id="decision-plan-not-callable",
+        ),
+        pytest.param(
+            SceneModelDouble(),
+            DecisionModelDouble(),
+            {"det_ir": NonCallableDetectorModelDouble()},
+            "target_detection",
+            id="detector-detect-not-callable",
+        ),
+        pytest.param(
+            SceneModelDouble(),
+            DecisionModelDouble(),
+            {"det_ir": EmptyIdDetectorModelDouble()},
+            "target_detection",
+            id="detector-id-empty",
+        ),
+    ],
+)
+def test_three_functional_model_gate_rejects_non_callable_role_methods(
     scene_analyzer,
     decision_engine,
     detectors,

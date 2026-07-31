@@ -135,6 +135,16 @@ def calculate_krr(old_map_before: float, old_map_after: float) -> float:
     return _finite("krr", after / before, 0.0)
 
 
+def _krr_relative_tolerance(*values: float) -> float:
+    """Preserve strict float checks while honoring NumPy scalar precision."""
+
+    tolerance = 1e-9
+    for value in values:
+        if isinstance(value, np.floating):
+            tolerance = max(tolerance, float(np.finfo(value.dtype).eps))
+    return tolerance
+
+
 @dataclass(frozen=True, slots=True)
 class FrameMeta:
     frame_id: str
@@ -242,6 +252,30 @@ class SceneDescriptionResult:
     warnings: tuple[str, ...] = ()
     contract_version: str = field(default=CONTRACT_VERSION, init=False)
 
+    @staticmethod
+    def canonical_description(
+        *,
+        scene_label: SceneLabel,
+        sensor_type: SensorType,
+        scene_confidence: float,
+        quality_level: QualityLevel,
+        blur_score: float,
+        contrast_score: float,
+        noise_score: float,
+        brightness_score: float,
+    ) -> str:
+        """Return the only text representation allowed by this contract."""
+
+        return (
+            f"scene={scene_label.value}; sensor={sensor_type.value}; "
+            f"scene_confidence={float(scene_confidence):.6f}; "
+            f"quality={quality_level.value}; "
+            f"blur={float(blur_score):.6f}; "
+            f"contrast={float(contrast_score):.6f}; "
+            f"noise={float(noise_score):.6f}; "
+            f"brightness={float(brightness_score):.6f}; weather=unknown"
+        )
+
     def __post_init__(self) -> None:
         _non_empty("frame_id", self.frame_id)
         _non_empty("trace_id", self.trace_id)
@@ -259,6 +293,20 @@ class SceneDescriptionResult:
         if self.weather != "unknown":
             raise ContractError("weather must be unknown without supervised labels")
         _non_empty("description", self.description)
+        expected_description = self.canonical_description(
+            scene_label=self.scene_label,
+            sensor_type=self.sensor_type,
+            scene_confidence=self.scene_confidence,
+            quality_level=self.quality_level,
+            blur_score=self.blur_score,
+            contrast_score=self.contrast_score,
+            noise_score=self.noise_score,
+            brightness_score=self.brightness_score,
+        )
+        if self.description != expected_description:
+            raise ContractError(
+                "description must match the canonical structured scene and quality fields"
+            )
         _non_empty("scene_model_version", self.scene_model_version)
         _non_empty("quality_model_version", self.quality_model_version)
         _warnings(self.warnings)
@@ -400,7 +448,12 @@ class IncrementalEvaluationResult:
         _code("method", self.method)
         expected_krr = calculate_krr(self.old_map_before, self.old_map_after)
         krr = _finite("krr", self.krr, 0.0)
-        if not math.isclose(krr, expected_krr, rel_tol=1e-9, abs_tol=1e-12):
+        rel_tol = _krr_relative_tolerance(
+            self.old_map_before,
+            self.old_map_after,
+            self.krr,
+        )
+        if not math.isclose(krr, expected_krr, rel_tol=rel_tol, abs_tol=1e-12):
             raise ContractError(
                 "krr must equal old_map_after / old_map_before "
                 f"(expected {expected_krr!r})"

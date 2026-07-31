@@ -17,7 +17,10 @@
     "noise_score": {"type": "number", "minimum": 0, "maximum": 1},
     "brightness_score": {"type": "number", "minimum": 0, "maximum": 1},
     "weather": {"const": "unknown"},
-    "description": {"type": "string", "minLength": 1},
+    "description": {
+      "type": "string",
+      "pattern": "^scene=(air|sea|urban|forest|unknown); sensor=(IR|SAR|UNKNOWN); scene_confidence=(0\\.[0-9]{6}|1\\.000000); quality=(low|medium|high|unknown); blur=(0\\.[0-9]{6}|1\\.000000); contrast=(0\\.[0-9]{6}|1\\.000000); noise=(0\\.[0-9]{6}|1\\.000000); brightness=(0\\.[0-9]{6}|1\\.000000); weather=unknown$"
+    },
     "scene_model_version": {"type": "string", "minLength": 1},
     "quality_model_version": {"type": "string", "minLength": 1},
     "warnings": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1, "pattern": "^[a-z][a-z0-9_]*$"}}

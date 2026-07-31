@@ -108,6 +108,34 @@ def test_incremental_evaluation_schema_allows_improvement_and_rejects_zero_denom
         validate("incremental_evaluation_result.schema.json", payload)
 
 
+def test_scene_description_schema_rejects_noncanonical_text():
+    description = SceneDescriptionResult(
+        "ir_air_000001",
+        "trace-1",
+        SceneLabel.AIR,
+        SensorType.IR,
+        0.9,
+        QualityLevel.HIGH,
+        0.1,
+        0.8,
+        0.2,
+        0.7,
+        "unknown",
+        (
+            "scene=air; sensor=IR; scene_confidence=0.900000; quality=high; "
+            "blur=0.100000; contrast=0.800000; noise=0.200000; "
+            "brightness=0.700000; weather=unknown"
+        ),
+        "scene-v1",
+        "quality-v1",
+    )
+    payload = to_dict(description)
+    payload["description"] = "scene=sea; sensor=IR; weather=sunny"
+
+    with pytest.raises(ValidationError):
+        validate("scene_description_result.schema.json", payload)
+
+
 def test_all_contract_samples_validate_against_their_schemas():
     meta = FrameMeta(
         frame_id="ir_air_000001",
@@ -135,7 +163,11 @@ def test_all_contract_samples_validate_against_their_schemas():
         0.2,
         0.7,
         "unknown",
-        "scene=air; sensor=IR; weather=unknown",
+        (
+            "scene=air; sensor=IR; scene_confidence=0.900000; quality=high; "
+            "blur=0.100000; contrast=0.800000; noise=0.200000; "
+            "brightness=0.700000; weather=unknown"
+        ),
         "scene-v1",
         "quality-v1",
     )

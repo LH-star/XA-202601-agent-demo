@@ -104,7 +104,11 @@ def test_scene_description_serializes_all_audit_fields_as_standard_json():
         noise_score=0.2,
         brightness_score=0.7,
         weather="unknown",
-        description="scene=air; sensor=IR; weather=unknown",
+        description=(
+            "scene=air; sensor=IR; scene_confidence=0.900000; quality=high; "
+            "blur=0.100000; contrast=0.800000; noise=0.200000; "
+            "brightness=0.700000; weather=unknown"
+        ),
         scene_model_version="scene-v1",
         quality_model_version="quality-v1",
     )

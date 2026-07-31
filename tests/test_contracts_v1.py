@@ -133,7 +133,11 @@ def test_scene_description_contract_requires_unknown_weather():
         "noise_score": 0.2,
         "brightness_score": 0.7,
         "weather": "unknown",
-        "description": "scene=air; sensor=IR; weather=unknown",
+        "description": (
+            "scene=air; sensor=IR; scene_confidence=0.900000; quality=high; "
+            "blur=0.100000; contrast=0.800000; noise=0.200000; "
+            "brightness=0.700000; weather=unknown"
+        ),
         "scene_model_version": "scene-v1",
         "quality_model_version": "quality-v1",
     }
@@ -144,6 +148,26 @@ def test_scene_description_contract_requires_unknown_weather():
     values["weather"] = "rain"
     with pytest.raises(ContractError, match="weather must be unknown"):
         SceneDescriptionResult(**values)
+
+
+def test_scene_description_contract_rejects_text_inconsistent_with_structured_fields():
+    with pytest.raises(ContractError, match="description must match"):
+        SceneDescriptionResult(
+            frame_id="ir_air_000001",
+            trace_id="trace-1",
+            scene_label=SceneLabel.AIR,
+            sensor_type=SensorType.IR,
+            scene_confidence=0.9,
+            quality_level=QualityLevel.HIGH,
+            blur_score=0.1,
+            contrast_score=0.8,
+            noise_score=0.2,
+            brightness_score=0.7,
+            weather="unknown",
+            description="scene=sea; sensor=IR; weather=sunny",
+            scene_model_version="scene-v1",
+            quality_model_version="quality-v1",
+        )
 
 
 @pytest.mark.parametrize(
@@ -369,6 +393,20 @@ def test_krr_can_exceed_one_when_old_class_map_improves():
 
     assert krr == pytest.approx(1.1)
     assert evaluation.krr == pytest.approx(1.1)
+
+
+def test_incremental_evaluation_accepts_krr_calculated_from_float32_metrics():
+    old_map_before = np.float32(0.8)
+    old_map_after = np.float32(0.88)
+    krr = old_map_after / old_map_before
+
+    evaluation = make_evaluation(
+        old_map_before=old_map_before,
+        old_map_after=old_map_after,
+        krr=krr,
+    )
+
+    assert evaluation.krr == krr
 
 
 @pytest.mark.parametrize(

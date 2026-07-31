@@ -28,14 +28,24 @@ def validate_functional_model_assembly(
     """Require three distinct competition functions at the assembly boundary."""
 
     missing_roles = []
-    if not isinstance(scene_analyzer, SceneAnalyzer):
+    if not isinstance(scene_analyzer, SceneAnalyzer) or not callable(
+        getattr(scene_analyzer, "analyze", None)
+    ):
         missing_roles.append("scene_understanding")
-    if not isinstance(decision_engine, DecisionEngine):
+    if not isinstance(decision_engine, DecisionEngine) or not callable(
+        getattr(decision_engine, "plan", None)
+    ):
         missing_roles.append("task_decision")
     if (
         not isinstance(detectors, Mapping)
         or not detectors
-        or any(not isinstance(detector, Detector) for detector in detectors.values())
+        or any(
+            not isinstance(detector, Detector)
+            or not callable(getattr(detector, "detect", None))
+            or not isinstance(getattr(detector, "detector_id", None), str)
+            or not detector.detector_id.strip()
+            for detector in detectors.values()
+        )
     ):
         missing_roles.append("target_detection")
     if missing_roles:
