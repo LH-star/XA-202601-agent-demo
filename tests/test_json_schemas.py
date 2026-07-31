@@ -17,6 +17,7 @@ from common.contracts_v1 import (
     PipelineResult,
     QualityLevel,
     QualityResult,
+    SceneDescriptionResult,
     SceneLabel,
     SceneResult,
     SensorType,
@@ -30,6 +31,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SCHEMA_DIR = ROOT / "schemas"
 SCHEMA_NAMES = {
     "frame_meta.schema.json",
+    "scene_description_result.schema.json",
     "scene_result.schema.json",
     "quality_result.schema.json",
     "strategy_result.schema.json",
@@ -82,6 +84,30 @@ def test_detection_schema_fixes_box_shape_and_warning_rules():
     assert warnings["items"]["pattern"] == "^[a-z][a-z0-9_]*$"
 
 
+def test_incremental_evaluation_schema_allows_improvement_and_rejects_zero_denominator():
+    evaluation = IncrementalEvaluationResult(
+        "eval-1",
+        "round_1",
+        "det-ir-v1",
+        "det-ir-v2",
+        "replay",
+        0.8,
+        0.88,
+        1.1,
+        0.6,
+        100.0,
+        True,
+        None,
+    )
+    payload = to_dict(evaluation)
+
+    validate("incremental_evaluation_result.schema.json", payload)
+
+    payload["old_map_before"] = 0.0
+    with pytest.raises(ValidationError):
+        validate("incremental_evaluation_result.schema.json", payload)
+
+
 def test_all_contract_samples_validate_against_their_schemas():
     meta = FrameMeta(
         frame_id="ir_air_000001",
@@ -97,6 +123,22 @@ def test_all_contract_samples_validate_against_their_schemas():
     )
     scene = SceneResult("ir_air_000001", "trace-1", SceneLabel.AIR, SensorType.IR, 0.9, "scene-v1")
     quality = QualityResult("ir_air_000001", "trace-1", 0.1, 0.8, 0.2, 0.7, QualityLevel.HIGH, "quality-v1")
+    description = SceneDescriptionResult(
+        "ir_air_000001",
+        "trace-1",
+        SceneLabel.AIR,
+        SensorType.IR,
+        0.9,
+        QualityLevel.HIGH,
+        0.1,
+        0.8,
+        0.2,
+        0.7,
+        "unknown",
+        "scene=air; sensor=IR; weather=unknown",
+        "scene-v1",
+        "quality-v1",
+    )
     strategy = StrategyResult("ir_air_000001", "trace-1", "det_ir", ("raw",), (640, 512), 0.25, 0.45, "none", False, "decision-v1")
     request = DetectionRequest("ir_air_000001", "trace-1", (640, 512), 0.25, 0.45)
     detections = DetectionResult("ir_air_000001", "trace-1", (), (), (), "xyxy_pixels", "det-ir-v1", 12.0)
@@ -110,6 +152,7 @@ def test_all_contract_samples_validate_against_their_schemas():
         "frame_meta.schema.json": meta,
         "scene_result.schema.json": scene,
         "quality_result.schema.json": quality,
+        "scene_description_result.schema.json": description,
         "strategy_result.schema.json": strategy,
         "detection_request.schema.json": request,
         "detection_result.schema.json": detections,

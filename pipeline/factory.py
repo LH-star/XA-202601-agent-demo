@@ -19,6 +19,41 @@ from pipeline.router import StaticDetectorRouter
 from pipeline.v1_controller import V1Pipeline
 
 
+def validate_functional_model_assembly(
+    *,
+    scene_analyzer: SceneAnalyzer,
+    decision_engine: DecisionEngine,
+    detectors: Mapping[str, Detector],
+) -> None:
+    """Require three distinct competition functions at the assembly boundary."""
+
+    missing_roles = []
+    if not isinstance(scene_analyzer, SceneAnalyzer):
+        missing_roles.append("scene_understanding")
+    if not isinstance(decision_engine, DecisionEngine):
+        missing_roles.append("task_decision")
+    if (
+        not isinstance(detectors, Mapping)
+        or not detectors
+        or any(not isinstance(detector, Detector) for detector in detectors.values())
+    ):
+        missing_roles.append("target_detection")
+    if missing_roles:
+        roles = ", ".join(missing_roles)
+        raise ConfigError(f"functional model assembly missing or invalid roles: {roles}")
+
+    detector_instances = tuple(detectors.values())
+    if (
+        scene_analyzer is decision_engine
+        or any(scene_analyzer is detector for detector in detector_instances)
+        or any(decision_engine is detector for detector in detector_instances)
+    ):
+        raise ConfigError(
+            "scene_understanding, task_decision, and target_detection "
+            "must use different object instances"
+        )
+
+
 @dataclass(frozen=True, slots=True)
 class PipelineComponents:
     """Concrete module implementations supplied by the six project roles."""
@@ -33,6 +68,11 @@ class PipelineComponents:
     backend: str = "cpu"
 
     def __post_init__(self) -> None:
+        validate_functional_model_assembly(
+            scene_analyzer=self.scene_analyzer,
+            decision_engine=self.decision_engine,
+            detectors=self.detectors,
+        )
         checks = (
             ("preprocessor", self.preprocessor, Preprocessor),
             ("scene_analyzer", self.scene_analyzer, SceneAnalyzer),

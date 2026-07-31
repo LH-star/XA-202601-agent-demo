@@ -1004,6 +1004,46 @@ def test_contract_docs_distinguish_defined_interfaces_from_real_implementations(
     assert "PR3 增加配置、模型注册、CPU backend、CI 与自动门禁" not in content
 
 
+def test_issue_34_contract_and_assembly_docs_are_synchronized():
+    required = {
+        "common/README.md": [
+            "calculate_krr",
+            "SceneDescriptionResult",
+            "KRR 可以大于 1",
+            "old_map_before == 0",
+        ],
+        "pipeline/README.md": [
+            "build_scene_description",
+            "validate_functional_model_assembly",
+            "IR/SAR 两个 Detector",
+            "weather=unknown",
+            "PipelineResult 保持不变",
+        ],
+        "docs/module_contracts.md": [
+            "SceneDescriptionResult",
+            "calculate_krr",
+            "validate_functional_model_assembly",
+            "KRR 可以大于 1",
+            "old_map_before == 0",
+            "IR/SAR 两个 Detector",
+            "不增加双图",
+        ],
+        "docs/issue_backlog.md": [
+            "SceneDescriptionResult",
+            "validate_functional_model_assembly",
+            "KRR 大于 1",
+            "old_map_before=0",
+            "W2-S1-02` | 同学 1 | 对齐比赛评分契约与三模型验收",
+            "契约门禁已完成",
+        ],
+    }
+
+    for name, terms in required.items():
+        content = (ROOT / name).read_text(encoding="utf-8")
+        missing = [term for term in terms if term not in content]
+        assert not missing, f"{name} missing Issue #34 terms: {missing}"
+
+
 def test_call_examples_execute_real_v1_pipeline_api(tmp_path: Path, capsys):
     content = (ROOT / "docs/call_examples.md").read_text(encoding="utf-8")
     required = [
