@@ -136,6 +136,39 @@ def test_scene_description_schema_rejects_noncanonical_text():
         validate("scene_description_result.schema.json", payload)
 
 
+def test_scene_description_normalizes_negative_zero_for_schema_roundtrip():
+    description_text = SceneDescriptionResult.canonical_description(
+        scene_label=SceneLabel.AIR,
+        sensor_type=SensorType.IR,
+        scene_confidence=-0.0,
+        quality_level=QualityLevel.HIGH,
+        blur_score=-0.0,
+        contrast_score=-0.0,
+        noise_score=-0.0,
+        brightness_score=-0.0,
+    )
+    description = SceneDescriptionResult(
+        "ir_air_000001",
+        "trace-1",
+        SceneLabel.AIR,
+        SensorType.IR,
+        -0.0,
+        QualityLevel.HIGH,
+        -0.0,
+        -0.0,
+        -0.0,
+        -0.0,
+        "unknown",
+        description_text,
+        "scene-v1",
+        "quality-v1",
+    )
+    payload = to_dict(description)
+
+    assert "-0.000000" not in payload["description"]
+    validate("scene_description_result.schema.json", payload)
+
+
 def test_all_contract_samples_validate_against_their_schemas():
     meta = FrameMeta(
         frame_id="ir_air_000001",

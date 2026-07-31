@@ -145,6 +145,15 @@ def _krr_relative_tolerance(*values: float) -> float:
     return tolerance
 
 
+def _fixed_six(value: float) -> str:
+    """Format a score deterministically without preserving signed zero."""
+
+    numeric = float(value)
+    if numeric == 0.0:
+        numeric = 0.0
+    return f"{numeric:.6f}"
+
+
 @dataclass(frozen=True, slots=True)
 class FrameMeta:
     frame_id: str
@@ -268,12 +277,12 @@ class SceneDescriptionResult:
 
         return (
             f"scene={scene_label.value}; sensor={sensor_type.value}; "
-            f"scene_confidence={float(scene_confidence):.6f}; "
+            f"scene_confidence={_fixed_six(scene_confidence)}; "
             f"quality={quality_level.value}; "
-            f"blur={float(blur_score):.6f}; "
-            f"contrast={float(contrast_score):.6f}; "
-            f"noise={float(noise_score):.6f}; "
-            f"brightness={float(brightness_score):.6f}; weather=unknown"
+            f"blur={_fixed_six(blur_score)}; "
+            f"contrast={_fixed_six(contrast_score)}; "
+            f"noise={_fixed_six(noise_score)}; "
+            f"brightness={_fixed_six(brightness_score)}; weather=unknown"
         )
 
     def __post_init__(self) -> None:
