@@ -512,7 +512,7 @@ def test_backlog_defines_published_deliverables_effort_and_acceptance_meaning():
         "从文件名、目录或 metadata 推断 scene",
         "混淆矩阵",
         "Macro-F1",
-        "old mAP before/after",
+        "old mAP50 before/after",
         "KRR",
         "New-mAP",
         "deployment/check_onnx.py",
@@ -628,8 +628,10 @@ def test_backlog_aligns_published_and_future_work_with_competition_requirements(
         "场景描述",
         "所有正式模型",
         "2026 年 9 月 15 日",
-        "mAP50 与 mAP50-95",
-        "最终多模态输入格式",
+        "比赛计分口径为 mAP50",
+        "mAP50-95 只作为辅助诊断指标",
+        "IR 与 SAR 是独立模态数据",
+        "不强制多模态融合",
         "重开，先用 toy/正式 ONNX 并行开发",
         "暂缓，GitHub Issue 已关闭",
         "后续 Issue 发布门禁",
@@ -657,6 +659,8 @@ def test_backlog_aligns_published_and_future_work_with_competition_requirements(
     assert "旧基础样本 Replay" in incremental
     assert "至少三个不同功能模型" in decision
     assert "所有正式模型" in deployment
+    assert "基础检测 mAP 的 IoU 口径" not in backlog
+    assert "最终多模态输入格式" not in backlog
 
 
 def test_repository_provides_required_github_task_issue_form():

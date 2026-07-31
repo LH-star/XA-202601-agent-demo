@@ -4,7 +4,7 @@
 
 ## 负责人
 
-同学 5，增量学习负责人；New-mAP 与 KRR 对应赛事 20 分增量指标。
+同学 5，增量学习负责人；New-mAP50 与 KRR 对应赛事 20 分增量指标。
 
 ## 模块职责
 
@@ -56,10 +56,10 @@
 - 将离线评估实现为 `IncrementalEvaluator`，返回 `IncrementalEvaluationResult`；在线 Pipeline 不调用 Evaluator。
 - 以已登记 base checkpoint 为起点实现输出头扩展和无旧基础样本 KD/LwF；增量阶段不得读取 base 图像或标签。
 - 8 月官方数据到达前只允许用明确标记的代理类别划分验证算法，不得登记为比赛正式指标。
-- 统一记录每轮新增 class IDs、base/candidate 版本、old mAP、KRR、New-mAP、更新时间、迭代次数、收敛记录和晋级/拒绝原因。
-- KRR 按 `old_map_after / old_map_before` 计算并允许大于 1；当前 Contract 的上限问题由 #34 修正，零分母必须明确失败。
+- 统一以 mAP50 记录每轮新增 class IDs、base/candidate 版本、old mAP50、KRR、New-mAP50、更新时间、迭代次数、收敛记录和晋级/拒绝原因；mAP50-95 可作为辅助诊断。
+- KRR 按 `old_mAP50_after / old_mAP50_before` 计算并允许大于 1；当前 Contract 字段名保持兼容，由 #34 修正数值上限，零分母必须明确失败。
 - 未经人工确认的新样本不得进入训练，未达门槛的候选模型不得覆盖稳定模型。
-- 向同学 1 提交每轮 New-mAP、KRR、更新时间、对比图和创新方案说明，用于报告与答辩。
+- 向同学 1 提交每轮 New-mAP50、KRR、更新时间、对比图和创新方案说明，用于报告与答辩。
 
 ## 输入类型（v1）
 
