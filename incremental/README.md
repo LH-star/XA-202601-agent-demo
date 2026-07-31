@@ -16,6 +16,16 @@
 
 `incremental/`；数据来自 `docs/incremental_split_manifest.csv`，基础检测模型和评估协议与同学 4 对齐。
 
+## 安装依赖
+
+在仓库根目录激活虚拟环境后执行：
+
+```powershell
+python -m pip install -r incremental/requirements.txt
+```
+
+增量学习复用检测模型栈，因此该入口直接继承 `detection/requirements.txt`。正式算法 PR 仍需固定训练配置、随机种子以及 Python、PyTorch、Ultralytics 和加速环境的精确版本。
+
 ### 文件说明
 
 | 文件 | 职责 |

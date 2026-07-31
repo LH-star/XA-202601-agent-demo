@@ -14,6 +14,16 @@
 
 `detection/`；训练数据由 `artifacts/yolo_dataset/` 提供，策略和路由由 Pipeline/Decision 协作。
 
+## 安装依赖
+
+在仓库根目录激活虚拟环境后执行：
+
+```powershell
+python -m pip install -r detection/requirements.txt
+```
+
+该入口先安装公共依赖，再安装检测训练和适配所需的 PyTorch、Ultralytics 与无界面 OpenCV。PyTorch 的 CPU/CUDA/Ascend 构建必须与实际机器匹配；正式训练 PR 还要记录 Python、PyTorch、Ultralytics 和加速环境的精确版本。
+
 任务领取、接口交付和验收命令统一见 [同学 4：目标检测交付卡](../docs/issue_backlog.md#同学-4目标检测交付卡)。任务状态只在 backlog 更新，本 README 只说明模块边界和使用方式。
 
 ## 当前状态

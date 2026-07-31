@@ -663,6 +663,73 @@ def test_backlog_aligns_published_and_future_work_with_competition_requirements(
     assert "最终多模态输入格式" not in backlog
 
 
+def test_issue_execution_scopes_labels_and_module_dependencies_are_explicit():
+    backlog = (ROOT / "docs" / "issue_backlog.md").read_text(encoding="utf-8")
+    collaboration = (ROOT / "docs" / "team_collaboration.md").read_text(
+        encoding="utf-8"
+    )
+
+    for required in [
+        "#34 本轮关闭条件",
+        "测试替身验证三功能模型门禁",
+        "真实权重执行由 `W3-S1-01` 验收",
+        "#22 本轮关闭条件",
+        "代理类别划分",
+        "正式官方增量指标由 `W3-S5-01` 验收",
+    ]:
+        assert required in backlog
+
+    assert "`blocked` 标签" in collaboration
+    assert "#17/#18" in collaboration
+
+    requirements = {
+        "scene_understanding/requirements.txt": [
+            "-r ../requirements.txt",
+            "torch",
+            "torchvision",
+            "scikit-learn",
+        ],
+        "detection/requirements.txt": [
+            "-r ../requirements.txt",
+            "torch",
+            "ultralytics",
+            "opencv-python-headless",
+        ],
+        "incremental/requirements.txt": [
+            "-r ../detection/requirements.txt",
+        ],
+        "deployment/requirements.txt": [
+            "-r ../requirements.txt",
+            "onnx",
+            "onnxruntime",
+        ],
+    }
+    for name, terms in requirements.items():
+        path = ROOT / name
+        assert path.is_file(), f"missing module dependency entry: {name}"
+        content = path.read_text(encoding="utf-8")
+        for term in terms:
+            assert term in content, f"{name} missing dependency: {term}"
+
+    readme_commands = {
+        "scene_understanding/README.md": (
+            "python -m pip install -r scene_understanding/requirements.txt"
+        ),
+        "detection/README.md": (
+            "python -m pip install -r detection/requirements.txt"
+        ),
+        "incremental/README.md": (
+            "python -m pip install -r incremental/requirements.txt"
+        ),
+        "deployment/README.md": (
+            "python -m pip install -r deployment/requirements.txt"
+        ),
+    }
+    for name, command in readme_commands.items():
+        content = (ROOT / name).read_text(encoding="utf-8")
+        assert command in content, f"{name} missing install command"
+
+
 def test_repository_provides_required_github_task_issue_form():
     form_path = ROOT / ".github/ISSUE_TEMPLATE/task.yml"
     config_path = ROOT / ".github/ISSUE_TEMPLATE/config.yml"
