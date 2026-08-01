@@ -80,7 +80,7 @@ def test_read_manifest_rejects_invalid_identity(
 
 def test_read_manifest_rejects_duplicate_filename_within_split(tmp_path: Path) -> None:
     manifest = tmp_path / "canonical.csv"
-    _write_manifest(manifest, [_row(), _row()])
+    _write_manifest(manifest, [_row(), _row(filename="SAMPLE.PNG")])
 
     with pytest.raises(ValueError, match="duplicate canonical filename"):
         _read_canonical_manifest(manifest)
