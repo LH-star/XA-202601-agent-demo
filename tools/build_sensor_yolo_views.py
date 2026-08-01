@@ -8,7 +8,6 @@ import errno
 import hashlib
 import os
 import re
-import shutil
 import stat
 import sys
 import tempfile
@@ -467,25 +466,21 @@ def _rename_staged_output(stage: Path, output: Path) -> None:
     raise OSError(f"cannot safely publish output without replacing an existing path: {output}")
 
 
-def _cleanup_owned_staging_directory(stage: Path, expected_status: os.stat_result) -> OSError | None:
+def _staging_recovery_message(stage: Path, expected_status: os.stat_result) -> str | None:
     try:
         current_status = stage.lstat()
     except FileNotFoundError:
         return None
     except OSError as exc:
-        return OSError(f"cannot inspect output staging directory for cleanup: {stage}: {exc}")
+        return f"staging recovery inspection failed; not removed: {stage}: {exc}"
     if (
         stat.S_ISLNK(current_status.st_mode)
         or _is_reparse_point(current_status)
         or not stat.S_ISDIR(current_status.st_mode)
         or not _same_directory_identity(expected_status, current_status)
     ):
-        return OSError(f"output staging directory changed; leaving it untouched: {stage}")
-    try:
-        shutil.rmtree(stage)
-    except OSError as exc:
-        return OSError(f"cannot remove output staging directory: {stage}: {exc}")
-    return None
+        return f"staging path ownership changed; not removed: {stage}"
+    return f"staging preserved for inspection: {stage}"
 
 
 def _write_new_output(output: Path, rendered: dict[str, bytes]) -> None:
@@ -513,11 +508,11 @@ def _write_new_output(output: Path, rendered: dict[str, bytes]) -> None:
         primary_error = exc
         raise
     finally:
-        cleanup_error = _cleanup_owned_staging_directory(stage, stage_status)
-        if cleanup_error is not None:
+        recovery_message = _staging_recovery_message(stage, stage_status)
+        if recovery_message is not None:
             if primary_error is None:
-                raise cleanup_error
-            primary_error.add_note(str(cleanup_error))
+                raise OSError(recovery_message)
+            primary_error.add_note(recovery_message)
 
 
 def _publish_output(output: Path, rendered: dict[str, bytes]) -> None:

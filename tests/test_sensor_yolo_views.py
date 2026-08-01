@@ -7,6 +7,7 @@ import shutil
 import stat
 from collections import Counter
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -383,6 +384,7 @@ def test_build_is_idempotent_without_rewriting_output_or_sources(tmp_path: Path)
     assert _generated_bytes(output) == generated_before
     assert _regular_file_identity(output) == identity_before
     assert _canonical_source_bytes(dataset, manifest) == sources_before
+    assert not list(dataset.glob(".views.staging-*"))
 
 
 def test_existing_divergent_output_is_rejected_without_mutation(tmp_path: Path) -> None:
@@ -543,7 +545,7 @@ def test_existing_output_rejects_directory_replaced_during_traversal(
         build_sensor_yolo_views(dataset, manifest, output)
 
 
-def test_staging_cleanup_never_deletes_a_replaced_foreign_directory(
+def test_staging_failure_preserves_owned_directory_and_reports_recovery(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     output = tmp_path / "views"
@@ -552,21 +554,68 @@ def test_staging_cleanup_never_deletes_a_replaced_foreign_directory(
         for sensor in ("ir", "sar")
         for filename in ("dataset.yaml", "train.txt", "val.txt", "test.txt")
     }
-    foreign_file: Path | None = None
+    stage_path: Path | None = None
 
-    def replace_stage_then_fail(stage: Path, _: dict[str, bytes]) -> None:
-        nonlocal foreign_file
-        moved_stage = tmp_path / "owned-stage"
-        stage.replace(moved_stage)
-        stage.mkdir()
-        foreign_file = stage / "foreign.txt"
-        foreign_file.write_text("do not delete", encoding="utf-8")
+    def fail_with_owned_stage(stage: Path, _: dict[str, bytes]) -> None:
+        nonlocal stage_path
+        stage_path = stage
         raise RuntimeError("forced staging failure")
 
-    monkeypatch.setattr(sensor_yolo_views, "_validate_staged_output", replace_stage_then_fail)
+    monkeypatch.setattr(sensor_yolo_views, "_validate_staged_output", fail_with_owned_stage)
+
+    with pytest.raises(RuntimeError, match="forced staging failure") as error:
+        sensor_yolo_views._write_new_output(output, rendered)
+
+    assert stage_path is not None
+    assert stage_path.is_dir()
+    assert not output.exists()
+    assert any(
+        "staging preserved for inspection" in note
+        for note in getattr(error.value, "__notes__", ())
+    )
+
+
+def test_staging_failure_never_reaches_recursive_delete_boundary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    output = tmp_path / "views"
+    rendered = {
+        f"{sensor}/{filename}": b"content"
+        for sensor in ("ir", "sar")
+        for filename in ("dataset.yaml", "train.txt", "val.txt", "test.txt")
+    }
+    stage_path: Path | None = None
+    foreign_deleted = False
+
+    def fail_with_owned_stage(stage: Path, _: dict[str, bytes]) -> None:
+        nonlocal stage_path
+        stage_path = stage
+        raise RuntimeError("forced staging failure")
+
+    def replace_stage_at_recursive_delete(path: Path) -> None:
+        nonlocal foreign_deleted
+        assert stage_path is not None
+        assert path == stage_path
+        owned_stage = tmp_path / "owned-stage"
+        path.replace(owned_stage)
+        path.mkdir()
+        foreign_file = path / "foreign.txt"
+        foreign_file.write_text("do not delete", encoding="utf-8")
+        shutil.rmtree(path)
+        foreign_deleted = not foreign_file.exists()
+
+    monkeypatch.setattr(sensor_yolo_views, "_validate_staged_output", fail_with_owned_stage)
+    monkeypatch.setattr(
+        sensor_yolo_views,
+        "shutil",
+        SimpleNamespace(rmtree=replace_stage_at_recursive_delete),
+        raising=False,
+    )
 
     with pytest.raises(RuntimeError, match="forced staging failure"):
         sensor_yolo_views._write_new_output(output, rendered)
 
-    assert foreign_file is not None
-    assert foreign_file.read_text(encoding="utf-8") == "do not delete"
+    assert not foreign_deleted
+    assert stage_path is not None
+    assert stage_path.is_dir()
+    assert not output.exists()
