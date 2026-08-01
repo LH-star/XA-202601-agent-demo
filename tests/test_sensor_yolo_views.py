@@ -1,6 +1,7 @@
 """Tests for the canonical sensor-specific YOLO view manifest contract."""
 
 import csv
+import errno
 import hashlib
 import os
 import shutil
@@ -618,4 +619,64 @@ def test_staging_failure_never_reaches_recursive_delete_boundary(
     assert not foreign_deleted
     assert stage_path is not None
     assert stage_path.is_dir()
+    assert not output.exists()
+
+
+def test_staging_recovery_falls_back_when_add_note_is_unavailable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Python310ValueError(ValueError):
+        add_note = None
+
+    output = tmp_path / "views"
+    rendered = {
+        f"{sensor}/{filename}": b"content"
+        for sensor in ("ir", "sar")
+        for filename in ("dataset.yaml", "train.txt", "val.txt", "test.txt")
+    }
+    stage_path: Path | None = None
+
+    def fail_without_add_note(stage: Path, _: dict[str, bytes]) -> None:
+        nonlocal stage_path
+        stage_path = stage
+        raise Python310ValueError("legacy primary failure")
+
+    monkeypatch.setattr(sensor_yolo_views, "_validate_staged_output", fail_without_add_note)
+
+    with pytest.raises(OSError, match="legacy primary failure") as error:
+        sensor_yolo_views._write_new_output(output, rendered)
+
+    assert stage_path is not None
+    assert f"staging preserved for inspection: {stage_path}" in str(error.value)
+    assert isinstance(error.value.__cause__, Python310ValueError)
+    assert stage_path.is_dir()
+    assert not output.exists()
+
+
+def test_linux_exclusive_publication_rejects_missing_renameat2(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class LibcWithoutRenameat2:
+        pass
+
+    stage = tmp_path / "stage"
+    output = tmp_path / "views"
+    stage.mkdir()
+    monkeypatch.setattr(
+        sensor_yolo_views,
+        "os",
+        SimpleNamespace(name="posix", fsencode=os.fsencode, strerror=os.strerror),
+    )
+    monkeypatch.setattr(sensor_yolo_views, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.setattr(
+        sensor_yolo_views,
+        "ctypes",
+        SimpleNamespace(CDLL=lambda *_args, **_kwargs: LibcWithoutRenameat2()),
+    )
+
+    with pytest.raises(OSError, match="exclusive directory publication is unavailable") as error:
+        sensor_yolo_views._rename_staged_output(stage, output)
+
+    assert error.value.errno == errno.ENOTSUP
+    assert stage.is_dir()
     assert not output.exists()

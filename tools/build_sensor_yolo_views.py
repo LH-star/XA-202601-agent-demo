@@ -1,4 +1,10 @@
-"""Validate the canonical manifest used to build sensor-specific YOLO views."""
+"""Validate the canonical manifest used to build sensor-specific YOLO views.
+
+The output parent and private random staging directory must remain under the
+invoking process's exclusive control during generation. Observed links,
+reparse points, and identity changes are rejected; hostile concurrent mutation
+by the same OS user is outside this publication contract.
+"""
 
 from __future__ import annotations
 
@@ -436,7 +442,13 @@ def _rename_staged_output(stage: Path, output: Path) -> None:
         os.rename(stage, output)
         return
     if sys.platform.startswith("linux"):
-        renameat2 = ctypes.CDLL(None, use_errno=True).renameat2
+        renameat2 = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
+        if renameat2 is None:
+            raise OSError(
+                errno.ENOTSUP,
+                "exclusive directory publication is unavailable: libc has no renameat2",
+                output,
+            )
         renameat2.argtypes = (
             ctypes.c_int,
             ctypes.c_char_p,
@@ -483,6 +495,14 @@ def _staging_recovery_message(stage: Path, expected_status: os.stat_result) -> s
     return f"staging preserved for inspection: {stage}"
 
 
+def _attach_recovery_context(error: BaseException, recovery_message: str) -> None:
+    add_note = getattr(error, "add_note", None)
+    if callable(add_note):
+        add_note(recovery_message)
+        return
+    raise OSError(f"{type(error).__name__}: {error}; {recovery_message}") from error
+
+
 def _write_new_output(output: Path, rendered: dict[str, bytes]) -> None:
     _require_real_directory(output.parent, "output parent")
     if os.path.lexists(output):
@@ -512,7 +532,7 @@ def _write_new_output(output: Path, rendered: dict[str, bytes]) -> None:
         if recovery_message is not None:
             if primary_error is None:
                 raise OSError(recovery_message)
-            primary_error.add_note(recovery_message)
+            _attach_recovery_context(primary_error, recovery_message)
 
 
 def _publish_output(output: Path, rendered: dict[str, bytes]) -> None:
