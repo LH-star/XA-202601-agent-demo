@@ -3,6 +3,7 @@
 import csv
 import hashlib
 import os
+import shutil
 import stat
 from collections import Counter
 from pathlib import Path
@@ -513,3 +514,59 @@ def test_existing_output_rejects_member_replaced_by_link_during_read(
 
     with pytest.raises(ValueError, match="existing output differs"):
         build_sensor_yolo_views(dataset, manifest, output)
+
+
+@pytest.mark.parametrize("relative_directory", ["ir", "."])
+def test_existing_output_rejects_directory_replaced_during_traversal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, relative_directory: str
+) -> None:
+    dataset, manifest, output = _make_fixed_dataset(tmp_path)
+    build_sensor_yolo_views(dataset, manifest, output)
+    target = output / relative_directory
+    replacement = tmp_path / f"replacement-{relative_directory.replace('.', 'root')}"
+    parked = tmp_path / f"parked-{relative_directory.replace('.', 'root')}"
+    shutil.copytree(target, replacement)
+    original_scandir = os.scandir
+    swapped = False
+
+    def swap_directory_before_scanning(path: str | bytes | os.PathLike[str]):
+        nonlocal swapped
+        if Path(path) == target and not swapped:
+            swapped = True
+            target.replace(parked)
+            replacement.replace(target)
+        return original_scandir(path)
+
+    monkeypatch.setattr(sensor_yolo_views.os, "scandir", swap_directory_before_scanning)
+
+    with pytest.raises(ValueError, match="existing output differs"):
+        build_sensor_yolo_views(dataset, manifest, output)
+
+
+def test_staging_cleanup_never_deletes_a_replaced_foreign_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    output = tmp_path / "views"
+    rendered = {
+        f"{sensor}/{filename}": b"content"
+        for sensor in ("ir", "sar")
+        for filename in ("dataset.yaml", "train.txt", "val.txt", "test.txt")
+    }
+    foreign_file: Path | None = None
+
+    def replace_stage_then_fail(stage: Path, _: dict[str, bytes]) -> None:
+        nonlocal foreign_file
+        moved_stage = tmp_path / "owned-stage"
+        stage.replace(moved_stage)
+        stage.mkdir()
+        foreign_file = stage / "foreign.txt"
+        foreign_file.write_text("do not delete", encoding="utf-8")
+        raise RuntimeError("forced staging failure")
+
+    monkeypatch.setattr(sensor_yolo_views, "_validate_staged_output", replace_stage_then_fail)
+
+    with pytest.raises(RuntimeError, match="forced staging failure"):
+        sensor_yolo_views._write_new_output(output, rendered)
+
+    assert foreign_file is not None
+    assert foreign_file.read_text(encoding="utf-8") == "do not delete"

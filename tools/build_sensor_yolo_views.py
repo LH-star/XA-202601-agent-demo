@@ -186,7 +186,7 @@ def _require_regular_file(path: Path, description: str) -> None:
         raise ValueError(f"{description} must be an ordinary regular file: {path}")
 
 
-def _require_real_directory(path: Path, description: str) -> None:
+def _real_directory_status(path: Path, description: str) -> os.stat_result:
     try:
         status = path.lstat()
     except FileNotFoundError as exc:
@@ -195,6 +195,23 @@ def _require_real_directory(path: Path, description: str) -> None:
         raise ValueError(f"cannot inspect {description}: {path}: {exc}") from exc
     if stat.S_ISLNK(status.st_mode) or _is_reparse_point(status) or not stat.S_ISDIR(status.st_mode):
         raise ValueError(f"{description} must be an ordinary directory: {path}")
+    return status
+
+
+def _require_real_directory(path: Path, description: str) -> None:
+    _real_directory_status(path, description)
+
+
+def _same_directory_identity(left: os.stat_result, right: os.stat_result) -> bool:
+    return (
+        left.st_dev,
+        left.st_ino,
+        stat.S_IFMT(left.st_mode),
+    ) == (
+        right.st_dev,
+        right.st_ino,
+        stat.S_IFMT(right.st_mode),
+    )
 
 
 def _sha256(path: Path) -> str:
@@ -359,7 +376,7 @@ def _read_output_files(
     output: Path, rendered: dict[str, bytes], description: str = "output tree"
 ) -> dict[str, bytes]:
     """Read an exact, link-free output tree without following descendant links."""
-    _require_real_directory(output, description)
+    output_status = _real_directory_status(output, description)
     expected_files = set(rendered)
     expected_directories = {
         _validated_rendered_path(member).parent.as_posix() for member in rendered
@@ -367,7 +384,7 @@ def _read_output_files(
     actual_directories: set[str] = set()
     actual_files: dict[str, bytes] = {}
 
-    def scan(directory: Path) -> None:
+    def scan(directory: Path, expected_status: os.stat_result) -> None:
         try:
             members = list(os.scandir(directory))
         except OSError as exc:
@@ -383,7 +400,7 @@ def _read_output_files(
                 raise ValueError(f"{description} contains a link or reparse point: {path}")
             if stat.S_ISDIR(status.st_mode):
                 actual_directories.add(relative)
-                scan(path)
+                scan(path, status)
             elif stat.S_ISREG(status.st_mode):
                 try:
                     actual_files[relative] = path.read_bytes()
@@ -404,7 +421,11 @@ def _read_output_files(
             else:
                 raise ValueError(f"{description} contains a non-regular member: {path}")
 
-    scan(output)
+        final_status = _real_directory_status(directory, description)
+        if not _same_directory_identity(expected_status, final_status):
+            raise ValueError(f"{description} directory changed while being traversed: {directory}")
+
+    scan(output, output_status)
     if actual_directories != expected_directories or set(actual_files) != expected_files:
         raise ValueError(f"{description} does not exactly match rendered members")
     return actual_files
@@ -446,13 +467,35 @@ def _rename_staged_output(stage: Path, output: Path) -> None:
     raise OSError(f"cannot safely publish output without replacing an existing path: {output}")
 
 
+def _cleanup_owned_staging_directory(stage: Path, expected_status: os.stat_result) -> OSError | None:
+    try:
+        current_status = stage.lstat()
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        return OSError(f"cannot inspect output staging directory for cleanup: {stage}: {exc}")
+    if (
+        stat.S_ISLNK(current_status.st_mode)
+        or _is_reparse_point(current_status)
+        or not stat.S_ISDIR(current_status.st_mode)
+        or not _same_directory_identity(expected_status, current_status)
+    ):
+        return OSError(f"output staging directory changed; leaving it untouched: {stage}")
+    try:
+        shutil.rmtree(stage)
+    except OSError as exc:
+        return OSError(f"cannot remove output staging directory: {stage}: {exc}")
+    return None
+
+
 def _write_new_output(output: Path, rendered: dict[str, bytes]) -> None:
     _require_real_directory(output.parent, "output parent")
     if os.path.lexists(output):
         raise FileExistsError(f"refusing to overwrite existing output: {output}")
     stage = Path(tempfile.mkdtemp(prefix=f".{output.name}.staging-", dir=output.parent))
+    stage_status = _real_directory_status(stage, "output staging directory")
+    primary_error: BaseException | None = None
     try:
-        _require_real_directory(stage, "output staging directory")
         for member, content in rendered.items():
             relative_path = _validated_rendered_path(member)
             destination = stage.joinpath(*relative_path.parts)
@@ -466,9 +509,15 @@ def _write_new_output(output: Path, rendered: dict[str, bytes]) -> None:
         if os.path.lexists(output):
             raise FileExistsError(f"refusing to overwrite existing output: {output}")
         _rename_staged_output(stage, output)
+    except BaseException as exc:
+        primary_error = exc
+        raise
     finally:
-        if os.path.lexists(stage):
-            shutil.rmtree(stage)
+        cleanup_error = _cleanup_owned_staging_directory(stage, stage_status)
+        if cleanup_error is not None:
+            if primary_error is None:
+                raise cleanup_error
+            primary_error.add_note(str(cleanup_error))
 
 
 def _publish_output(output: Path, rendered: dict[str, bytes]) -> None:
