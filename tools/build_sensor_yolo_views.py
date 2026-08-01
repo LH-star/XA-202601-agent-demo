@@ -8,10 +8,12 @@ by the same OS user is outside this publication contract.
 
 from __future__ import annotations
 
+import argparse
 import csv
 import ctypes
 import errno
 import hashlib
+import json
 import os
 import re
 import stat
@@ -20,6 +22,7 @@ import tempfile
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
+from typing import Sequence
 
 import yaml
 
@@ -562,7 +565,7 @@ def build_sensor_yolo_views(
 ) -> dict[str, dict[str, int]]:
     """Build portable pure-IR and pure-SAR YOLO view metadata from canonical inputs."""
     input_path = Path(input_root)
-    _require_real_directory(input_path, "dataset root")
+    _require_real_directory(input_path, "canonical dataset directory")
     dataset_root = input_path.resolve()
     output_path = Path(output_root)
     output_parent = output_path.parent.resolve()
@@ -578,3 +581,34 @@ def build_sensor_yolo_views(
     rendered = _render_view_files(planned, names)
     _publish_output(output_path, rendered)
     return {sensor: dict(EXPECTED_SENSOR_COUNTS[sensor]) for sensor in SENSORS}
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Build sensor-specific YOLO views from a canonical dataset."""
+    parser = argparse.ArgumentParser(
+        description="Build portable canonical IR/SAR YOLO views."
+    )
+    parser.add_argument("--input", required=True, type=Path)
+    parser.add_argument("--manifest", required=True, type=Path)
+    parser.add_argument("--output", required=True, type=Path)
+    args = parser.parse_args(argv)
+
+    try:
+        counts = build_sensor_yolo_views(args.input, args.manifest, args.output)
+    except (OSError, ValueError) as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False, allow_nan=False))
+        return 2
+
+    print(
+        json.dumps(
+            {"ok": True, "output": str(args.output), "counts": counts},
+            ensure_ascii=False,
+            indent=2,
+            allow_nan=False,
+        )
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

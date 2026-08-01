@@ -3,9 +3,12 @@
 import csv
 import errno
 import hashlib
+import json
 import os
 import shutil
 import stat
+import subprocess
+import sys
 from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
@@ -60,6 +63,65 @@ def _row(**overrides: str) -> dict[str, str]:
 
 def _sha256_bytes(content: bytes) -> str:
     return hashlib.sha256(content).hexdigest()
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        [sys.executable, "-m", "tools.build_sensor_yolo_views"],
+        [sys.executable, str(ROOT / "tools" / "build_sensor_yolo_views.py")],
+    ],
+)
+def test_sensor_yolo_views_cli_help_is_available(command: list[str]) -> None:
+    result = subprocess.run(
+        [*command, "--help"],
+        cwd=ROOT,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+
+    assert result.returncode == 0
+    assert "usage:" in result.stdout.lower()
+
+
+def test_sensor_yolo_views_cli_reports_runtime_errors_as_json(tmp_path: Path) -> None:
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "tools.build_sensor_yolo_views",
+            "--input",
+            str(tmp_path / "missing-canonical-dataset"),
+            "--manifest",
+            str(tmp_path / "manifest.csv"),
+            "--output",
+            str(tmp_path / "views"),
+        ],
+        cwd=ROOT,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+
+    assert result.returncode == 2
+    assert result.stderr == ""
+    payload = json.loads(result.stdout)
+    assert payload["ok"] is False
+    assert "canonical dataset directory is missing" in payload["error"]
+
+
+def test_sensor_yolo_views_main_reports_success_as_json(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    counts = {"IR": {"train": 1, "val": 2, "test": 3}, "SAR": {"train": 4, "val": 5, "test": 6}}
+    monkeypatch.setattr(sensor_yolo_views, "build_sensor_yolo_views", lambda *_: counts)
+    output = str(tmp_path / "views")
+
+    assert sensor_yolo_views.main(
+        ["--input", str(tmp_path / "dataset"), "--manifest", str(tmp_path / "manifest.csv"), "--output", output]
+    ) == 0
+    assert json.loads(capsys.readouterr().out) == {"ok": True, "output": output, "counts": counts}
 
 
 def _make_fixed_dataset(tmp_path: Path) -> tuple[Path, Path, Path]:
