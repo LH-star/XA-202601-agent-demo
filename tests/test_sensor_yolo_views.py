@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+import tools.build_sensor_yolo_views as sensor_yolo_views
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -147,6 +148,9 @@ def test_base_manifest_has_expected_fixed_sensor_counts() -> None:
         ("filename", "../escape.png", "plain filename"),
         ("filename", "C:evil.png", "plain filename"),
         ("filename", "image.png:stream", "plain filename"),
+        ("filename", "image\u0085break.png", "plain filename"),
+        ("filename", "image\u2028break.png", "plain filename"),
+        ("filename", "image\u2029break.png", "plain filename"),
         ("image_sha256", "not-a-hash", "image_sha256"),
     ],
 )
@@ -265,3 +269,66 @@ def test_load_names_rejects_colliding_yaml_mapping_keys(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="duplicate mapping key"):
         _load_names(tmp_path)
+
+
+def test_build_rejects_duplicate_canonical_stems_with_different_extensions(
+    tmp_path: Path,
+) -> None:
+    dataset, manifest, output = _make_fixed_dataset(tmp_path)
+    with manifest.open(newline="", encoding="utf-8") as handle:
+        rows = list(csv.DictReader(handle))
+    duplicate = next(
+        row
+        for row in rows
+        if row["sensor_type"] == "IR"
+        and row["split"] == "train"
+        and row["filename"].endswith("000001.png")
+    )
+    duplicate["filename"] = "ir_r1_base_air_000000.jpg"
+    alternate_image = dataset / "images" / "train" / duplicate["filename"]
+    alternate_image.write_bytes(b"alternate image with same label stem")
+    duplicate["image_sha256"] = _sha256_bytes(alternate_image.read_bytes())
+    shared_label = dataset / "labels" / "train" / "ir_r1_base_air_000000.txt"
+    duplicate["label_sha256"] = _sha256_bytes(shared_label.read_bytes())
+    _write_manifest(manifest, rows)
+
+    with pytest.raises(ValueError, match="duplicate canonical stem"):
+        build_sensor_yolo_views(dataset, manifest, output)
+    assert not output.exists()
+
+
+def test_build_escapes_unicode_yaml_names_without_changing_them(tmp_path: Path) -> None:
+    dataset, manifest, output = _make_fixed_dataset(tmp_path)
+    names = {0: "a\u0085b", 1: "small_aircraft", 2: "warship", 3: "tank"}
+    (dataset / "dataset.yaml").write_text(
+        yaml.safe_dump(
+            {"path": str(dataset.resolve()), "names": names},
+            allow_unicode=False,
+            sort_keys=False,
+        ),
+        encoding="utf-8",
+    )
+
+    build_sensor_yolo_views(dataset, manifest, output)
+
+    for sensor in ("ir", "sar"):
+        generated = (output / sensor / "dataset.yaml").read_bytes()
+        assert yaml.safe_load(generated) ["names"] == names
+        assert b"\xc2\x85" not in generated
+
+
+def test_staged_output_validation_rejects_extra_empty_directory(tmp_path: Path) -> None:
+    stage = tmp_path / "stage"
+    rendered = {
+        f"{sensor}/{filename}": b"content"
+        for sensor in ("ir", "sar")
+        for filename in ("dataset.yaml", "train.txt", "val.txt", "test.txt")
+    }
+    for member, content in rendered.items():
+        path = stage / member
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+    (stage / "unexpected").mkdir()
+
+    with pytest.raises(ValueError, match="staged output tree"):
+        sensor_yolo_views._validate_staged_output(stage, rendered)

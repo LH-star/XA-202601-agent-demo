@@ -67,7 +67,7 @@ def _is_plain_filename(filename: str) -> bool:
         or "/" in filename
         or "\\" in filename
         or ":" in filename
-        or any(character in '<>"|?*' or ord(character) < 32 for character in filename)
+        or any(character in '<>"|?*' or not character.isprintable() for character in filename)
         or filename.rstrip(". ") != filename
         or len(posix_path.parts) != 1
         or posix_path.name != filename
@@ -97,6 +97,8 @@ def _read_canonical_manifest(path: str | Path) -> list[CanonicalRecord]:
     records: list[CanonicalRecord] = []
     seen_exact: set[tuple[str, str]] = set()
     seen_casefold: set[tuple[str, str]] = set()
+    seen_stem_exact: set[tuple[str, str]] = set()
+    seen_stem_casefold: set[tuple[str, str]] = set()
     for row_number, row in enumerate(rows, start=2):
         if None in row:
             raise ValueError(f"{manifest_path}:{row_number}: unexpected extra data")
@@ -124,12 +126,20 @@ def _read_canonical_manifest(path: str | Path) -> list[CanonicalRecord]:
 
         exact_identity = (split, filename)
         casefold_identity = (split.casefold(), filename.casefold())
+        stem_identity = (split, Path(filename).stem)
+        stem_casefold_identity = (split.casefold(), Path(filename).stem.casefold())
         if exact_identity in seen_exact or casefold_identity in seen_casefold:
             raise ValueError(
                 f"{manifest_path}:{row_number}: duplicate canonical filename {split}/{filename}"
             )
+        if stem_identity in seen_stem_exact or stem_casefold_identity in seen_stem_casefold:
+            raise ValueError(
+                f"{manifest_path}:{row_number}: duplicate canonical stem {split}/{Path(filename).stem}"
+            )
         seen_exact.add(exact_identity)
         seen_casefold.add(casefold_identity)
+        seen_stem_exact.add(stem_identity)
+        seen_stem_casefold.add(stem_casefold_identity)
         records.append(CanonicalRecord(filename, split, sensor_type, image_sha256, label_sha256))
     return records
 
@@ -304,7 +314,7 @@ def _load_names(dataset_root: Path) -> dict[int, str]:
 def _render_view_files(planned: list[PlannedRecord], names: dict[int, str]) -> dict[str, bytes]:
     view_yaml = yaml.safe_dump(
         {"train": "train.txt", "val": "val.txt", "test": "test.txt", "names": names},
-        allow_unicode=True,
+        allow_unicode=False,
         sort_keys=False,
     ).encode("utf-8")
     rendered: dict[str, bytes] = {}
@@ -336,6 +346,35 @@ def _validated_rendered_path(member: str) -> PurePosixPath:
     return path
 
 
+def _validate_staged_output(stage: Path, rendered: dict[str, bytes]) -> None:
+    """Require the private staging tree to contain exactly the rendered members."""
+    _require_real_directory(stage, "staged output tree")
+    expected_files = set(rendered)
+    expected_directories = {
+        _validated_rendered_path(member).parent.as_posix() for member in rendered
+    }
+    actual_directories: set[str] = set()
+    actual_files: dict[str, bytes] = {}
+    for path in stage.rglob("*"):
+        relative = path.relative_to(stage).as_posix()
+        try:
+            status = path.lstat()
+        except OSError as exc:
+            raise ValueError(f"cannot inspect staged output tree member: {path}: {exc}") from exc
+        if stat.S_ISLNK(status.st_mode) or _is_reparse_point(status):
+            raise ValueError(f"staged output tree contains a link or reparse point: {path}")
+        if stat.S_ISDIR(status.st_mode):
+            actual_directories.add(relative)
+        elif stat.S_ISREG(status.st_mode):
+            actual_files[relative] = path.read_bytes()
+        else:
+            raise ValueError(f"staged output tree contains a non-regular member: {path}")
+    if actual_directories != expected_directories or set(actual_files) != expected_files:
+        raise ValueError("staged output tree does not exactly match rendered members")
+    if actual_files != rendered:
+        raise ValueError("staged output tree bytes do not match rendered output")
+
+
 def _write_new_output(output: Path, rendered: dict[str, bytes]) -> None:
     _require_real_directory(output.parent, "output parent")
     if os.path.lexists(output):
@@ -352,13 +391,7 @@ def _write_new_output(output: Path, rendered: dict[str, bytes]) -> None:
             with destination.open("xb") as handle:
                 handle.write(content)
 
-        staged = {
-            path.relative_to(stage).as_posix(): path.read_bytes()
-            for path in stage.rglob("*")
-            if path.is_file()
-        }
-        if staged != rendered:
-            raise ValueError("staged output bytes do not match rendered output")
+        _validate_staged_output(stage, rendered)
         if os.path.lexists(output):
             raise FileExistsError(f"refusing to overwrite existing output: {output}")
         stage.replace(output)
