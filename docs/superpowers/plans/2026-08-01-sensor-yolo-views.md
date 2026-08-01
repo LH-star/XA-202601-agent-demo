@@ -122,7 +122,7 @@ def test_canonical_manifest_rejects_duplicate_filename(tmp_path: Path):
 Run:
 
 ```powershell
-& 'D:\Documents\LH\PyTorch\plan\.venv\Scripts\python.exe' -m pytest -q tests/test_sensor_yolo_views.py
+python -m pytest -q tests/test_sensor_yolo_views.py
 ```
 
 Expected: collection 失败，包含 `ModuleNotFoundError: No module named 'tools.build_sensor_yolo_views'`。
@@ -245,7 +245,7 @@ def _validate_fixed_counts(records: Sequence[CanonicalRecord]) -> None:
 
 - [ ] **Step 4: 运行测试并确认通过**
 
-Run: `& 'D:\Documents\LH\PyTorch\plan\.venv\Scripts\python.exe' -m pytest -q tests/test_sensor_yolo_views.py`
+Run: `python -m pytest -q tests/test_sensor_yolo_views.py`
 
 Expected: `6 passed`。
 
@@ -383,7 +383,7 @@ def test_builds_portable_pure_sensor_views(tmp_path: Path):
 
 - [ ] **Step 2: 运行新测试并确认函数缺失**
 
-Run: `& 'D:\Documents\LH\PyTorch\plan\.venv\Scripts\python.exe' -m pytest -q tests/test_sensor_yolo_views.py::test_builds_portable_pure_sensor_views`
+Run: `python -m pytest -q tests/test_sensor_yolo_views.py::test_builds_portable_pure_sensor_views`
 
 Expected: collection 或执行失败，指出 `build_sensor_yolo_views` 尚未定义。
 
@@ -555,7 +555,7 @@ def build_sensor_yolo_views(
 
 - [ ] **Step 4: 运行测试并确认通过**
 
-Run: `& 'D:\Documents\LH\PyTorch\plan\.venv\Scripts\python.exe' -m pytest -q tests/test_sensor_yolo_views.py`
+Run: `python -m pytest -q tests/test_sensor_yolo_views.py`
 
 Expected: manifest 测试和视图生成测试全部通过。
 
@@ -651,7 +651,7 @@ def test_output_must_be_directly_under_canonical_dataset(tmp_path: Path):
 
 - [ ] **Step 2: 运行新测试并确认已有输出失败**
 
-Run: `& 'D:\Documents\LH\PyTorch\plan\.venv\Scripts\python.exe' -m pytest -q tests/test_sensor_yolo_views.py -k "repeated or divergent or mismatch"`
+Run: `python -m pytest -q tests/test_sensor_yolo_views.py -k "repeated or divergent or mismatch"`
 
 Expected: 首次重复运行因 `FileExistsError` 失败，篡改输出不能得到约定的类型化拒绝。
 
@@ -699,7 +699,7 @@ def _publish_output(output: Path, rendered: Mapping[str, bytes]) -> None:
 
 - [ ] **Step 4: 运行全部新工具测试并确认通过**
 
-Run: `& 'D:\Documents\LH\PyTorch\plan\.venv\Scripts\python.exe' -m pytest -q tests/test_sensor_yolo_views.py`
+Run: `python -m pytest -q tests/test_sensor_yolo_views.py`
 
 Expected: 全部通过，且无 staging 目录残留。
 
@@ -777,7 +777,7 @@ def test_cli_reports_typed_json_error_for_missing_input(tmp_path: Path):
 
 - [ ] **Step 2: 运行入口测试并确认无 `main` 而失败**
 
-Run: `& 'D:\Documents\LH\PyTorch\plan\.venv\Scripts\python.exe' -m pytest -q tests/test_sensor_yolo_views.py -k cli`
+Run: `python -m pytest -q tests/test_sensor_yolo_views.py -k cli`
 
 Expected: help 测试没有 `usage:`，错误测试返回码不是 2。
 
@@ -816,7 +816,7 @@ if __name__ == "__main__":
 
 - [ ] **Step 4: 运行 CLI 与完整工具测试**
 
-Run: `& 'D:\Documents\LH\PyTorch\plan\.venv\Scripts\python.exe' -m pytest -q tests/test_sensor_yolo_views.py`
+Run: `python -m pytest -q tests/test_sensor_yolo_views.py`
 
 Expected: 所有测试通过；已知错误 stdout 为单个 JSON 对象且 stderr 为空。
 
@@ -858,7 +858,7 @@ def test_data_pipeline_readme_documents_sensor_view_handoff():
 
 - [ ] **Step 2: 运行 README 测试并确认失败**
 
-Run: `& 'D:\Documents\LH\PyTorch\plan\.venv\Scripts\python.exe' -m pytest -q tests/test_sensor_yolo_views.py::test_data_pipeline_readme_documents_sensor_view_handoff`
+Run: `python -m pytest -q tests/test_sensor_yolo_views.py::test_data_pipeline_readme_documents_sensor_view_handoff`
 
 Expected: FAIL，列出尚未写入 README 的命令、产物和计数。
 
@@ -900,7 +900,7 @@ python -m tools.build_sensor_yolo_views `
 Run:
 
 ```powershell
-& 'D:\Documents\LH\PyTorch\plan\.venv\Scripts\python.exe' -m pytest -q `
+python -m pytest -q `
   tests/test_sensor_yolo_views.py `
   tests/test_dataset_split.py `
   tests/test_data_bootstrap.py
@@ -913,10 +913,10 @@ Expected: 全部通过。
 从隔离工作树运行代码，但把输入和忽略的输出都指向主仓库本机数据：
 
 ```powershell
-& 'D:\Documents\LH\PyTorch\plan\.venv\Scripts\python.exe' -m tools.build_sensor_yolo_views `
-  --input 'D:\Documents\LH\PyTorch\plan\artifacts\yolo_dataset' `
-  --manifest 'D:\Documents\LH\PyTorch\plan\.worktrees\issue-16-sensor-yolo-views\docs\base_split_manifest.csv' `
-  --output 'D:\Documents\LH\PyTorch\plan\artifacts\yolo_dataset\views'
+python -m tools.build_sensor_yolo_views `
+  --input '<repo-root>/artifacts/yolo_dataset' `
+  --manifest 'docs/base_split_manifest.csv' `
+  --output '<repo-root>/artifacts/yolo_dataset/views'
 ```
 
 Expected: code 0；JSON 中 IR 为 380/77/83、SAR 为 160/27/23；Git 状态不包含 `artifacts/`。
@@ -926,7 +926,7 @@ Expected: code 0；JSON 中 IR 为 380/77/83、SAR 为 160/27/23；Git 状态不
 Run:
 
 ```powershell
-& 'D:\Documents\LH\PyTorch\plan\.venv\Scripts\python.exe' -m pytest -q
+python -m pytest -q
 git diff --check
 git diff --cached --check
 git status --short
@@ -961,11 +961,11 @@ Expected: Issue 代码范围只包含新工具、新测试、数据工程 README
 Run:
 
 ```powershell
-& 'D:\Documents\LH\PyTorch\plan\.venv\Scripts\python.exe' -m pytest -q `
+python -m pytest -q `
   tests/test_sensor_yolo_views.py `
   tests/test_dataset_split.py `
   tests/test_data_bootstrap.py
-& 'D:\Documents\LH\PyTorch\plan\.venv\Scripts\python.exe' -m pytest -q
+python -m pytest -q
 git diff --check develop...HEAD
 git status --short --branch
 ```

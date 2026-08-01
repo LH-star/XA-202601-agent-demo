@@ -50,6 +50,9 @@ REQUIRED_FIELDS = (
 )
 
 _SHA256_RE = re.compile(r"[0-9a-f]{64}")
+_FROZEN_CANONICAL_MANIFEST = (
+    Path(__file__).resolve().parents[1] / "docs" / "base_split_manifest.csv"
+)
 
 
 @dataclass(frozen=True)
@@ -192,6 +195,21 @@ def _require_regular_file(path: Path, description: str) -> None:
         raise ValueError(f"cannot inspect {description}: {path}: {exc}") from exc
     if stat.S_ISLNK(status.st_mode) or _is_reparse_point(status) or not stat.S_ISREG(status.st_mode):
         raise ValueError(f"{description} must be an ordinary regular file: {path}")
+
+
+def _require_frozen_canonical_manifest(manifest_path: str | Path) -> None:
+    supplied = Path(manifest_path)
+    authority = _FROZEN_CANONICAL_MANIFEST
+    _require_regular_file(supplied, "supplied canonical manifest")
+    _require_regular_file(authority, "frozen canonical manifest")
+    try:
+        matches = supplied.read_bytes() == authority.read_bytes()
+    except OSError as exc:
+        raise ValueError(f"cannot compare canonical manifests: {supplied}: {exc}") from exc
+    if not matches:
+        raise ValueError(
+            f"supplied manifest does not match frozen canonical manifest: {supplied}"
+        )
 
 
 def _real_directory_status(path: Path, description: str) -> os.stat_result:
@@ -560,10 +578,10 @@ def _publish_output(output: Path, rendered: dict[str, bytes]) -> None:
         raise OSError(f"published output verification failed: {output}")
 
 
-def build_sensor_yolo_views(
+def _build_sensor_yolo_views(
     input_root: str | Path, manifest_path: str | Path, output_root: str | Path
 ) -> dict[str, dict[str, int]]:
-    """Build portable pure-IR and pure-SAR YOLO view metadata from canonical inputs."""
+    """Build from validated canonical semantics; tests may supply synthetic fixtures."""
     input_path = Path(input_root)
     _require_real_directory(input_path, "canonical dataset directory")
     dataset_root = input_path.resolve()
@@ -581,6 +599,16 @@ def build_sensor_yolo_views(
     rendered = _render_view_files(planned, names)
     _publish_output(output_path, rendered)
     return {sensor: dict(EXPECTED_SENSOR_COUNTS[sensor]) for sensor in SENSORS}
+
+
+def build_sensor_yolo_views(
+    input_root: str | Path, manifest_path: str | Path, output_root: str | Path
+) -> dict[str, dict[str, int]]:
+    """Build views only when the supplied manifest matches the frozen repository authority."""
+    input_path = Path(input_root)
+    _require_real_directory(input_path, "canonical dataset directory")
+    _require_frozen_canonical_manifest(manifest_path)
+    return _build_sensor_yolo_views(input_path, Path(manifest_path), Path(output_root))
 
 
 def main(argv: Sequence[str] | None = None) -> int:

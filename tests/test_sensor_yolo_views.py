@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 from tools.build_sensor_yolo_views import (  # noqa: E402
     EXPECTED_SENSOR_COUNTS,
     EXPECTED_TOTAL_COUNTS,
+    _build_sensor_yolo_views,
     _load_names,
     _read_canonical_manifest,
     _validate_fixed_counts,
@@ -265,6 +266,88 @@ def test_base_manifest_has_expected_fixed_sensor_counts() -> None:
         _validate_fixed_counts(records[:-1])
 
 
+@pytest.mark.parametrize("use_copy", [False, True])
+def test_public_build_accepts_frozen_manifest_or_identical_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, use_copy: bool
+) -> None:
+    dataset = tmp_path / "dataset"
+    dataset.mkdir()
+    authority = ROOT / "docs" / "base_split_manifest.csv"
+    supplied = authority
+    if use_copy:
+        supplied = tmp_path / "canonical-copy.csv"
+        supplied.write_bytes(authority.read_bytes())
+    output = dataset / "views"
+    expected = {sensor: dict(counts) for sensor, counts in EXPECTED_SENSOR_COUNTS.items()}
+    calls: list[tuple[Path, Path, Path]] = []
+
+    def synthetic_build(input_root: Path, manifest_path: Path, output_root: Path):
+        calls.append((Path(input_root), Path(manifest_path), Path(output_root)))
+        return expected
+
+    monkeypatch.setattr(
+        sensor_yolo_views, "_FROZEN_CANONICAL_MANIFEST", authority, raising=False
+    )
+    monkeypatch.setattr(
+        sensor_yolo_views, "_build_sensor_yolo_views", synthetic_build, raising=False
+    )
+
+    assert build_sensor_yolo_views(dataset, supplied, output) == expected
+    assert calls == [(dataset, supplied, output)]
+
+
+def test_public_build_rejects_count_preserving_sensor_swap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dataset, authority, output = _make_fixed_dataset(tmp_path)
+    with authority.open(newline="", encoding="utf-8") as handle:
+        rows = list(csv.DictReader(handle))
+    ir_record = next(
+        row for row in rows if row["split"] == "train" and row["sensor_type"] == "IR"
+    )
+    sar_record = next(
+        row for row in rows if row["split"] == "train" and row["sensor_type"] == "SAR"
+    )
+    ir_record["sensor_type"], sar_record["sensor_type"] = (
+        sar_record["sensor_type"],
+        ir_record["sensor_type"],
+    )
+    altered = dataset / "altered.csv"
+    _write_manifest(altered, rows)
+    monkeypatch.setattr(
+        sensor_yolo_views, "_FROZEN_CANONICAL_MANIFEST", authority, raising=False
+    )
+
+    with pytest.raises(ValueError, match="does not match frozen canonical manifest"):
+        build_sensor_yolo_views(dataset, altered, output)
+
+    assert not os.path.lexists(output)
+
+
+def test_rendering_selects_sensor_from_metadata_not_filename() -> None:
+    planned = [
+        sensor_yolo_views.PlannedRecord(
+            sensor_yolo_views.CanonicalRecord(
+                "sar_named_but_ir.png", "train", "IR", "a" * 64, "b" * 64
+            ),
+            Path("sar_named_but_ir.png"),
+            Path("sar_named_but_ir.txt"),
+        ),
+        sensor_yolo_views.PlannedRecord(
+            sensor_yolo_views.CanonicalRecord(
+                "ir_named_but_sar.png", "train", "SAR", "c" * 64, "d" * 64
+            ),
+            Path("ir_named_but_sar.png"),
+            Path("ir_named_but_sar.txt"),
+        ),
+    ]
+
+    rendered = sensor_yolo_views._render_view_files(planned, {0: "object"})
+
+    assert rendered["ir/train.txt"] == b"./../../images/train/sar_named_but_ir.png\n"
+    assert rendered["sar/train.txt"] == b"./../../images/train/ir_named_but_sar.png\n"
+
+
 @pytest.mark.parametrize(
     ("field", "value", "message"),
     [
@@ -347,7 +430,7 @@ def test_read_manifest_rejects_missing_data_column(tmp_path: Path) -> None:
 def test_builds_portable_pure_sensor_views(tmp_path: Path) -> None:
     dataset, manifest, output = _make_fixed_dataset(tmp_path)
 
-    assert build_sensor_yolo_views(dataset, manifest, output) == EXPECTED_SENSOR_COUNTS
+    assert _build_sensor_yolo_views(dataset, manifest, output) == EXPECTED_SENSOR_COUNTS
 
     generated = _generated_bytes(output)
     assert set(generated) == {
@@ -356,6 +439,10 @@ def test_builds_portable_pure_sensor_views(tmp_path: Path) -> None:
         for filename in ("dataset.yaml", "train.txt", "val.txt", "test.txt")
     }
     expected_names = {0: "soldier", 1: "small_aircraft", 2: "warship", 3: "tank"}
+    manifest_sensor_types = {
+        (record.split, record.filename): record.sensor_type
+        for record in _read_canonical_manifest(manifest)
+    }
     for sensor in ("ir", "sar"):
         view_dir = output / sensor
         assert yaml.safe_load((view_dir / "dataset.yaml").read_text(encoding="utf-8")) == {
@@ -373,9 +460,10 @@ def test_builds_portable_pure_sensor_views(tmp_path: Path) -> None:
             assert len(lines) == count
             assert lines == sorted(lines)
             for line in lines:
-                assert line.startswith(f"./../../images/{split}/{sensor}_")
+                assert line.startswith(f"./../../images/{split}/")
                 assert "\\" not in line
                 assert str(tmp_path) not in line
+                assert manifest_sensor_types[(split, Path(line).name)] == sensor.upper()
                 image_path = (list_path.parent / line).resolve()
                 assert image_path.is_file()
                 relative_parts = image_path.relative_to(dataset).parts
@@ -418,7 +506,7 @@ def test_build_rejects_duplicate_canonical_stems_with_different_extensions(
     _write_manifest(manifest, rows)
 
     with pytest.raises(ValueError, match="duplicate canonical stem"):
-        build_sensor_yolo_views(dataset, manifest, output)
+        _build_sensor_yolo_views(dataset, manifest, output)
     assert not output.exists()
 
 
@@ -434,7 +522,7 @@ def test_build_escapes_unicode_yaml_names_without_changing_them(tmp_path: Path) 
         encoding="utf-8",
     )
 
-    build_sensor_yolo_views(dataset, manifest, output)
+    _build_sensor_yolo_views(dataset, manifest, output)
 
     for sensor in ("ir", "sar"):
         generated = (output / sensor / "dataset.yaml").read_bytes()
@@ -462,12 +550,12 @@ def test_staged_output_validation_rejects_extra_empty_directory(tmp_path: Path) 
 def test_build_is_idempotent_without_rewriting_output_or_sources(tmp_path: Path) -> None:
     dataset, manifest, output = _make_fixed_dataset(tmp_path)
 
-    build_sensor_yolo_views(dataset, manifest, output)
+    _build_sensor_yolo_views(dataset, manifest, output)
     generated_before = _generated_bytes(output)
     identity_before = _regular_file_identity(output)
     sources_before = _canonical_source_bytes(dataset, manifest)
 
-    assert build_sensor_yolo_views(dataset, manifest, output) == EXPECTED_SENSOR_COUNTS
+    assert _build_sensor_yolo_views(dataset, manifest, output) == EXPECTED_SENSOR_COUNTS
 
     assert _generated_bytes(output) == generated_before
     assert _regular_file_identity(output) == identity_before
@@ -477,13 +565,13 @@ def test_build_is_idempotent_without_rewriting_output_or_sources(tmp_path: Path)
 
 def test_existing_divergent_output_is_rejected_without_mutation(tmp_path: Path) -> None:
     dataset, manifest, output = _make_fixed_dataset(tmp_path)
-    build_sensor_yolo_views(dataset, manifest, output)
+    _build_sensor_yolo_views(dataset, manifest, output)
     (output / "ir" / "train.txt").write_bytes(b"tampered\n")
     output_before = _tree_snapshot(output)
     sources_before = _canonical_source_bytes(dataset, manifest)
 
     with pytest.raises(ValueError, match="existing output differs"):
-        build_sensor_yolo_views(dataset, manifest, output)
+        _build_sensor_yolo_views(dataset, manifest, output)
 
     assert _tree_snapshot(output) == output_before
     assert _canonical_source_bytes(dataset, manifest) == sources_before
@@ -503,7 +591,7 @@ def test_build_rejects_tampered_canonical_member_before_publication(
     (dataset / member).write_bytes(b"tampered canonical member")
 
     with pytest.raises(ValueError, match=expected_message):
-        build_sensor_yolo_views(dataset, manifest, output)
+        _build_sensor_yolo_views(dataset, manifest, output)
 
     assert not os.path.lexists(output)
 
@@ -513,7 +601,7 @@ def test_build_rejects_missing_canonical_label_before_publication(tmp_path: Path
     (dataset / "labels" / "train" / "ir_r1_base_air_000000.txt").unlink()
 
     with pytest.raises(ValueError, match="canonical label is missing"):
-        build_sensor_yolo_views(dataset, manifest, output)
+        _build_sensor_yolo_views(dataset, manifest, output)
 
     assert not os.path.lexists(output)
 
@@ -536,7 +624,7 @@ def test_build_rejects_unsafe_output_location_before_publication(
     sources_before = _canonical_source_bytes(dataset, manifest)
 
     with pytest.raises(ValueError, match=expected_message):
-        build_sensor_yolo_views(dataset, manifest, output)
+        _build_sensor_yolo_views(dataset, manifest, output)
 
     assert _canonical_source_bytes(dataset, manifest) == sources_before
     if output.name not in {"images", "labels"}:
@@ -548,7 +636,7 @@ def test_existing_output_with_extra_member_is_rejected_without_mutation(
     tmp_path: Path, extra_member: str
 ) -> None:
     dataset, manifest, output = _make_fixed_dataset(tmp_path)
-    build_sensor_yolo_views(dataset, manifest, output)
+    _build_sensor_yolo_views(dataset, manifest, output)
     extra_path = output / extra_member
     if extra_path.suffix:
         extra_path.write_bytes(b"unexpected")
@@ -557,14 +645,14 @@ def test_existing_output_with_extra_member_is_rejected_without_mutation(
     output_before = _tree_snapshot(output)
 
     with pytest.raises(ValueError, match="existing output differs"):
-        build_sensor_yolo_views(dataset, manifest, output)
+        _build_sensor_yolo_views(dataset, manifest, output)
 
     assert _tree_snapshot(output) == output_before
 
 
 def test_existing_output_link_member_is_rejected_without_mutation(tmp_path: Path) -> None:
     dataset, manifest, output = _make_fixed_dataset(tmp_path)
-    build_sensor_yolo_views(dataset, manifest, output)
+    _build_sensor_yolo_views(dataset, manifest, output)
     link = output / "ir" / "unexpected-link"
     try:
         link.symlink_to(output / "ir" / "train.txt")
@@ -573,7 +661,7 @@ def test_existing_output_link_member_is_rejected_without_mutation(tmp_path: Path
     output_before = _tree_snapshot(output)
 
     with pytest.raises(ValueError, match="existing output differs"):
-        build_sensor_yolo_views(dataset, manifest, output)
+        _build_sensor_yolo_views(dataset, manifest, output)
 
     assert _tree_snapshot(output) == output_before
 
@@ -582,7 +670,7 @@ def test_existing_output_rejects_member_replaced_by_link_during_read(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     dataset, manifest, output = _make_fixed_dataset(tmp_path)
-    build_sensor_yolo_views(dataset, manifest, output)
+    _build_sensor_yolo_views(dataset, manifest, output)
     target = output / "ir" / "train.txt"
     replacement = tmp_path / "replacement.txt"
     replacement.write_bytes(target.read_bytes())
@@ -603,7 +691,7 @@ def test_existing_output_rejects_member_replaced_by_link_during_read(
     monkeypatch.setattr(Path, "read_bytes", swap_target_for_link)
 
     with pytest.raises(ValueError, match="existing output differs"):
-        build_sensor_yolo_views(dataset, manifest, output)
+        _build_sensor_yolo_views(dataset, manifest, output)
 
 
 @pytest.mark.parametrize("relative_directory", ["ir", "."])
@@ -611,7 +699,7 @@ def test_existing_output_rejects_directory_replaced_during_traversal(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, relative_directory: str
 ) -> None:
     dataset, manifest, output = _make_fixed_dataset(tmp_path)
-    build_sensor_yolo_views(dataset, manifest, output)
+    _build_sensor_yolo_views(dataset, manifest, output)
     target = output / relative_directory
     replacement = tmp_path / f"replacement-{relative_directory.replace('.', 'root')}"
     parked = tmp_path / f"parked-{relative_directory.replace('.', 'root')}"
@@ -630,7 +718,7 @@ def test_existing_output_rejects_directory_replaced_during_traversal(
     monkeypatch.setattr(sensor_yolo_views.os, "scandir", swap_directory_before_scanning)
 
     with pytest.raises(ValueError, match="existing output differs"):
-        build_sensor_yolo_views(dataset, manifest, output)
+        _build_sensor_yolo_views(dataset, manifest, output)
 
 
 def test_staging_failure_preserves_owned_directory_and_reports_recovery(
