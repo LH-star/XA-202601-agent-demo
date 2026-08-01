@@ -77,8 +77,13 @@ def test_data_pipeline_readme_documents_sensor_view_handoff() -> None:
         "不复制图像或标签",
         "#17",
         "#18",
-        "same exact existing output is no-write success; divergent output rejected",
-        "views are local generated artifacts and not committed",
+        "完全一致",
+        "不写入",
+        "拒绝",
+        "本地产物",
+        "不提交",
+        "staging",
+        "保留",
     )
 
     missing = [term for term in required_terms if term not in readme]

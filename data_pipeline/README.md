@@ -115,11 +115,11 @@ python -m tools.prepare_yolo_dataset --source "D:\Documents\LH\PyTorch\plan\data
 python -m tools.build_sensor_yolo_views --input artifacts\yolo_dataset --manifest docs\base_split_manifest.csv --output artifacts\yolo_dataset\views
 ```
 
-生成的 views 是本地生成产物，不提交到仓库（views are local generated artifacts and not committed）。IR 训练入口为 `artifacts/yolo_dataset/views/ir/dataset.yaml`，其 train / val / test 计数固定为 `380 / 77 / 83`，交接给 #17；SAR 训练入口为 `artifacts/yolo_dataset/views/sar/dataset.yaml`，计数固定为 `160 / 27 / 23`，交接给 #18。每个视图目录都包含对应的 `train.txt`、`val.txt` 与 `test.txt`。
+生成的 views 是本地产物，不提交到仓库。IR 训练入口为 `artifacts/yolo_dataset/views/ir/dataset.yaml`，其 train / val / test 计数固定为 `380 / 77 / 83`，交接给 #17；SAR 训练入口为 `artifacts/yolo_dataset/views/sar/dataset.yaml`，计数固定为 `160 / 27 / 23`，交接给 #18。每个视图目录都包含对应的 `train.txt`、`val.txt` 与 `test.txt`。
 
 它与此前统一的 raw `dataset.yaml` 的区别只在于按传感器过滤 canonical 路径；classes 映射、图像、标签、冻结的 canonical split 与训练流程都不变。下游不得再过滤、复制或重新随机划分数据。
 
-重复运行行为：同一完整输出再次运行时不写入即可成功；输出不完整、被篡改或含额外成员时会拒绝且不覆盖。same exact existing output is no-write success; divergent output rejected。失败的 staging 会保留并报告，以便检查。staging 的威胁边界是正常调用者拥有私有随机 stage，生成期间同一用户不得进行并发修改。
+重复运行行为：完全一致的既有输出再次运行时不写入即可成功；输出不完整、被篡改或含额外成员时会拒绝且不覆盖。失败的 staging 会保留并报告，以便检查。staging 的威胁边界是正常调用者拥有私有随机 stage，生成期间同一用户不得进行并发修改。
 
 完整数据命令和候选增强见 [根 README](../README.md) 的文档导航与 `docs/data_engineering_handoff.md`。
 
