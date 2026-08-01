@@ -3,11 +3,18 @@
 from __future__ import annotations
 
 import csv
+import hashlib
+import os
 import re
+import shutil
+import stat
 import sys
+import tempfile
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
+
+import yaml
 
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -42,6 +49,13 @@ class CanonicalRecord:
     sensor_type: str
     image_sha256: str
     label_sha256: str
+
+
+@dataclass(frozen=True)
+class PlannedRecord:
+    record: CanonicalRecord
+    image_path: Path
+    label_path: Path
 
 
 def _is_plain_filename(filename: str) -> bool:
@@ -139,3 +153,238 @@ def _validate_fixed_counts(records: list[CanonicalRecord]) -> None:
             "fixed sensor counts mismatch: "
             f"expected {EXPECTED_SENSOR_COUNTS}, actual {actual_sensor_counts}"
         )
+
+
+def _is_reparse_point(status: os.stat_result) -> bool:
+    return bool(
+        getattr(status, "st_file_attributes", 0)
+        & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x0400)
+    )
+
+
+def _require_regular_file(path: Path, description: str) -> None:
+    """Require an ordinary file without following a final path link."""
+    try:
+        status = path.lstat()
+    except FileNotFoundError as exc:
+        raise ValueError(f"{description} is missing: {path}") from exc
+    except OSError as exc:
+        raise ValueError(f"cannot inspect {description}: {path}: {exc}") from exc
+    if stat.S_ISLNK(status.st_mode) or _is_reparse_point(status) or not stat.S_ISREG(status.st_mode):
+        raise ValueError(f"{description} must be an ordinary regular file: {path}")
+
+
+def _require_real_directory(path: Path, description: str) -> None:
+    try:
+        status = path.lstat()
+    except FileNotFoundError as exc:
+        raise ValueError(f"{description} is missing: {path}") from exc
+    except OSError as exc:
+        raise ValueError(f"cannot inspect {description}: {path}: {exc}") from exc
+    if stat.S_ISLNK(status.st_mode) or _is_reparse_point(status) or not stat.S_ISDIR(status.st_mode):
+        raise ValueError(f"{description} must be an ordinary directory: {path}")
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        while chunk := handle.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _require_within(path: Path, root: Path, description: str) -> None:
+    try:
+        path.relative_to(root)
+    except ValueError as exc:
+        raise ValueError(f"{description} escapes expected root: {path}") from exc
+
+
+def _plan_records(dataset_root: Path, records: list[CanonicalRecord]) -> list[PlannedRecord]:
+    images_root = dataset_root / "images"
+    labels_root = dataset_root / "labels"
+    _require_real_directory(images_root, "canonical images root")
+    _require_real_directory(labels_root, "canonical labels root")
+    resolved_dataset = dataset_root.resolve()
+    resolved_images = images_root.resolve()
+    resolved_labels = labels_root.resolve()
+    _require_within(resolved_images, resolved_dataset, "canonical images root")
+    _require_within(resolved_labels, resolved_dataset, "canonical labels root")
+
+    planned: list[PlannedRecord] = []
+    for record in records:
+        image_split_root = images_root / record.split
+        label_split_root = labels_root / record.split
+        _require_real_directory(image_split_root, f"canonical image split {record.split}")
+        _require_real_directory(label_split_root, f"canonical label split {record.split}")
+        resolved_image_split = image_split_root.resolve()
+        resolved_label_split = label_split_root.resolve()
+        _require_within(resolved_image_split, resolved_images, "canonical image split")
+        _require_within(resolved_label_split, resolved_labels, "canonical label split")
+
+        image_path = image_split_root / record.filename
+        label_path = label_split_root / f"{Path(record.filename).stem}.txt"
+        _require_regular_file(image_path, "canonical image")
+        _require_regular_file(label_path, "canonical label")
+        resolved_image = image_path.resolve()
+        resolved_label = label_path.resolve()
+        _require_within(resolved_image, resolved_image_split, "canonical image")
+        _require_within(resolved_image, resolved_images, "canonical image")
+        _require_within(resolved_label, resolved_label_split, "canonical label")
+        _require_within(resolved_label, resolved_labels, "canonical label")
+        if resolved_image.stem != resolved_label.stem:
+            raise ValueError(f"canonical image and label stems differ: {resolved_image}")
+        if _sha256(resolved_image) != record.image_sha256:
+            raise ValueError(f"canonical image hash mismatch: {resolved_image}")
+        if _sha256(resolved_label) != record.label_sha256:
+            raise ValueError(f"canonical label hash mismatch: {resolved_label}")
+        planned.append(PlannedRecord(record, resolved_image, resolved_label))
+
+    split_order = {split: index for index, split in enumerate(SPLITS)}
+    return sorted(planned, key=lambda item: (split_order[item.record.split], item.record.filename))
+
+
+class _NoDuplicateSafeLoader(yaml.SafeLoader):
+    """Safe YAML loader that retains the distinction between colliding keys."""
+
+
+def _construct_no_duplicate_mapping(
+    loader: _NoDuplicateSafeLoader, node: yaml.MappingNode, deep: bool = False
+) -> dict[object, object]:
+    mapping: dict[object, object] = {}
+    for key_node, value_node in node.value:
+        key = loader.construct_object(key_node, deep=deep)
+        try:
+            if key in mapping:
+                raise yaml.YAMLError(f"duplicate mapping key: {key!r}")
+            mapping[key] = loader.construct_object(value_node, deep=deep)
+        except TypeError as exc:
+            raise yaml.YAMLError(f"unhashable mapping key: {key!r}") from exc
+    return mapping
+
+
+_NoDuplicateSafeLoader.add_constructor(
+    yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _construct_no_duplicate_mapping
+)
+
+
+def _load_names(dataset_root: Path) -> dict[int, str]:
+    dataset_yaml = dataset_root / "dataset.yaml"
+    _require_regular_file(dataset_yaml, "canonical dataset.yaml")
+    try:
+        source = dataset_yaml.read_text(encoding="utf-8")
+        yaml.load(source, Loader=_NoDuplicateSafeLoader)
+        loaded = yaml.safe_load(source)
+    except (OSError, UnicodeError, yaml.YAMLError) as exc:
+        raise ValueError(f"invalid canonical dataset.yaml: {dataset_yaml}: {exc}") from exc
+    if not isinstance(loaded, dict):
+        raise ValueError(f"canonical dataset.yaml root must be a mapping: {dataset_yaml}")
+    raw_names = loaded.get("names")
+    if isinstance(raw_names, list):
+        entries = list(enumerate(raw_names))
+    elif isinstance(raw_names, dict):
+        entries = list(raw_names.items())
+    else:
+        raise ValueError(f"canonical dataset.yaml names must be a list or mapping: {dataset_yaml}")
+
+    names: dict[int, str] = {}
+    for raw_key, value in entries:
+        if isinstance(raw_key, bool) or not isinstance(raw_key, int):
+            raise ValueError(f"canonical dataset.yaml names key must be an integer: {raw_key!r}")
+        if raw_key in names:
+            raise ValueError(f"canonical dataset.yaml names keys collide: {raw_key}")
+        if not isinstance(value, str) or not value:
+            raise ValueError(f"canonical dataset.yaml names value must be a nonempty string: {raw_key}")
+        names[raw_key] = value
+    if not names or sorted(names) != list(range(len(names))):
+        raise ValueError("canonical dataset.yaml names keys must be nonempty and contiguous from zero")
+    return dict(sorted(names.items()))
+
+
+def _render_view_files(planned: list[PlannedRecord], names: dict[int, str]) -> dict[str, bytes]:
+    view_yaml = yaml.safe_dump(
+        {"train": "train.txt", "val": "val.txt", "test": "test.txt", "names": names},
+        allow_unicode=True,
+        sort_keys=False,
+    ).encode("utf-8")
+    rendered: dict[str, bytes] = {}
+    for sensor in SENSORS:
+        sensor_directory = sensor.lower()
+        rendered[f"{sensor_directory}/dataset.yaml"] = view_yaml
+        for split in SPLITS:
+            filenames = sorted(
+                item.record.filename
+                for item in planned
+                if item.record.sensor_type == sensor and item.record.split == split
+            )
+            lines = [f"./../../images/{split}/{filename}" for filename in filenames]
+            rendered[f"{sensor_directory}/{split}.txt"] = (
+                ("\n".join(lines) + "\n").encode("utf-8")
+            )
+    return rendered
+
+
+def _validated_rendered_path(member: str) -> PurePosixPath:
+    path = PurePosixPath(member)
+    if (
+        path.is_absolute()
+        or not path.parts
+        or any(part in {"", ".", ".."} for part in path.parts)
+        or "\\" in member
+    ):
+        raise ValueError(f"invalid rendered output member: {member!r}")
+    return path
+
+
+def _write_new_output(output: Path, rendered: dict[str, bytes]) -> None:
+    _require_real_directory(output.parent, "output parent")
+    if os.path.lexists(output):
+        raise FileExistsError(f"refusing to overwrite existing output: {output}")
+    stage = Path(tempfile.mkdtemp(prefix=f".{output.name}.staging-", dir=output.parent))
+    try:
+        _require_real_directory(stage, "output staging directory")
+        for member, content in rendered.items():
+            relative_path = _validated_rendered_path(member)
+            destination = stage.joinpath(*relative_path.parts)
+            _require_within(destination.resolve(), stage.resolve(), "rendered output")
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            _require_real_directory(destination.parent, "rendered output parent")
+            with destination.open("xb") as handle:
+                handle.write(content)
+
+        staged = {
+            path.relative_to(stage).as_posix(): path.read_bytes()
+            for path in stage.rglob("*")
+            if path.is_file()
+        }
+        if staged != rendered:
+            raise ValueError("staged output bytes do not match rendered output")
+        if os.path.lexists(output):
+            raise FileExistsError(f"refusing to overwrite existing output: {output}")
+        stage.replace(output)
+    finally:
+        if os.path.lexists(stage):
+            shutil.rmtree(stage)
+
+
+def build_sensor_yolo_views(
+    input_root: str | Path, manifest_path: str | Path, output_root: str | Path
+) -> dict[str, dict[str, int]]:
+    """Build portable pure-IR and pure-SAR YOLO view metadata from canonical inputs."""
+    input_path = Path(input_root)
+    _require_real_directory(input_path, "dataset root")
+    dataset_root = input_path.resolve()
+    output_path = Path(output_root).resolve()
+    output_parent = output_path.parent.resolve()
+    if output_parent != dataset_root:
+        raise ValueError("output must be a direct child of the canonical dataset root")
+    if output_path.name in {"", ".", "..", "images", "labels"}:
+        raise ValueError("output name is reserved or invalid")
+
+    records = _read_canonical_manifest(Path(manifest_path).resolve())
+    _validate_fixed_counts(records)
+    names = _load_names(dataset_root)
+    planned = _plan_records(dataset_root, records)
+    rendered = _render_view_files(planned, names)
+    _write_new_output(output_path, rendered)
+    return {sensor: dict(EXPECTED_SENSOR_COUNTS[sensor]) for sensor in SENSORS}
