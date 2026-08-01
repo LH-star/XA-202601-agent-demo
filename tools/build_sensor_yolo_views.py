@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import csv
+import ctypes
+import errno
 import hashlib
 import os
 import re
@@ -348,31 +350,100 @@ def _validated_rendered_path(member: str) -> PurePosixPath:
 
 def _validate_staged_output(stage: Path, rendered: dict[str, bytes]) -> None:
     """Require the private staging tree to contain exactly the rendered members."""
-    _require_real_directory(stage, "staged output tree")
+    actual_files = _read_output_files(stage, rendered, "staged output tree")
+    if actual_files != rendered:
+        raise ValueError("staged output tree bytes do not match rendered output")
+
+
+def _read_output_files(
+    output: Path, rendered: dict[str, bytes], description: str = "output tree"
+) -> dict[str, bytes]:
+    """Read an exact, link-free output tree without following descendant links."""
+    _require_real_directory(output, description)
     expected_files = set(rendered)
     expected_directories = {
         _validated_rendered_path(member).parent.as_posix() for member in rendered
     }
     actual_directories: set[str] = set()
     actual_files: dict[str, bytes] = {}
-    for path in stage.rglob("*"):
-        relative = path.relative_to(stage).as_posix()
+
+    def scan(directory: Path) -> None:
         try:
-            status = path.lstat()
+            members = list(os.scandir(directory))
         except OSError as exc:
-            raise ValueError(f"cannot inspect staged output tree member: {path}: {exc}") from exc
-        if stat.S_ISLNK(status.st_mode) or _is_reparse_point(status):
-            raise ValueError(f"staged output tree contains a link or reparse point: {path}")
-        if stat.S_ISDIR(status.st_mode):
-            actual_directories.add(relative)
-        elif stat.S_ISREG(status.st_mode):
-            actual_files[relative] = path.read_bytes()
-        else:
-            raise ValueError(f"staged output tree contains a non-regular member: {path}")
+            raise ValueError(f"cannot inspect {description}: {directory}: {exc}") from exc
+        for member in members:
+            path = Path(member.path)
+            relative = path.relative_to(output).as_posix()
+            try:
+                status = path.lstat()
+            except OSError as exc:
+                raise ValueError(f"cannot inspect {description} member: {path}: {exc}") from exc
+            if stat.S_ISLNK(status.st_mode) or _is_reparse_point(status):
+                raise ValueError(f"{description} contains a link or reparse point: {path}")
+            if stat.S_ISDIR(status.st_mode):
+                actual_directories.add(relative)
+                scan(path)
+            elif stat.S_ISREG(status.st_mode):
+                try:
+                    actual_files[relative] = path.read_bytes()
+                except OSError as exc:
+                    raise ValueError(f"cannot read {description} member: {path}: {exc}") from exc
+                try:
+                    final_status = path.lstat()
+                except OSError as exc:
+                    raise ValueError(f"cannot inspect {description} member: {path}: {exc}") from exc
+                if (
+                    stat.S_ISLNK(final_status.st_mode)
+                    or _is_reparse_point(final_status)
+                    or not stat.S_ISREG(final_status.st_mode)
+                    or (final_status.st_dev, final_status.st_ino)
+                    != (status.st_dev, status.st_ino)
+                ):
+                    raise ValueError(f"{description} member changed while being read: {path}")
+            else:
+                raise ValueError(f"{description} contains a non-regular member: {path}")
+
+    scan(output)
     if actual_directories != expected_directories or set(actual_files) != expected_files:
-        raise ValueError("staged output tree does not exactly match rendered members")
-    if actual_files != rendered:
-        raise ValueError("staged output tree bytes do not match rendered output")
+        raise ValueError(f"{description} does not exactly match rendered members")
+    return actual_files
+
+
+def _rename_staged_output(stage: Path, output: Path) -> None:
+    """Atomically publish a staging tree only when the destination is absent."""
+    if os.name == "nt":
+        os.rename(stage, output)
+        return
+    if sys.platform.startswith("linux"):
+        renameat2 = ctypes.CDLL(None, use_errno=True).renameat2
+        renameat2.argtypes = (
+            ctypes.c_int,
+            ctypes.c_char_p,
+            ctypes.c_int,
+            ctypes.c_char_p,
+            ctypes.c_uint,
+        )
+        renameat2.restype = ctypes.c_int
+        if renameat2(
+            -100, os.fsencode(stage), -100, os.fsencode(output), 1  # RENAME_NOREPLACE
+        ) == 0:
+            return
+        error = ctypes.get_errno()
+        if error == errno.EEXIST:
+            raise FileExistsError(f"refusing to overwrite existing output: {output}")
+        raise OSError(error, os.strerror(error), output)
+    if sys.platform == "darwin":
+        renamex_np = ctypes.CDLL(None, use_errno=True).renamex_np
+        renamex_np.argtypes = (ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint)
+        renamex_np.restype = ctypes.c_int
+        if renamex_np(os.fsencode(stage), os.fsencode(output), 0x00000004) == 0:  # RENAME_EXCL
+            return
+        error = ctypes.get_errno()
+        if error == errno.EEXIST:
+            raise FileExistsError(f"refusing to overwrite existing output: {output}")
+        raise OSError(error, os.strerror(error), output)
+    raise OSError(f"cannot safely publish output without replacing an existing path: {output}")
 
 
 def _write_new_output(output: Path, rendered: dict[str, bytes]) -> None:
@@ -394,10 +465,32 @@ def _write_new_output(output: Path, rendered: dict[str, bytes]) -> None:
         _validate_staged_output(stage, rendered)
         if os.path.lexists(output):
             raise FileExistsError(f"refusing to overwrite existing output: {output}")
-        stage.replace(output)
+        _rename_staged_output(stage, output)
     finally:
         if os.path.lexists(stage):
             shutil.rmtree(stage)
+
+
+def _publish_output(output: Path, rendered: dict[str, bytes]) -> None:
+    """Publish once, or confirm that an existing immutable publication matches."""
+    if os.path.lexists(output):
+        try:
+            actual = _read_output_files(output, rendered, "existing output")
+        except ValueError as exc:
+            raise ValueError(
+                f"existing output differs from canonical sensor view plan: {output}"
+            ) from exc
+        if actual == rendered:
+            return
+        raise ValueError(f"existing output differs from canonical sensor view plan: {output}")
+
+    _write_new_output(output, rendered)
+    try:
+        actual = _read_output_files(output, rendered, "published output")
+    except ValueError as exc:
+        raise OSError(f"published output verification failed: {output}") from exc
+    if actual != rendered:
+        raise OSError(f"published output verification failed: {output}")
 
 
 def build_sensor_yolo_views(
@@ -407,7 +500,7 @@ def build_sensor_yolo_views(
     input_path = Path(input_root)
     _require_real_directory(input_path, "dataset root")
     dataset_root = input_path.resolve()
-    output_path = Path(output_root).resolve()
+    output_path = Path(output_root)
     output_parent = output_path.parent.resolve()
     if output_parent != dataset_root:
         raise ValueError("output must be a direct child of the canonical dataset root")
@@ -419,5 +512,5 @@ def build_sensor_yolo_views(
     names = _load_names(dataset_root)
     planned = _plan_records(dataset_root, records)
     rendered = _render_view_files(planned, names)
-    _write_new_output(output_path, rendered)
+    _publish_output(output_path, rendered)
     return {sensor: dict(EXPECTED_SENSOR_COUNTS[sensor]) for sensor in SENSORS}
