@@ -14,7 +14,7 @@
 
 ## 当前状态
 
-`complete`（正式数据工程 v1）：最初的 MVP 已通过审计、测试和下游交接升级为正式基础。750 样本 manifest、固定 train/val/test、YOLO 导出、raw/denoise 等候选处理与 Dataset 已可用。当前新增工作已拆成两个独立 Issue：[#16](https://github.com/LH-star/XA-202601-agent-demo/issues/16) 生成 canonical IR/SAR sensor views，优先解除检测训练入口阻塞；[#33](https://github.com/LH-star/XA-202601-agent-demo/issues/33) 维护增强候选和排除清单，当前暂缓且不阻塞 raw baseline。
+`complete`（正式数据工程 v1）：最初的 MVP 已通过审计、测试和下游交接升级为正式基础。750 样本 manifest、固定 train/val/test、YOLO 导出、raw/denoise 等候选处理与 Dataset 已可用。#16 的 canonical IR/SAR sensor views 实现已在本分支完成，入口现可供本地生成；[#17](https://github.com/LH-star/XA-202601-agent-demo/issues/17) 使用 IR 视图，[#18](https://github.com/LH-star/XA-202601-agent-demo/issues/18) 使用 SAR 视图。[#33](https://github.com/LH-star/XA-202601-agent-demo/issues/33) 仍是独立且暂缓的增强候选与排除清单工作，不阻塞 raw baseline。
 
 ### 当前代码与实际作用
 
@@ -22,6 +22,7 @@
 - `augmentation_ir.py`、`augmentation_sar.py`：分别保存 IR/SAR 的候选处理参数，不负责修改原始数据。
 - `tools/audit_dataset.py`：审计坏图、标签、类别、bbox、尺寸和 SHA256。
 - `tools/bootstrap_local_data.py`：普通成员唯一的正式数据初始化入口；校验 canonical split 与逐样本哈希并生成本机 artifacts。
+- `tools/build_sensor_yolo_views.py`：由冻结的 `base_split_v1` 生成可移植的 sensor-only YAML/TXT；只过滤 canonical 路径，不复制图像或标签。
 - `tools/prepare_yolo_dataset.py`：按固定 seed 和 group-span 生成可复现 YOLO 划分。
 - `tools/make_processed_yolo_dataset.py`：实际生成候选处理数据集，只处理图像并保留标签与 split。
 - `tools/build_scene_manifest.py`、`tools/build_incremental_manifest.py`：生成下游场景识别和增量学习清单。
@@ -66,7 +67,7 @@
 
 ### 负责人接下来要完成的事项
 
-- 先完成 #16 的 IR/SAR sensor-only YAML/TXT 生成工具和固定计数测试，不手工复制数据。
+- #16 的 IR/SAR sensor-only YAML/TXT 入口已在本分支可用；#17 仅接收 IR 视图，#18 仅接收 SAR 视图，不手工复制数据。
 - #33 当前暂缓；重开后再生成三档 denoise 与 SAR-only denoise 候选，候选处理不反向阻塞 #17/#18 的 raw baseline。
 - 保持原始数据、classes 和已冻结 split 不变，新增处理版本必须保留参数报告和 manifest。
 - 配合同学 3/4/5 核对真实训练入口，发现字段缺口时先走契约/manifest 评审。
@@ -106,12 +107,26 @@ python -m tools.bootstrap_local_data --source "D:\path\to\datasets_r1_base_train
 python -m tools.prepare_yolo_dataset --source "D:\Documents\LH\PyTorch\plan\datasets_r1_base_train\datasets_r1_base_train" --output artifacts\yolo_dataset --seed 20260705 --group-span 10
 ```
 
+### 生成 IR/SAR 检测训练视图
+
+先运行 `bootstrap_local_data`，再从仓库根目录执行：
+
+```powershell
+python -m tools.build_sensor_yolo_views --input artifacts\yolo_dataset --manifest docs\base_split_manifest.csv --output artifacts\yolo_dataset\views
+```
+
+生成的 views 是本地生成产物，不提交到仓库（views are local generated artifacts and not committed）。IR 训练入口为 `artifacts/yolo_dataset/views/ir/dataset.yaml`，其 train / val / test 计数固定为 `380 / 77 / 83`，交接给 #17；SAR 训练入口为 `artifacts/yolo_dataset/views/sar/dataset.yaml`，计数固定为 `160 / 27 / 23`，交接给 #18。每个视图目录都包含对应的 `train.txt`、`val.txt` 与 `test.txt`。
+
+它与此前统一的 raw `dataset.yaml` 的区别只在于按传感器过滤 canonical 路径；classes 映射、图像、标签、冻结的 canonical split 与训练流程都不变。下游不得再过滤、复制或重新随机划分数据。
+
+重复运行行为：同一完整输出再次运行时不写入即可成功；输出不完整、被篡改或含额外成员时会拒绝且不覆盖。same exact existing output is no-write success; divergent output rejected。失败的 staging 会保留并报告，以便检查。staging 的威胁边界是正常调用者拥有私有随机 stage，生成期间同一用户不得进行并发修改。
+
 完整数据命令和候选增强见 [根 README](../README.md) 的文档导航与 `docs/data_engineering_handoff.md`。
 
 ## 测试
 
 ```powershell
-python -m pytest -q tests/test_dataset_audit.py tests/test_dataset_split.py tests/test_data_engineering_manifests.py tests/test_data_bootstrap.py
+python -m pytest -q tests/test_dataset_audit.py tests/test_dataset_split.py tests/test_data_engineering_manifests.py tests/test_data_bootstrap.py tests/test_sensor_yolo_views.py
 ```
 
 ## 禁止事项

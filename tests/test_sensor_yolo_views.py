@@ -65,6 +65,26 @@ def _sha256_bytes(content: bytes) -> str:
     return hashlib.sha256(content).hexdigest()
 
 
+def test_data_pipeline_readme_documents_sensor_view_handoff() -> None:
+    readme = (ROOT / "data_pipeline" / "README.md").read_text(encoding="utf-8")
+
+    required_terms = (
+        "python -m tools.build_sensor_yolo_views",
+        "artifacts/yolo_dataset/views/ir/dataset.yaml",
+        "artifacts/yolo_dataset/views/sar/dataset.yaml",
+        "380 / 77 / 83",
+        "160 / 27 / 23",
+        "不复制图像或标签",
+        "#17",
+        "#18",
+        "same exact existing output is no-write success; divergent output rejected",
+        "views are local generated artifacts and not committed",
+    )
+
+    missing = [term for term in required_terms if term not in readme]
+    assert not missing, f"README is missing sensor-view handoff terms: {missing}"
+
+
 @pytest.mark.parametrize(
     "command",
     [
