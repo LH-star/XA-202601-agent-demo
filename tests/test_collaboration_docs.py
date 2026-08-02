@@ -563,7 +563,8 @@ def test_backlog_lists_all_published_issues_and_synced_handoff_rules():
         "不阻塞 raw 检测 baseline",
         "不新增天气、雾、雨、遮挡或干扰监督标签",
         "截图、工作日志、官方示例图或官方原始预训练权重",
-        "开放，优先实施",
+        "已由 PR #39 合入",
+        "#17/#18 已解除数据依赖阻塞",
         "暂缓不等于完成",
         "不记录 PR 复审进度",
     ]
@@ -581,7 +582,7 @@ def test_backlog_splits_sensor_views_from_augmentation_and_keeps_contracts_v1():
     required_terms = [
         "W2-S2-02",
         "构建 canonical IR/SAR YOLO 训练视图",
-        "只负责解除 #17/#18 的数据入口阻塞",
+        "#17/#18 的数据入口阻塞已经解除",
         "W3-S2-01",
         "生成分模态增强候选并维护排除清单",
         "不阻塞 raw 检测 baseline",

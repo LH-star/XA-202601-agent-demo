@@ -19,7 +19,7 @@
 
 | 当前任务 | 为什么不是 W1 |
 | --- | --- |
-| 同学 2：`W2-S2-02`、`W3-S2-01` | `W1-S2-01` 数据审计、`W2-S2-01` canonical split 与本地 bootstrap 已完成；`W2-S2-02` 先生成 sensor views 解除检测阻塞，`W3-S2-01` 再独立维护增强候选 |
+| 同学 2：`W2-S2-02`、`W3-S2-01` | `W1-S2-01` 数据审计、`W2-S2-01` canonical split 与本地 bootstrap 已完成；`W2-S2-02` sensor views 已由 PR #39 合入，`W3-S2-01` 后续独立维护增强候选 |
 | 同学 4：`W2-S4-01/02` | `W1-S4-01` YOLO 最小训练与推理链路已完成，当前进入第二阶段 IR/SAR 独立基线 |
 | 同学 3、5、6 的 W1 任务 | 对应第一阶段接口或交付规范仍需正式验收，因此继续使用 W1 编号 |
 
@@ -52,7 +52,7 @@ classes: soldier / small_aircraft / warship / tank
 
 | 截止窗口 | 必须完成 | 失守影响 |
 | --- | --- | --- |
-| 7 月 31 日–8 月 7 日 | #16 sensor views；#21 场景模型 smoke；#17/#18 配置与训练入口；#23 ORT 工具骨架 | 检测和部署关键路径继续阻塞 |
+| 7 月 31 日–8 月 7 日 | #16 sensor views 已完成；继续完成 #21 场景模型 smoke、#17/#18 正式训练入口和 #23 ORT 工具骨架 | 场景、检测和部署关键路径继续延期 |
 | 8 月 8 日–8 月 16 日 | 场景、IR/SAR 检测正式权重与 ONNX；决策策略动作空间和离线收益生成 | 无法形成三个不同功能模型 |
 | 增量数据到达后 7 天内 | 数据审计、class map、incremental stage、无旧基础样本类别增量 baseline | 无法形成首轮 New-mAP/KRR |
 | 增量数据到达后 14 天内 | 多轮增量、KD/LwF 消融、更新时间和收敛记录 | 增量 20 分与效率 10 分风险高 |
@@ -73,15 +73,17 @@ classes: soldier / small_aircraft / warship / tank
 | [#14](https://github.com/LH-star/XA-202601-agent-demo/issues/14) | `W1-S5-01` | 同学 5 | 冻结 base/incremental 数据协议 | 已完成；正式算法见 #22 | `feat/incremental-data-protocol` |
 | [#15](https://github.com/LH-star/XA-202601-agent-demo/issues/15) | `W1-S6-01` | 同学 6 | ONNX 模型交付规范 | 已完成；可执行工具见 #23 | `feat/deployment-onnx-spec` |
 | [#34](https://github.com/LH-star/XA-202601-agent-demo/issues/34) | `W2-S1-02` | 同学 1 | 对齐比赛评分契约与三模型验收 | 契约门禁已完成，待 PR 合并 | `codex/competition-contract-alignment` |
-| [#16](https://github.com/LH-star/XA-202601-agent-demo/issues/16) | `W2-S2-02` | 同学 2 | canonical IR/SAR YOLO sensor views | 开放，优先解除 #17/#18 数据入口阻塞 | `feat/data-sensor-views` |
-| [#17](https://github.com/LH-star/XA-202601-agent-demo/issues/17) | `W2-S4-01` | 同学 4 | 训练 `det_ir` baseline | 依赖 #16，当前阻塞 | `feat/detection-ir-baseline` |
-| [#18](https://github.com/LH-star/XA-202601-agent-demo/issues/18) | `W2-S4-02` | 同学 4 | 训练 `det_sar` baseline | 依赖 #16，当前阻塞 | `feat/detection-sar-baseline` |
+| [#16](https://github.com/LH-star/XA-202601-agent-demo/issues/16) | `W2-S2-02` | 同学 2 | canonical IR/SAR YOLO sensor views | 已完成；PR #39 已合入 `develop` | `feat/data-sensor-views` |
+| [#17](https://github.com/LH-star/XA-202601-agent-demo/issues/17) | `W2-S4-01` | 同学 4 | 训练 `det_ir` baseline | #16 依赖已满足，可正式实施 | `feat/detection-ir-baseline` |
+| [#18](https://github.com/LH-star/XA-202601-agent-demo/issues/18) | `W2-S4-02` | 同学 4 | 训练 `det_sar` baseline | #16 依赖已满足，可正式实施 | `feat/detection-sar-baseline` |
 | [#21](https://github.com/LH-star/XA-202601-agent-demo/issues/21) | `W2-S3-01` | 同学 3 | 四场景像素分类模型 | 已重开，可按固定 test 开始正式实现 | `feat/scene-classifier-v1` |
 | [#22](https://github.com/LH-star/XA-202601-agent-demo/issues/22) | `W2-S5-01` | 同学 5 | 无旧基础样本类别增量 baseline | 重开，先开发通用算法；正式指标等待 8 月数据 | `feat/incremental-no-old-data-v1` |
 | [#23](https://github.com/LH-star/XA-202601-agent-demo/issues/23) | `W2-S6-01` | 同学 6 | ONNX 检查与 CPU 推理验证 | 重开，先用 toy/正式 ONNX 并行开发 | `feat/deployment-onnx-check` |
 | [#33](https://github.com/LH-star/XA-202601-agent-demo/issues/33) | `W3-S2-01` | 同学 2 | 分模态增强候选与排除清单 | 暂缓，GitHub Issue 已关闭，不阻塞 raw baseline | `feat/data-independent-augmentation` |
 
 同学 1 当前负责 Issue 分配、Contract 答疑、PR 审核和公共基线维护；`W3-S1-01` 等场景、决策、检测三个不同功能的正式模型入口具备后再发布。
+
+#17/#18 已解除数据依赖阻塞。两项任务必须从 PR #39 提供的 canonical sensor views 生成工具取得本地训练入口，不得自行过滤数据或重新划分。
 
 ### 后续 Issue 发布门禁
 
@@ -173,7 +175,7 @@ classes: soldier / small_aircraft / warship / tank
 
 ### [#16 W2-S2-02：构建 canonical IR/SAR YOLO 训练视图](https://github.com/LH-star/XA-202601-agent-demo/issues/16)
 
-- **排期决定：**开放并优先实施；只负责解除 #17/#18 的数据入口阻塞。
+- **完成状态：**已由 PR #39 合入 `develop`；固定 sensor views 工具和测试已完成，#17/#18 的数据入口阻塞已经解除。
 - **负责人：**同学 2；难度中；预计 1–2 个工作日。
 - **依赖：**`artifacts/yolo_dataset`、`docs/base_split_manifest.csv`、`base_split_v1`。
 - **代码落点：**`tools/build_sensor_yolo_views.py`、`tests/test_sensor_yolo_views.py` 和 `data_pipeline/README.md`。
@@ -196,9 +198,9 @@ classes: soldier / small_aircraft / warship / tank
 
 ### [#17 W2-S4-01：训练并交付 IR 检测基线 det_ir](https://github.com/LH-star/XA-202601-agent-demo/issues/17)
 
-- **启动条件：**依赖 #16 的 IR view；视图未验收前不得正式训练。
+- **启动条件：**已满足。先同步包含 PR #39 的最新 `develop`，再在本地生成 IR view 后正式训练。
 - **负责人：**同学 4；难度高；数据入口就绪后预计 3–4 个工作日。
-- **依赖：**#16 的 `artifacts/yolo_dataset/views/ir/dataset.yaml`；缺失时标记 `blocked by #16`，不得自行重分。
+- **依赖：**#16 的 `artifacts/yolo_dataset/views/ir/dataset.yaml`；历史 `blocked by #16` 状态已解除，本地入口缺失时必须运行官方生成工具，不得自行重分。
 - **固定数据：**IR train/val/test=380/77/83，三个 split 中 SAR=0，raw 为主基准。
 - **已有基础：**`detection/yolo_backend.py`、`detection/postprocess.py`、`pipeline/factory.py` 和 registry loader。
 - **代码落点：**`detection/configs/det_ir_v1.yaml`、训练/评估入口或完整 CLI 配置、正式 adapter 测试、`docs/metrics/det_ir_v1.json`、README。
@@ -209,9 +211,9 @@ classes: soldier / small_aircraft / warship / tank
 
 ### [#18 W2-S4-02：训练并交付 SAR 检测基线 det_sar](https://github.com/LH-star/XA-202601-agent-demo/issues/18)
 
-- **启动条件：**依赖 #16 的 SAR view；视图未验收前不得正式训练。
+- **启动条件：**已满足。先同步包含 PR #39 的最新 `develop`，再在本地生成 SAR view 后正式训练。
 - **负责人：**同学 4；难度高；数据入口就绪后预计 3–4 个工作日。
-- **依赖：**#16 的 `artifacts/yolo_dataset/views/sar/dataset.yaml`；缺失时标记 `blocked by #16`。
+- **依赖：**#16 的 `artifacts/yolo_dataset/views/sar/dataset.yaml`；历史 `blocked by #16` 状态已解除，本地入口缺失时必须运行官方生成工具。
 - **固定数据：**SAR train/val/test=160/27/23，三个 split 中 IR=0，先完成 raw 主基准。
 - **代码落点：**`detection/configs/det_sar_v1.yaml`、训练/评估入口或完整 CLI 配置、正式 adapter 测试、`docs/metrics/det_sar_v1.json`、README。
 - **必须交付：**固定 SAR test=23 指标；权重共享位置、model/version、SHA256；runtime `detector_id=det_sar`；原图坐标；Pipeline 注入；PT→ONNX 交付信息。
@@ -450,7 +452,7 @@ Detector.detect(item: ImageInput, request: DetectionRequest) -> DetectionResult
 
 **导出责任：**同学 4 负责把自己的 PyTorch 权重按固定预处理和后处理导出为 ONNX，并交付导出命令、opset、输入输出名、shape、dtype、固定参考输入和 PT 参考输出；同学 6 负责 ONNX Runtime 与 PT/ONNX 一致性验证、ATC 转换、OM、ACL 和 310B benchmark。模型结构、导出或一致性结果存在问题时，由模型负责人根据同学 6 的检查报告修正。
 
-**当前任务与依赖：**先等待 #16 生成统一 sensor views：IR 使用 `artifacts/yolo_dataset/views/ir/dataset.yaml`，数量为 380/77/83 且 SAR=0；SAR 使用 `artifacts/yolo_dataset/views/sar/dataset.yaml`，数量为 160/27/23 且 IR=0。视图缺失时标记 `blocked by #16`，不得自行筛选、复制或重新随机划分。随后完成 `W2-S4-01`、`W2-S4-02` 的独立 IR/SAR baseline，再完成 `W3-S4-01` PT/ONNX/OM 后处理与原图坐标一致性。只有模型配置声明 `postprocess.nms=host` 时才在模型外执行 NMS，避免重复后处理。所有对比使用同一 canonical split；raw 为主基准，#33 的 denoise 只作为候选，不默认替换 raw，也不阻塞 raw baseline。
+**当前任务与依赖：**#16 已完成统一 sensor views：IR 使用 `artifacts/yolo_dataset/views/ir/dataset.yaml`，数量为 380/77/83 且 SAR=0；SAR 使用 `artifacts/yolo_dataset/views/sar/dataset.yaml`，数量为 160/27/23 且 IR=0。#17/#18 现可完成 `W2-S4-01`、`W2-S4-02` 的独立 IR/SAR baseline；成员本地视图缺失时必须运行官方生成工具，不得自行筛选、复制或重新随机划分。随后再完成 `W3-S4-01` PT/ONNX/OM 后处理与原图坐标一致性。只有模型配置声明 `postprocess.nms=host` 时才在模型外执行 NMS，避免重复后处理。所有对比使用同一 canonical split；raw 为主基准，#33 的 denoise 只作为候选，不默认替换 raw，也不阻塞 raw baseline。
 
 **验收命令：**
 
@@ -561,10 +563,10 @@ docs/onnx-export-spec
 | `W2-S1-01` | 同学 1 | CPU V1 reference Pipeline 已完成 | W1-S1-01、各模块 reference | Pipeline Controller、trace_id、结构化结果 | 单图输出标准 V1 JSON，reference 不代表正式模型指标 | 已完成 |
 | `W2-S1-02` | 同学 1 | 对齐比赛评分契约与三模型验收 | 比赛方案、Contracts v1 | KRR 修复、场景描述方案、三模型门禁和待确认清单 | KRR>1 合法、零分母失败、契约/Schema/测试一致 | 契约门禁已完成；待 PR 合并 |
 | `W2-S2-01` | 同学 2 | 冻结防泄漏 canonical split 和本地 bootstrap | W1-S2-01 | `base_split_v1`、相对路径 manifest、dataset.yaml、SHA256 | 任意成员本地生成 train/val/test=540/104/106，group 无交叉 | 已完成 |
-| `W2-S2-02` | 同学 2 | 构建 canonical IR/SAR YOLO 训练视图 | W2-S2-01 | sensor-only YAML/TXT 生成工具与测试 | IR=380/77/83、SAR=160/27/23，重复运行一致 | 开放，优先实施 |
+| `W2-S2-02` | 同学 2 | 构建 canonical IR/SAR YOLO 训练视图 | W2-S2-01 | sensor-only YAML/TXT 生成工具与测试 | IR=380/77/83、SAR=160/27/23，重复运行一致 | 已完成，PR #39 |
 | `W2-S3-01` | 同学 3 | 训练四类场景分类 baseline | W1-S3-01、W2-S2-01 | 模型、config、混淆矩阵、Macro-F1 | 独立 test split 评估，按 sensor×scene 报告 | 已重开 |
-| `W2-S4-01` | 同学 4 | 训练 `det_ir` baseline | W2-S2-01、#16 IR view | det_ir 权重、config、IR mAP 表 | IR test=83 指标和复现命令完整 | 依赖阻塞 |
-| `W2-S4-02` | 同学 4 | 训练 `det_sar` baseline | W2-S2-01、#16 SAR view | det_sar 权重、config、SAR mAP 表 | SAR test=23 指标和复现命令完整 | 依赖阻塞 |
+| `W2-S4-01` | 同学 4 | 训练 `det_ir` baseline | W2-S2-01、#16 IR view | det_ir 权重、config、IR mAP 表 | IR test=83 指标和复现命令完整 | 可实施 |
+| `W2-S4-02` | 同学 4 | 训练 `det_sar` baseline | W2-S2-01、#16 SAR view | det_sar 权重、config、SAR mAP 表 | SAR test=23 指标和复现命令完整 | 可实施 |
 | `W2-S5-01` | 同学 5 | 无旧基础样本类别增量 baseline | W1-S5-01、W2-S1-02、基础检测器 | 输出头扩展、KD/LwF、训练入口、版本记录 | 不读取 base 图像/标签；输出 old mAP50 before/after、KRR、New-mAP50 | 已重开，正式指标待数据 |
 | `W2-S6-01` | 同学 6 | ONNX 检查脚本 | W1-S6-01；toy 或正式 ONNX | `deployment/check_onnx.py` | ONNX 可加载、schema/推理/错误报告可验收 | 已重开 |
 
