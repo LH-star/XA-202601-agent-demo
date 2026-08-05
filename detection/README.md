@@ -28,7 +28,15 @@ python -m pip install -r detection/requirements.txt
 
 ## 当前状态
 
-`partial`：参考检测器、YOLO adapter、后处理和 V1 Router 接口已完成；独立正式 IR/SAR 检测器和完整评估交付待完成。
+`det_ir` 正式模型已交付：
+- 数据版本：`base_split_v1`，IR-only 视图（train/val/test = 380/77/83）
+- 固定 IR test 指标：mAP50=0.89，Precision=0.936，Recall=0.87
+- 权重 SHA256：`9fea69e277c71e8261e5697f1243db177f108844c9290fee04c5713212ed896`
+- 配置文件：`detection/configs/det_ir_v1.yaml`
+- ONNX 已导出（opset=20），供同学6部署
+- 适配器测试与 Pipeline 注入测试已通过
+
+
 
 ### 当前代码与实际作用
 
