@@ -1,6 +1,6 @@
 # XA-202601 团队协作与 PR 流程
 
-本文件是仓库唯一的 Git、分支、Pull Request（PR）、冲突与发布操作规范。模块输入输出与 Protocol 只在 [module_contracts.md](module_contracts.md) 定义；任务排期只在 [issue_backlog.md](issue_backlog.md) 维护。
+本文件是仓库唯一的 Git、分支、Pull Request（PR）、冲突与发布操作规范。模块输入输出与 Protocol 只在 [module_contracts.md](module_contracts.md) 定义；任务编号、依赖和验收口径在 [issue_backlog.md](issue_backlog.md) 维护，实时负责人、进度、阻塞和关闭状态在 [GitHub Issues](https://github.com/LH-star/XA-202601-agent-demo/issues) 维护。
 
 ## 分支职责
 
@@ -50,6 +50,12 @@ git switch -c feat/<module>-<task>
 
 开发时只修改自己负责的目录、关联测试和必要 README。跨模块的公共类型必须直接导入 Contracts v1，禁止复制 dataclass 或自行构造同名 JSON 映射。数据、split、标签、原始样本与大模型权重不属于普通模块 PR 的修改范围。
 
+### 阻塞状态
+
+依赖尚未满足的任务必须在 GitHub Issue 添加 `blocked` 标签，并在评论中写清上游 Issue、缺少的产物和解除条件。`blocked` 只表示依赖未满足，不表示任务失败，也不能用来提前关闭任务；依赖满足后由负责人移除标签并记录开始执行的 commit。
+
+当前 #17/#18 依赖 #16 的 canonical IR/SAR sensor views。在 #16 合并并验证数量、split 与 image-label 对应关系前，#17/#18 保持 `blocked`；可以准备配置和适配器测试，但不得自行筛选数据、重新划分或登记正式训练指标。
+
 ## 本地验证与提交
 
 ```powershell
@@ -74,7 +80,7 @@ git push -u origin feat/<module>-<task>
 
 ## PR 与验收
 
-在 GitHub 创建 PR 时，选择“自己的 `feat/*` / `fix/*` / `docs/*` 分支 -> `develop`”。使用仓库的 PR 模板，说明负责模块、输入输出、Protocol、运行命令、测试结果和 Contracts 影响。
+在 GitHub 创建 PR 时，选择“自己的 `feat/*` / `fix/*` / `docs/*` 分支 -> `develop`”。使用仓库的 PR 模板，说明负责模块、输入输出、Protocol、运行命令、测试结果和 Contracts 影响。PR 正文必须写 `Closes #<Issue 编号>`；合并后由 GitHub 自动关闭对应任务，未关联 Issue 的普通功能 PR 不进入合并队列。
 
 评审清单：
 

@@ -34,6 +34,14 @@
 - `IncrementalSelector.select(item, detections) -> IncrementalSelectionResult`
 - `IncrementalEvaluator.evaluate(base_model_version, candidate_model_version, stage) -> IncrementalEvaluationResult`
 
+比赛评分新增稳定函数 `calculate_krr(old_map_before, old_map_after)`。它按 mAP50 计算
+`old_map_after / old_map_before`，因此 KRR 可以大于 1；当
+`old_map_before == 0` 时抛出 `ContractError`，不得输出 NaN 或 Infinity。
+
+新增的 `SceneDescriptionResult` 是独立、可序列化的审计结果，不改变现有
+`PipelineResult` 字段。它完整记录结构化场景、质量分数、来源模型版本和
+`weather=unknown`；当前没有天气监督标签，任何生产者都不得把图像质量或场景类别猜成天气真值。
+
 兼容级别是：**签名兼容、行为约束变严格**。方法名和结果字段继续兼容；
 但过去可能被默默接受的非法输入，现在会在 Contract 构造或边界校验时抛出
 `ContractError`。迁移时不要捕获后继续伪造成功结果，应修正生产者输出，或按 Pipeline

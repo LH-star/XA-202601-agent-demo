@@ -16,7 +16,9 @@
 
 ## 当前状态
 
-`reference`：`BasicQualityEstimator` 和 `RuleBasedPlanner` 已按 v1 接口接入；正式学习式质量/决策模型与策略消融尚待实现。
+- QualityEstimator: baseline 已完成，可计算模糊度、对比度、亮度、噪声等基本指标。
+- DecisionEngine: baseline 已完成，基于规则决策（参考 rule_based.py）。
+- 错误路径测试: 已通过 tests/test_quality_baseline.py 覆盖空图、单像素等边界情况。
 
 ### 当前代码与实际作用
 
@@ -24,7 +26,7 @@
 - `rule_based.py` 中的 `RuleBasedPlanner` 接收 v1 `SceneResult` 和 `QualityResult`，生成 v1 `StrategyResult`。
 - 请求/实际检测器与 Router fallback 由 V1 Pipeline 记录；这些规则均不是正式 Decision Model。
 
-当前结论：质量统计和规则决策已接入 V1 Pipeline，正式学习式质量/决策模型尚未实现。
+当前结论：质量统计和规则决策已接入 V1 Pipeline，正式轻量决策策略模型尚未实现。比赛要求至少三个不同功能模型，`RuleBasedPlanner` 只作为 reference、消融对照和 fallback，不能单独作为正式任务决策模型验收。
 
 正式实现分别实现 `common.interfaces.QualityEstimator` 与 `DecisionEngine`，输出 `QualityResult` 和 `StrategyResult`。DecisionEngine 只选择稳定的 `detector_id`，不加载检测权重；注册与资源规则见 [正式模型接入指南](../docs/model_integration_guide.md)。
 
@@ -40,9 +42,10 @@
 ### 负责人接下来要完成的事项
 
 - 实现 v1 `QualityEstimator.assess(ImageInput, trace_id)`，质量分数只表示图像属性，不作为天气监督标签。
-- 实现 v1 `DecisionEngine.plan(SceneResult, QualityResult)` 并输出 `StrategyResult`。
+- 使用 train/val 上固定候选策略的检测收益生成策略监督，训练轻量决策树或小型 MLP，实现 v1 `DecisionEngine.plan(SceneResult, QualityResult)` 并输出 `StrategyResult`。
+- 导出决策模型 ONNX 并交给同学 6；规则策略继续承担 unknown 和 backend 不可用时的 fallback。
 - 只请求 `detector_id` 和检测参数，不在决策模块中加载检测器或执行 NMS。
-- 完成固定策略与决策策略的同数据、同权重消融实验，并记录 fallback 规则。
+- 完成固定策略与决策模型的同数据、同权重消融实验；test 只用于最终评估，不用于生成策略标签或选择动作。
 
 ## 输入类型（v1）
 

@@ -14,6 +14,16 @@
 
 `detection/`；训练数据由 `artifacts/yolo_dataset/` 提供，策略和路由由 Pipeline/Decision 协作。
 
+## 安装依赖
+
+在仓库根目录激活虚拟环境后执行：
+
+```powershell
+python -m pip install -r detection/requirements.txt
+```
+
+该入口先安装公共依赖，再安装检测训练和适配所需的 PyTorch、Ultralytics 与无界面 OpenCV。PyTorch 的 CPU/CUDA/Ascend 构建必须与实际机器匹配；正式训练 PR 还要记录 Python、PyTorch、Ultralytics 和加速环境的精确版本。
+
 任务领取、接口交付和验收命令统一见 [同学 4：目标检测交付卡](../docs/issue_backlog.md#同学-4目标检测交付卡)。任务状态只在 backlog 更新，本 README 只说明模块边界和使用方式。
 
 ## 当前状态
@@ -73,6 +83,7 @@ registry 条目必须提供 `version` 和 `reproduce_command`；正式资源还�
 ### 负责人接下来要完成的事项
 
 - 使用冻结 split 分别训练并评估 `det_ir`、`det_sar`，保存 config、seed、数据版本和 IR/SAR 独立指标。
+- 比赛检测计分使用 `mAP50`；同时记录 `mAP50-95` 作为辅助诊断，但不得用它替代比赛分档口径。
 - 保持 v1 `Detector.detect(ImageInput, DetectionRequest)`，不能恢复为接收完整 `StrategyResult`。
 - 与同学 1 对齐 `DetectorRouter.resolve(detector_id)` 和 fallback 记录责任。
 - 确保 boxes、scores、labels 等长，输出恢复到原图 `xyxy_pixels`，公共结果中不泄露 YOLO/torch 原生对象。
@@ -121,6 +132,12 @@ class EmptyDetector:
 # 使用固定 split 训练 raw 基准；权重和 runs 不提交 Git。
 yolo detect train data=artifacts/yolo_dataset/dataset.yaml model=yolov8n.pt imgsz=640 epochs=10 batch=4 workers=0 name=baseline_raw_10epoch
 ```
+
+## 模型预处理交接规范
+
+完整字段见 [正式模型接入指南](../docs/model_integration_guide.md#模型预处理交接规范)，唯一字段模板以 [ONNX 模型交付规范](../deployment/export_onnx_spec.md) 的 `input / preprocess / postprocess` 为准。同学 4 必须在 `det_ir_v1.yaml`、`det_sar_v1.yaml` 中记录实际的 `resize`、颜色空间、灰度转三通道规则、插值、padding、normalize、mean/std、dtype、layout、NMS 位置和坐标恢复方式，不得另建同义字段。
+
+当前 `YoloDetector` 把 `item.image` 交给 Ultralytics，因此不能仅根据常见 YOLO 经验填写 ONNX/昇腾预处理。正式权重确定后，应使用同一组固定 test 图片记录 PyTorch 实际输入行为，并让 ONNX Runtime 和 Ascend 前处理复现；最终 `DetectionResult.boxes` 始终恢复为原图 `xyxy_pixels`。
 
 ## 测试
 

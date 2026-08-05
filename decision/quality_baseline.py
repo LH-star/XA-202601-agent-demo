@@ -5,6 +5,7 @@ from __future__ import annotations
 import numpy as np
 
 from common.contracts import ImageInput, QualityLevel, QualityResult
+from common.errors import ContractError
 
 
 class BasicQualityEstimator:
@@ -14,6 +15,20 @@ class BasicQualityEstimator:
         gray = item.image.astype(np.float32)
         if gray.ndim == 3:
             gray = gray.mean(axis=2)
+        if gray.size == 0:
+            return QualityResult(
+                frame_id=item.meta.frame_id,
+                trace_id=trace_id,
+                blur_score=0.0,
+                contrast_score=0.0,
+                noise_score=0.0,
+                brightness_score=0.0,
+                quality_level=QualityLevel.LOW,
+                model_version="quality_baseline_v1",
+                warnings=("empty_image",),
+            )
+        if not np.isfinite(gray).all():
+            raise ContractError("image values must be finite")
         brightness = float(np.clip(gray.mean() / 255.0, 0.0, 1.0))
         contrast = float(np.clip(gray.std() / 127.5, 0.0, 1.0))
         if gray.shape[0] < 2:
