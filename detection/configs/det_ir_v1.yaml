@@ -57,10 +57,13 @@ preprocess:
   grayscale_to_rgb: false
   interpolation: bilinear
   padding: letterbox
+  padding_value: 114
   normalize: true
+  normalize_method: divide_by_255
   mean: [0.0, 0.0, 0.0]
   std: [1.0, 1.0, 1.0]
   dtype: float32
   layout: NCHW
-  nms_position: after_inference
+  decode: ultralytics_yolo
+  nms_position: host
   coordinate_recovery: xyxy_pixels

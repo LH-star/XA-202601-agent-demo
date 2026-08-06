@@ -6,7 +6,7 @@
   "recall": 0.87,
   "mAP50": 0.89,
   "mAP50-95": 0.458,
-  "sha256": "9fea69e277c71e8261e5697f1243db177f108844c9290fee04c5713212ed896",
+  "sha256": "9fea69e277c71e8261e5697f1243db177f108844c9290efee04c5713212ed896",
   "class_aps": {
     "soldier": 0.614,
     "small_aircraft": 0.989,

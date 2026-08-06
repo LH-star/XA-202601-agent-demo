@@ -132,3 +132,90 @@ def test_invalid_weight_path():
             model_version="v1.0",
             detector_id="det_ir"
         )
+
+import json
+import pytest
+from common.errors import BackendUnavailable
+
+
+def test_detection_result_json_serializable(ir_detector):
+    """验证 DetectionResult 可 JSON 序列化，不包含 NaN/Infinity。"""
+    fake_image = np.random.randint(0, 255, (640, 640, 3), dtype=np.uint8)
+    meta = FrameMeta(
+        frame_id="test_json",
+        image_path=Path("fake"),
+        label_path=Path(""),
+        sensor_type=SensorType.IR,
+        scene_label=SceneLabel.UNKNOWN,
+        split=Split.TEST,
+        width=640,
+        height=640,
+        sha256=None,
+        process_version="v1"
+    )
+    item = ImageInput(image=fake_image, meta=meta)
+    request = DetectionRequest(
+        frame_id="test_json",
+        trace_id="test_trace",
+        conf_threshold=0.25,
+        nms_threshold=0.45,
+        input_size=(640, 640)
+    )
+    result = ir_detector.detect(item, request)
+    
+    # 序列化为 JSON
+    json_str = json.dumps({
+        "boxes": result.boxes,
+        "scores": result.scores,
+        "labels": result.labels,
+        "coordinate_format": result.coordinate_format,
+        "model_version": result.model_version,
+        "inference_time_ms": result.inference_time_ms,
+    }, allow_nan=False)
+    
+    data = json.loads(json_str)
+    assert data["coordinate_format"] == "xyxy_pixels"
+    assert data["model_version"] == "v1.0"
+    assert isinstance(data["boxes"], list)
+
+
+def test_detection_with_input_size_640x512(ir_detector):
+    """验证模型接受 input_size=(640, 512) 并正确输出。"""
+    fake_image = np.random.randint(0, 255, (512, 640, 3), dtype=np.uint8)
+    meta = FrameMeta(
+        frame_id="test_640x512",
+        image_path=Path("fake"),
+        label_path=Path(""),
+        sensor_type=SensorType.IR,
+        scene_label=SceneLabel.UNKNOWN,
+        split=Split.TEST,
+        width=640,
+        height=512,
+        sha256=None,
+        process_version="v1"
+    )
+    item = ImageInput(image=fake_image, meta=meta)
+    request = DetectionRequest(
+        frame_id="test_640x512",
+        trace_id="test_trace",
+        conf_threshold=0.25,
+        nms_threshold=0.45,
+        input_size=(640, 512)
+    )
+    result = ir_detector.detect(item, request)
+    
+    assert result.coordinate_format == "xyxy_pixels"
+    for box in result.boxes:
+        x1, y1, x2, y2 = box
+        assert 0 <= x1 <= x2 <= 640
+        assert 0 <= y1 <= y2 <= 512
+
+
+def test_invalid_weight_raises_backend_unavailable():
+    """验证无效权重路径抛出 BackendUnavailable。"""
+    with pytest.raises(BackendUnavailable):
+        YoloDetector(
+            weights=Path("non_existent.pt"),
+            model_version="v1.0",
+            detector_id="det_ir"
+        )
