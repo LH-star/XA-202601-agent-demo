@@ -28,17 +28,33 @@ python -m pip install -r detection/requirements.txt
 
 ## 当前状态
 
-`det_ir` 正式模型已交付：
+`partial`：`det_ir` 正式模型已交付，`det_sar` 正式模型已交付。
+
+### det_ir（红外检测器）
+
 - 数据版本：`base_split_v1`，IR-only 视图（train/val/test = 380/77/83）
-- 固定 IR test 指标：mAP50=0.89，Precision=0.936，Recall=0.87
-- 权重 SHA256：`9fea69e277c71e8261e5697f1243db177f108844c9290fee04c5713212ed896`
+- 固定 IR test=83 指标：
+  - mAP50: **0.89**（比赛计分口径）
+  - mAP50-95: 0.458（辅助诊断）
+  - Precision: 0.936
+  - Recall: 0.87
+- 权重 SHA256：`9fea69e277c71e8261e5697f1243db177f108844c9290efee04c5713212ed896`
 - 配置文件：`detection/configs/det_ir_v1.yaml`
 - ONNX 已导出（opset=20），供同学6部署
 - 适配器测试与 Pipeline 注入测试已通过
 
-`det_sar` 训练入口和配置已准备，待数据视图就绪后启动。
+### det_sar（雷达检测器）
 
-`partial`：参考检测器、YOLO adapter、后处理和 V1 Router 接口已完成；独立正式SAR 检测器和完整评估交付待完成。
+- 数据版本：`base_split_v1`，SAR-only 视图（train/val/test = 160/27/23）
+- 固定 SAR test=23 指标：
+  - mAP50: **0.869**（比赛计分口径）
+  - mAP50-95: 0.404（辅助诊断）
+  - Precision: 0.815
+  - Recall: 0.909
+- 权重 SHA256：`fa6a064fbd7c62fa580fa2d707ffb96c8ee21ad392d89114fa09f5d27b4a0181`
+- 配置文件：`detection/configs/det_sar_v1.yaml`
+- ONNX 已导出（opset=20），供同学6部署
+- 适配器测试与 Pipeline 注入测试已通过
 
 ### 当前代码与实际作用
 
@@ -47,7 +63,7 @@ python -m pip install -r detection/requirements.txt
 - `yolo_backend.py`：可加载 Ultralytics YOLO 权重，消费 v1 `DetectionRequest` 并转换 boxes、scores、labels。
 - 当前三个文件均使用稳定 `common.contracts` 公共入口；`YoloDetector.detect()` 不接收完整 `StrategyResult`。
 
-当前结论：参考 `Detector` 与 YOLO V1 adapter 已可联调，但独立 `det_ir`、`det_sar` 正式训练与指标交付尚未完成。
+当前结论：`det_ir` 和 `det_sar` 正式训练与指标交付已完成，待 PR 合并后更新为正式状态。
 
 ## MVP/reference 边界
 
