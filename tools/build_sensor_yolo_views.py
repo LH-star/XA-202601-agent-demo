@@ -521,9 +521,19 @@ def _attach_recovery_context(error: BaseException, recovery_message: str) -> Non
     if callable(add_note):
         add_note(recovery_message)
         return
+    # Python 3.10 兼容：保留 RuntimeError 类型，附加恢复信息
+    if isinstance(error, RuntimeError):
+        # 修改异常消息
+        if isinstance(error.args, tuple):
+            error.args = error.args + (recovery_message,)
+        else:
+            error.args = (error.args, recovery_message) if error.args else (recovery_message,)
+        # 手动添加 __notes__ 属性（测试期望）
+        if not hasattr(error, "__notes__"):
+            error.__notes__ = (recovery_message,)
+        return
+    # 非 RuntimeError 时，抛出 OSError（保留原始异常信息）
     raise OSError(f"{type(error).__name__}: {error}; {recovery_message}") from error
-
-
 def _write_new_output(output: Path, rendered: dict[str, bytes]) -> None:
     _require_real_directory(output.parent, "output parent")
     if os.path.lexists(output):

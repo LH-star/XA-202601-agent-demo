@@ -36,7 +36,9 @@ python -m pip install -r detection/requirements.txt
 - ONNX 已导出（opset=20），供同学6部署
 - 适配器测试与 Pipeline 注入测试已通过
 
+`det_sar` 训练入口和配置已准备，待数据视图就绪后启动。
 
+`partial`：参考检测器、YOLO adapter、后处理和 V1 Router 接口已完成；独立正式SAR 检测器和完整评估交付待完成。
 
 ### 当前代码与实际作用
 
