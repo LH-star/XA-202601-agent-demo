@@ -1,0 +1,70 @@
+# ---------------------------------------------------------------------------
+# 代理增量学习实验 — 无旧基础样本 KD/LwF baseline
+# ---------------------------------------------------------------------------
+#
+# ⚠️  代理实验警告：
+#   本配置从现有 4 个类别中人工划分 old/new，仅用于验证算法链路。
+#   * 不得登记为比赛正式 New-mAP50 / KRR
+#   * 不得改变 canonical base split（docs/base_split_manifest.csv）
+#   * 正式类别划分等待 8 月官方增量数据到达后确定
+#
+# 运行命令（代理阶段）：
+#   python -m incremental.train_incremental \
+#     --config incremental/configs/no_old_data_v1.yaml \
+#     --base-checkpoint artifacts/models/detection/det_ir_v1/model.pt \
+#     --output-dir artifacts/models/incremental/proxy_round_1/
+#
+#   python -m incremental.evaluate \
+#     --from-training-dir artifacts/models/incremental/proxy_round_1/ \
+#     --old-map-before 0.72 --old-map-after 0.69 --new-map 0.45 \
+#     --stage incremental_round_1
+# ---------------------------------------------------------------------------
+
+experiment:
+  name: "no_old_data_proxy_v1"
+  method: "kd_lwf"
+  seed: 42
+  data_version: "proxy_split_v1"
+
+  # ── 代理类别划分 ──────────────────────────────────────────────
+  # 从现有 4 类（0=soldier, 1=small_aircraft, 2=warship, 3=tank）
+  # 中指定 old / new 划分。正式实验不可使用此划分。
+  proxy_split:
+    old_class_ids: [0, 1, 2]      # soldier, small_aircraft, warship
+    new_class_ids: [3]             # tank
+    note: >
+      代理实验 — 正式类别划分待 8 月官方增量数据确定。
+      代理结果不得登记为比赛正式指标。
+
+training:
+  epochs: 50
+  batch_size: 8
+  learning_rate: 0.001
+  weight_decay: 0.0005
+  kd_temperature: 3.0
+  kd_alpha: 0.5                # KD loss weight
+  device: "cpu"
+  imgsz: 640                   # input image size
+
+# ── 增量训练数据 ───────────────────────────────────────────────
+# 绝对禁止包含 base_train 图片或标签。
+# 仅使用 new_class_ids 对应的样本（训练 split）。
+incremental_data:
+  manifest: "docs/incremental_split_manifest.csv"
+  class_filter: [3]             # 仅训练 new_class_ids
+  stage_filter: ["base_train"]  # 仅训练集的 new 类样本
+
+# ── Base 模型 ──────────────────────────────────────────────────
+# checkpoint 路径由 CLI --base-checkpoint 参数覆盖。
+base_model:
+  checkpoint: null
+  detector_id: "det_ir"
+  model_version: "det_ir_v1"
+  class_count: 4
+
+# ── 输出 ───────────────────────────────────────────────────────
+output:
+  dir: "artifacts/models/incremental/proxy_round_1/"
+  save_best: true
+  save_last: true
+  save_metadata: true           # SHA256, seed, config snapshot
