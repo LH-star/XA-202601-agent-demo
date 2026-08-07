@@ -103,6 +103,15 @@ new_map, update_time_ms, promoted, rejection_reason, warnings
 
 它不包含 `frame_id` 或 `trace_id`，也不进入实时 PipelineResult。
 
+`calculate_krr(old_map_before, old_map_after)` 是统一的比赛 mAP50 计算入口。
+`KRR = old_map_after / old_map_before`，所以 KRR 可以大于 1；
+`old_map_before == 0` 时必须抛出 `ContractError`，不得生成 NaN 或 Infinity。
+`IncrementalEvaluationResult` 还会校验已填入的 KRR 与这两个 mAP50 字段一致。
+
+`SceneDescriptionResult` 是由 `SceneResult` 和 `QualityResult` 派生的独立审计结果，记录
+结构化场景、质量分数、来源模型版本、固定 `weather=unknown` 和确定性描述文本。它不进入
+现有 `PipelineResult`，不读取文件名、目录或标签 metadata，也不增加双图配对或同步融合契约。
+
 `DeploymentBenchmarkResult` 用于多轮性能测试：
 
 ```text
@@ -223,6 +232,8 @@ CLI 或上层应用创建 `ImageInput` 并调用 Pipeline。Pipeline 依次调�
 build_pipeline(components: PipelineComponents) -> V1Pipeline
 V1Pipeline.run(item: ImageInput, trace_id: str | None = None) -> PipelineResult
 DetectorRouter.resolve(detector_id: str) -> Detector
+validate_functional_model_assembly(scene_analyzer, decision_engine, detectors) -> None
+build_scene_description(scene: SceneResult, quality: QualityResult) -> SceneDescriptionResult
 ```
 
 Router 只消费 `detector_id`，不得重新解释完整 `StrategyResult`。Detector 只消费 `ImageInput` 和 `DetectionRequest`。
@@ -237,6 +248,7 @@ Router 只消费 `detector_id`，不得重新解释完整 `StrategyResult`。Det
 
 - `PipelineResult`，包含 scene、quality、strategy、detections、incremental selection 和 timing；
 - `requested_detector_id`、`resolved_detector_id`、`fallback_used`、`fallback_reason`；
+- 独立 `SceneDescriptionResult`，由结构化 scene/quality 生成且不改变 `PipelineResult`；
 - 可由 `common.serialization.dumps_json()` 安全输出的标准 JSON。
 
 ### 最小调用示例
@@ -263,15 +275,16 @@ result = pipeline.run(item)
 - Router 解析失败时由 Pipeline 明确请求默认 Detector 并记录 requested/resolved；
 - 可恢复 backend 错误只能触发有记录的 fallback，不能静默替换；
 - 非有限浮点在 Contract 或 `allow_nan=False` 序列化阶段被拒绝。
+- `calculate_krr()` 对 `old_map_before == 0` 显式失败；三功能装配缺少任一角色时由 `validate_functional_model_assembly()` 抛出 `ConfigError`。
 
 ### 当前状态与正式替换
 
-Contracts v1、Router、factory、模型注册基础和 reference Pipeline 已完成。默认 Scene、Quality、Decision、Detector 与 Selector 仍包含 reference；正式实现完成资源登记和集成测试后通过 `PipelineComponents` 替换，不修改 `pipeline/v1_controller.py` 的公共编排语义。GitHub Actions 尚未实现。
+Contracts v1、Router、factory、模型注册基础和 reference Pipeline 已完成。Issue #34 的 KRR 契约、`SceneDescriptionResult` 和 `validate_functional_model_assembly()` 契约门禁已完成；这只证明公共接口和 test-double 门禁，不代表正式模型权重已经交付。三种功能固定为场景理解、任务决策和目标检测，IR/SAR 两个 Detector 只算目标检测一种功能，不能替代任务决策。默认 Scene、Quality、Decision、Detector 与 Selector 仍包含 reference；正式实现完成资源登记和集成测试后通过 `PipelineComponents` 替换，不修改 `pipeline/v1_controller.py` 的公共编排语义。GitHub Actions 尚未实现。
 
 ### 验收命令
 
 ```powershell
-python -m pytest -q tests/test_contracts_v1.py tests/test_pipeline_v1.py tests/test_pipeline_factory.py
+python -m pytest -q tests/test_contracts_v1.py tests/test_json_schemas.py tests/test_serialization_v1.py tests/test_pipeline_factory.py tests/test_scene_description.py tests/test_pipeline_v1.py
 python -m tools.run_pipeline_v1 --image "D:\path\to\one_image.png"
 ```
 
@@ -509,7 +522,7 @@ def run_detector(
 ### 资源交付
 
 - `det_ir`、`det_sar` 及可靠默认 Detector 的代码、配置和权重登记；
-- 权重共享位置、SHA256、`base_split_v1`、sensor 子集、mAP50 和 mAP50-95；
+- 权重共享位置、SHA256、`base_split_v1`、sensor 子集、比赛计分 mAP50 和辅助 mAP50-95；
 - ONNX、opset、输入名/shape/dtype、输出语义和导出命令；
 - raw 与候选预处理必须使用同一 split 和同一评估口径。
 
@@ -541,8 +554,8 @@ python -m pytest -q tests/test_yolo_backend.py tests/test_pipeline_v1.py -k "det
 ### 负责
 
 - 定义 base/incremental 阶段协议；
-- 实现 Replay、Replay + KD，必要时评估 EWC；
-- 输出离线 IncrementalEvaluationResult，记录 New-mAP、KRR、更新时间和晋级决定；
+- 实现无旧基础样本的输出头扩展、KD/LwF，必要时评估不保存旧样本的 EWC；
+- 输出离线 IncrementalEvaluationResult，记录 New-mAP50、KRR、更新时间和晋级决定；
 - 保护稳定模型版本。
 
 ### 不负责
@@ -550,6 +563,7 @@ python -m pytest -q tests/test_yolo_backend.py tests/test_pipeline_v1.py -k "det
 - 不修改基础 split；
 - 不训练初始基础检测器；
 - 不实现设备 backend；
+- 增量阶段不得读取 base 图像或标签，也不建立旧基础样本 replay buffer；
 - 不把在线 SelectionResult 当作训练评估结果。
 
 ### 调用关系
@@ -574,13 +588,13 @@ IncrementalEvaluator.evaluate(
 ### 输入
 
 - 在线：当前帧、检测结果和可解释的不确定性规则；
-- 离线：基础/候选模型版本、stage、固定 base/增量数据和评估配置；
+- 离线：基础/候选模型版本、stage、仅由当前规则允许的增量训练数据和评估配置；
 - 不自动读取或确认人工标签。
 
 ### 输出
 
 - 在线 `IncrementalSelectionResult`：selected、reason、uncertainty、selector version；
-- 离线 `IncrementalEvaluationResult`：old mAP before/after、KRR、New-mAP、更新时间、是否晋级和拒绝原因。
+- 离线 `IncrementalEvaluationResult`：old mAP50 before/after、KRR、New-mAP50、更新时间、是否晋级和拒绝原因。
 
 ### 最小调用示例
 
@@ -596,9 +610,9 @@ evaluation = evaluator.evaluate(
 
 ### 资源交付
 
-- stage 协议、Replay buffer、训练配置和随机种子；
-- Replay-only、Replay + KD、可选 EWC 的可复现对比；
-- 每轮基础/候选模型 ID、权重 SHA256、数据版本、New-mAP、KRR 和晋级理由。
+- stage 协议、输出头扩展、训练配置和随机种子；
+- 无蒸馏 baseline、KD/LwF、可选 EWC 的可复现对比；
+- 每轮基础/候选模型 ID、新增 class IDs、权重 SHA256、数据版本、New-mAP50、KRR、更新时间和晋级理由。
 
 ### 错误与 fallback
 
@@ -609,7 +623,7 @@ evaluation = evaluator.evaluate(
 
 ### 当前状态与正式替换
 
-`IncrementalEvaluationResult` 的结果 Contract 和公共 Protocol 已定义；在线 metadata Selector 是 reference，正式 Evaluator 尚未实现，Replay/KD/EWC、New-mAP 和 KRR 报告尚未交付。正式 Selector 接入后可以替换默认 metadata buffer；离线 Evaluator 不进入逐帧 Pipeline。
+`IncrementalEvaluationResult` 的结果 Contract 和公共 Protocol 已定义；在线 metadata Selector 是 reference，正式 Evaluator 尚未实现，无旧数据类别增量、KD/LwF/EWC、New-mAP50 和 KRR 报告尚未交付。赛事增量 AP 统一采用 mAP50，KRR 按 `old_mAP50_after / old_mAP50_before` 计算并允许大于 1；现有字段名保持兼容，Contract、Schema 和序列化已允许 KRR 大于 1，并在 `old_map_before == 0` 时显式失败。正式 Selector 接入后可以替换默认 metadata buffer；离线 Evaluator 不进入逐帧 Pipeline。
 
 ### 验收命令
 
@@ -623,7 +637,7 @@ python -m pytest -q tests/test_interfaces.py tests/test_contracts_v1.py tests/te
 
 ### 模块定位
 
-同学 6 把同学 3/4 的已登记模型转换成可运行 backend，并将后端私有输入输出适配回现有 Contract；部署不重新定义场景、决策或检测业务语义。
+同学 6 把同学 3/4/5 的已登记场景、决策、检测和增量候选模型转换成可运行 backend，并将后端私有输入输出适配回现有 Contract；部署不重新定义场景、决策或检测业务语义。
 
 ### 负责
 
@@ -639,7 +653,7 @@ python -m pytest -q tests/test_interfaces.py tests/test_contracts_v1.py tests/te
 
 ### 调用关系
 
-上游是已登记的场景/检测权重、ONNX/OM、配置和测试输入。部署 backend 位于具体 SceneAnalyzer 或 Detector adapter 内部，输出仍为 `SceneResult` 或 `DetectionResult`；单帧耗时由 Pipeline 汇总，离线 benchmark 提供给同学 1 和比赛报告。
+上游是已登记的场景/决策/检测/增量候选权重、ONNX/OM、配置和测试输入。部署 backend 位于具体 SceneAnalyzer、DecisionEngine 或 Detector adapter 内部，输出仍为对应公共 Contract；单帧耗时由 Pipeline 汇总，离线 benchmark 提供给同学 1 和比赛报告。
 
 ### Protocol / 方法签名
 
@@ -689,7 +703,7 @@ assert isinstance(result, DetectionResult)
 
 ### 当前状态与正式替换
 
-当前只有 Contract、Schema、README 和任务规划，没有真实 Ascend 实测；任何 FPS 或延迟必须标注 backend、设备、warmup 和 measured runs。CPU/ONNX Runtime、OM/ACL 和 310B 结果仍待同学 6 交付，完成后通过对应 SceneAnalyzer/Detector adapter 接入。
+当前只有 Contract、Schema、README 和任务规划，没有真实 Ascend 实测；任何 FPS 或延迟必须标注 backend、设备、warmup 和 measured runs。CPU/ONNX Runtime、OM/ACL 和 310B 结果仍待同学 6 交付，最终必须覆盖所有正式模型，并通过对应 SceneAnalyzer、DecisionEngine 或 Detector adapter 接入。
 
 ### 验收命令
 
@@ -774,7 +788,7 @@ warning 是程序可聚合的稳定 code，不是自然语言日志。每项必�
 | 同学 2 | [data_pipeline/README.md](../data_pipeline/README.md) | Dataset、Preprocessor、bootstrap | audit、`base_split_v1`、manifest、字段和增强报告 | `python -m pytest -q tests/test_dataset_audit.py tests/test_dataset_split.py tests/test_data_bootstrap.py` |
 | 同学 3 | [scene README](../scene_understanding/README.md)、[decision README](../decision/README.md) | SceneAnalyzer、QualityEstimator、DecisionEngine | 模型/配置/指标、Strategy 和消融 | `python -m pytest -q tests/test_interfaces.py tests/test_pipeline_v1.py -k "scene or quality or strategy"` |
 | 同学 4 | [detection/README.md](../detection/README.md) | Detector、YOLO adapter | `det_ir/det_sar`、mAP、坐标恢复、ONNX | `python -m pytest -q tests/test_yolo_backend.py` |
-| 同学 5 | [incremental/README.md](../incremental/README.md) | IncrementalSelector、IncrementalEvaluator | stage、Replay/KD、New-mAP/KRR 和晋级记录 | `python -m pytest -q tests/test_interfaces.py tests/test_contracts_v1.py -k incremental` |
+| 同学 5 | [incremental/README.md](../incremental/README.md) | IncrementalSelector、IncrementalEvaluator | stage、无旧基础样本类别增量、KD/LwF/EWC、New-mAP/KRR 和晋级记录 | `python -m pytest -q tests/test_interfaces.py tests/test_contracts_v1.py -k incremental` |
 | 同学 6 | [deployment/README.md](../deployment/README.md) | 业务 adapter、Timing/Benchmark Contract | ONNX/OM、环境、benchmark、板端步骤 | `python -m pytest -q tests/test_contracts_v1.py tests/test_json_schemas.py -k deployment` |
 
 每个岗位还必须满足 [任务清单](issue_backlog.md) 中对应交付卡。模块 README 说明内部实现，本文档冻结跨模块边界；两者冲突时先以 Python Contract/Protocol 和 Schema 为真源，再由同学 1 组织契约 PR 修正文档。

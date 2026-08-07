@@ -1,0 +1,27 @@
+﻿{
+  "model_id": "det_ir_v1",
+  "data_version": "base_split_v1",
+  "test_samples": 83,
+  "precision": 0.936,
+  "recall": 0.87,
+  "mAP50": 0.89,
+  "mAP50-95": 0.458,
+  "sha256": "9fea69e277c71e8261e5697f1243db177f108844c9290fee04c5713212ed896",
+  "class_aps": {
+    "soldier": 0.614,
+    "small_aircraft": 0.989,
+    "warship": 0.995,
+    "tank": 0.964
+  },
+  "onnx": {
+    "opset": 20,
+    "input_name": "images",
+    "output_name": "output0",
+    "input_shape": [1, 3, 640, 640],
+    "output_shape": [1, 8, 8400],
+    "dtype": "float32",
+    "dynamic_batch": false,
+    "file_size_mb": 11.7,
+    "export_command": "yolo export model=runs/detect/det_ir_v1/weights/best.pt format=onnx imgsz=640"
+  }
+}

@@ -18,6 +18,8 @@ Pipeline 将单帧输入编排为 `SceneResult`、`QualityResult`、`StrategyRes
 - `controller.py`：加载单图为 `FrameMeta/ImageInput`，装配参考场景、质量、决策、检测、增量选择组件。
 - `preprocessing.py`：只支持 `raw` 的 Identity Preprocessor，保证不修改 `FrameMeta`。
 - `router.py`：精确 ID Router；找不到请求检测器时抛出可恢复错误，由 Pipeline 显式切换默认检测器并写入最终结果。
+- `factory.py`：`validate_functional_model_assembly()` 按场景理解、任务决策、目标检测三个功能角色执行装配门禁。
+- `scene_description.py`：`build_scene_description()` 只从 `SceneResult` 和 `QualityResult` 生成可审计描述，天气固定为 `unknown`。
 - `tools/run_pipeline_v1.py`：V1 reference 单图 JSON 联调入口；输出契约正式，但默认组件不是正式比赛模型。
 - `tools/run_demo.py`：V1 结果的可视化演示包装器。
 
@@ -43,6 +45,8 @@ Pipeline 将单帧输入编排为 `SceneResult`、`QualityResult`、`StrategyRes
 - `PipelineResult.warnings` 必须是 `tuple[str, ...]`，warnings 必须唯一，每项都是非空 `snake_case` 代码；Pipeline 按 Scene、Quality、Strategy、Detection、Incremental、Timing、Pipeline fallback 的首次出现顺序聚合去重。
 - registry 条目必须提供 `version` 和 `reproduce_command`，资源路径必须是仓库相对、POSIX 表示且跨平台安全的可移植路径。
 - registry loader 只校验元数据，不加载模型权重；权重是否可用由实际模型构造和集成验收负责。
+- `validate_functional_model_assembly()` 要求 SceneAnalyzer、DecisionEngine 和至少一个 Detector 分别覆盖三个功能角色，且不能复用同一对象跨角色冒充。IR/SAR 两个 Detector 仍只是目标检测这一种功能，不能替代 DecisionEngine。
+- `build_scene_description()` 新增独立 `SceneDescriptionResult`；`PipelineResult 保持不变`，现有调用方不需要增加必填字段。描述只消费结构化场景/质量结果并输出 `weather=unknown`，不读取文件名、目录或标签 metadata。
 
 **兼容性：**Protocol 签名兼容，但行为约束更严格；修改元数据、返回非法 warning 或继续使用旧 registry 的实现会失败。
 
@@ -62,7 +66,7 @@ ImageInput -> SceneAnalyzer -> QualityEstimator -> DecisionEngine
 
 输入为 `ImageInput`，依赖 `Preprocessor`、`SceneAnalyzer`、`QualityEstimator`、`DecisionEngine`、`DetectorRouter`、`Detector` 与 `IncrementalSelector`。
 
-输出为 `PipelineResult`，其中必须包含：
+主在线输出为 `PipelineResult`，其中必须包含：
 
 ```text
 requested_detector_id
@@ -75,6 +79,17 @@ timing
 ```
 
 所有业务模块从 `common.contracts` 导入稳定公共类型；`common.contracts_v1` 仅保留版本定义、Schema 与契约测试使用。
+
+场景描述是独立派生输出：
+
+```python
+from pipeline import build_scene_description
+
+description = build_scene_description(scene_result, quality_result)
+```
+
+该函数不把天气、遮挡或干扰猜成监督标签；当前 `weather=unknown`。IR 与 SAR 继续按单个
+`ImageInput` 独立处理，不增加双图配对、同步融合或像素级融合接口。
 
 ## 最小调用
 
@@ -100,7 +115,7 @@ python -m tools.run_demo --image "<IR 或 SAR 图像路径>" --classes "<classes
 ## 测试
 
 ```powershell
-python -m pytest -q tests/test_pipeline_v1.py tests/test_pipeline_v1_cli.py tests/test_demo_pipeline.py tests/test_demo_cli.py
+python -m pytest -q tests/test_pipeline_factory.py tests/test_scene_description.py tests/test_pipeline_v1.py tests/test_pipeline_v1_cli.py tests/test_demo_pipeline.py tests/test_demo_cli.py
 ```
 
 覆盖范围包括正常链路、Router fallback、Preprocessor 身份保持、真实图片参考工厂、标准 JSON 与 V1 CLI。

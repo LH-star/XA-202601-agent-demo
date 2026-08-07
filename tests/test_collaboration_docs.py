@@ -486,10 +486,10 @@ def test_backlog_defines_executable_issue_workflow_and_current_queue():
     assert not missing_terms, f"docs/issue_backlog.md missing: {missing_terms}"
 
 
-def test_backlog_defines_next_stage_deliverables_effort_and_acceptance_meaning():
+def test_backlog_defines_published_deliverables_effort_and_acceptance_meaning():
     backlog = (ROOT / "docs/issue_backlog.md").read_text(encoding="utf-8")
     required_terms = [
-        "## 下一阶段已发布任务",
+        "## 已发布 Issue 逐项交付清单",
         "W2-S3-01",
         "W2-S5-01",
         "W2-S6-01",
@@ -508,20 +508,226 @@ def test_backlog_defines_next_stage_deliverables_effort_and_acceptance_meaning()
         "ATC",
         "ACL/310B benchmark",
         "不能证明",
-        "只读取图像像素",
-        "不得读取文件名或 scene_label 推断场景",
+        "防 metadata/文件名泄漏测试",
+        "从文件名、目录或 metadata 推断 scene",
         "混淆矩阵",
         "Macro-F1",
-        "old mAP before/after",
+        "old mAP50 before/after",
         "KRR",
         "New-mAP",
         "deployment/check_onnx.py",
         "PT→ONNX 由模型负责人完成",
-        "ONNX→OM 与 ACL/310B 由同学 6 完成",
+        "同学 6 负责 ONNX Runtime、一致性验证、ONNX→OM、ACL 和 310B benchmark",
         "W4-S6-02",
     ]
     missing_terms = [term for term in required_terms if term not in backlog]
     assert not missing_terms, f"docs/issue_backlog.md missing: {missing_terms}"
+
+
+def test_backlog_lists_all_published_issues_and_synced_handoff_rules():
+    backlog = (ROOT / "docs/issue_backlog.md").read_text(encoding="utf-8")
+
+    required_issue_links = {
+        13: "W1-S3-01",
+        14: "W1-S5-01",
+        15: "W1-S6-01",
+        16: "W2-S2-02",
+        17: "W2-S4-01",
+        18: "W2-S4-02",
+        19: "总览",
+        21: "W2-S3-01",
+        22: "W2-S5-01",
+        23: "W2-S6-01",
+        33: "W3-S2-01",
+        34: "W2-S1-02",
+    }
+    for issue_number, task_id in required_issue_links.items():
+        issue_url = (
+            "https://github.com/LH-star/"
+            f"XA-202601-agent-demo/issues/{issue_number}"
+        )
+        assert issue_url in backlog, f"missing GitHub Issue #{issue_number}"
+        assert task_id in backlog, f"missing task id for Issue #{issue_number}"
+
+    required_rules = [
+        "## 已发布 Issue 逐项交付清单",
+        "`artifacts/yolo_dataset/views/ir/dataset.yaml`",
+        "`artifacts/yolo_dataset/views/sar/dataset.yaml`",
+        "IR：380 / 77 / 83",
+        "SAR：160 / 27 / 23",
+        "`configs/model_registry.yaml`",
+        "`configs/model_registry.example.yaml` 只是字段模板",
+        "同学 4 负责 PT→ONNX",
+        "同学 6 负责 ONNX Runtime",
+        "blocked by #16",
+        "不阻塞 raw 检测 baseline",
+        "不新增天气、雾、雨、遮挡或干扰监督标签",
+        "截图、工作日志、官方示例图或官方原始预训练权重",
+        "开放，优先实施",
+        "暂缓不等于完成",
+        "不记录 PR 复审进度",
+    ]
+    missing_rules = [term for term in required_rules if term not in backlog]
+    assert not missing_rules, f"docs/issue_backlog.md missing synced rules: {missing_rules}"
+    assert "等待 PR 复审" not in backlog
+    for issue_number in required_issue_links:
+        assert backlog.count(f"### [#{issue_number} ") == 1
+
+
+def test_backlog_splits_sensor_views_from_augmentation_and_keeps_contracts_v1():
+    backlog = (ROOT / "docs/issue_backlog.md").read_text(encoding="utf-8")
+    deployment = (ROOT / "deployment/README.md").read_text(encoding="utf-8")
+
+    required_terms = [
+        "W2-S2-02",
+        "构建 canonical IR/SAR YOLO 训练视图",
+        "只负责解除 #17/#18 的数据入口阻塞",
+        "W3-S2-01",
+        "生成分模态增强候选并维护排除清单",
+        "不阻塞 raw 检测 baseline",
+        "Contracts v1 正式组件装配",
+        "requested_detector_id",
+        "resolved_detector_id",
+        "轻量可部署决策策略模型 v1",
+        "PT/ONNX/OM 后处理与原图坐标一致性",
+        "ONNX Runtime CPU backend、benchmark 与 Pipeline 计时接入",
+        "更新 `docs/data_engineering_report.md`",
+        "`sensor_type` 只能是 `IR / SAR / UNKNOWN`",
+    ]
+    missing_terms = [term for term in required_terms if term not in backlog]
+    assert not missing_terms, f"docs/issue_backlog.md missing revised plan: {missing_terms}"
+
+    forbidden_terms = [
+        "Pipeline v2",
+        "Decision Model v1",
+        "IR/SAR sensor views、独立增强候选与 excluded 清单",
+    ]
+    misleading_terms = [term for term in forbidden_terms if term in backlog]
+    assert not misleading_terms, (
+        f"docs/issue_backlog.md contains obsolete plan terms: {misleading_terms}"
+    )
+    assert "平均/P95/FPS" in deployment
+    assert "P50/P95" not in deployment
+
+
+def test_backlog_aligns_published_and_future_work_with_competition_requirements():
+    backlog = (ROOT / "docs/issue_backlog.md").read_text(encoding="utf-8")
+    contracts = (ROOT / "docs/module_contracts.md").read_text(encoding="utf-8")
+    incremental = (ROOT / "incremental/README.md").read_text(encoding="utf-8")
+    decision = (ROOT / "decision/README.md").read_text(encoding="utf-8")
+    deployment = (ROOT / "deployment/README.md").read_text(encoding="utf-8")
+
+    required_terms = [
+        "无旧基础样本类别增量",
+        "增量阶段不得读取 base 图像或标签",
+        "多轮增量",
+        "KRR 允许大于 1",
+        "轻量可部署决策策略模型 v1",
+        "规则策略只作为 fallback",
+        "至少三个不同功能模型",
+        "场景描述",
+        "所有正式模型",
+        "2026 年 9 月 15 日",
+        "比赛计分口径为 mAP50",
+        "mAP50-95 只作为辅助诊断指标",
+        "IR 与 SAR 是独立模态数据",
+        "不强制多模态融合",
+        "重开，先用 toy/正式 ONNX 并行开发",
+        "暂缓，GitHub Issue 已关闭",
+        "后续 Issue 发布门禁",
+        "8 月 7 日",
+        "接口、动作空间、配置、adapter、训练入口和测试",
+    ]
+    missing_terms = [term for term in required_terms if term not in backlog]
+    assert not missing_terms, (
+        f"docs/issue_backlog.md missing competition alignment: {missing_terms}"
+    )
+
+    obsolete_terms = [
+        "| Replay baseline |",
+        "| Replay + KD |",
+        "先实现 Replay，再实现 Replay+KD",
+    ]
+    present_obsolete_terms = [term for term in obsolete_terms if term in backlog]
+    assert not present_obsolete_terms, (
+        f"docs/issue_backlog.md keeps obsolete incremental plan: "
+        f"{present_obsolete_terms}"
+    )
+    assert "增量阶段不得读取 base 图像或标签" in contracts
+    assert "Replay + KD" not in contracts
+    assert "增量阶段只能使用增量数据集" in incremental
+    assert "旧基础样本 Replay" in incremental
+    assert "至少三个不同功能模型" in decision
+    assert "所有正式模型" in deployment
+    assert "基础检测 mAP 的 IoU 口径" not in backlog
+    assert "最终多模态输入格式" not in backlog
+
+
+def test_issue_execution_scopes_labels_and_module_dependencies_are_explicit():
+    backlog = (ROOT / "docs" / "issue_backlog.md").read_text(encoding="utf-8")
+    collaboration = (ROOT / "docs" / "team_collaboration.md").read_text(
+        encoding="utf-8"
+    )
+
+    for required in [
+        "#34 本轮关闭条件",
+        "测试替身验证三功能模型门禁",
+        "真实权重执行由 `W3-S1-01` 验收",
+        "#22 本轮关闭条件",
+        "代理类别划分",
+        "正式官方增量指标由 `W3-S5-01` 验收",
+    ]:
+        assert required in backlog
+
+    assert "`blocked` 标签" in collaboration
+    assert "#17/#18" in collaboration
+
+    requirements = {
+        "scene_understanding/requirements.txt": [
+            "-r ../requirements.txt",
+            "torch",
+            "torchvision",
+            "scikit-learn",
+        ],
+        "detection/requirements.txt": [
+            "-r ../requirements.txt",
+            "torch",
+            "ultralytics",
+            "opencv-python-headless",
+        ],
+        "incremental/requirements.txt": [
+            "-r ../detection/requirements.txt",
+        ],
+        "deployment/requirements.txt": [
+            "-r ../requirements.txt",
+            "onnx",
+            "onnxruntime",
+        ],
+    }
+    for name, terms in requirements.items():
+        path = ROOT / name
+        assert path.is_file(), f"missing module dependency entry: {name}"
+        content = path.read_text(encoding="utf-8")
+        for term in terms:
+            assert term in content, f"{name} missing dependency: {term}"
+
+    readme_commands = {
+        "scene_understanding/README.md": (
+            "python -m pip install -r scene_understanding/requirements.txt"
+        ),
+        "detection/README.md": (
+            "python -m pip install -r detection/requirements.txt"
+        ),
+        "incremental/README.md": (
+            "python -m pip install -r incremental/requirements.txt"
+        ),
+        "deployment/README.md": (
+            "python -m pip install -r deployment/requirements.txt"
+        ),
+    }
+    for name, command in readme_commands.items():
+        content = (ROOT / name).read_text(encoding="utf-8")
+        assert command in content, f"{name} missing install command"
 
 
 def test_repository_provides_required_github_task_issue_form():
@@ -796,6 +1002,46 @@ def test_contract_docs_distinguish_defined_interfaces_from_real_implementations(
     missing_terms = [term for term in required_terms if term not in content]
     assert not missing_terms, f"docs/module_contracts.md missing: {missing_terms}"
     assert "PR3 增加配置、模型注册、CPU backend、CI 与自动门禁" not in content
+
+
+def test_issue_34_contract_and_assembly_docs_are_synchronized():
+    required = {
+        "common/README.md": [
+            "calculate_krr",
+            "SceneDescriptionResult",
+            "KRR 可以大于 1",
+            "old_map_before == 0",
+        ],
+        "pipeline/README.md": [
+            "build_scene_description",
+            "validate_functional_model_assembly",
+            "IR/SAR 两个 Detector",
+            "weather=unknown",
+            "PipelineResult 保持不变",
+        ],
+        "docs/module_contracts.md": [
+            "SceneDescriptionResult",
+            "calculate_krr",
+            "validate_functional_model_assembly",
+            "KRR 可以大于 1",
+            "old_map_before == 0",
+            "IR/SAR 两个 Detector",
+            "不增加双图",
+        ],
+        "docs/issue_backlog.md": [
+            "SceneDescriptionResult",
+            "validate_functional_model_assembly",
+            "KRR 大于 1",
+            "old_map_before=0",
+            "W2-S1-02` | 同学 1 | 对齐比赛评分契约与三模型验收",
+            "契约门禁已完成",
+        ],
+    }
+
+    for name, terms in required.items():
+        content = (ROOT / name).read_text(encoding="utf-8")
+        missing = [term for term in terms if term not in content]
+        assert not missing, f"{name} missing Issue #34 terms: {missing}"
 
 
 def test_call_examples_execute_real_v1_pipeline_api(tmp_path: Path, capsys):
@@ -1126,3 +1372,72 @@ def test_affected_module_detection_readme_explains_interface_migration():
         f"{name} constructor example must not use registry model_id as routing ID"
     )
     compile(constructor_block, name, "exec")
+
+
+def test_model_integration_guide_defines_preprocessing_handoff():
+    guide = (ROOT / "docs" / "model_integration_guide.md").read_text(encoding="utf-8")
+    detection = (ROOT / "detection" / "README.md").read_text(encoding="utf-8")
+    deployment = (ROOT / "deployment" / "README.md").read_text(encoding="utf-8")
+    export_spec = (ROOT / "deployment" / "export_onnx_spec.md").read_text(
+        encoding="utf-8"
+    )
+    registry = yaml.safe_load(
+        (ROOT / "configs" / "model_registry.example.yaml").read_text(
+            encoding="utf-8"
+        )
+    )
+
+    section = _level_two_section(guide, "模型预处理交接规范")
+    handoff_blocks = re.findall(r"```yaml\s*(.*?)```", section, flags=re.DOTALL)
+    canonical_blocks = re.findall(
+        r"```yaml\s*(.*?)```", export_spec, flags=re.DOTALL
+    )
+    assert len(handoff_blocks) == 1
+    assert len(canonical_blocks) == 1
+    handoff = yaml.safe_load(handoff_blocks[0])
+    canonical = yaml.safe_load(canonical_blocks[0])
+
+    assert set(handoff) == {"input", "preprocess", "postprocess"}
+    assert set(handoff["input"]) == set(canonical["input"])
+    assert set(handoff["preprocess"]) == set(canonical["preprocess"])
+    assert set(handoff["postprocess"]) == set(canonical["postprocess"])
+
+    detection_models = {
+        item["model_id"]: item
+        for item in registry["models"]
+        if item["module"] == "detection"
+    }
+    documented_size = [
+        handoff["input"]["shape"][-1],
+        handoff["input"]["shape"][-2],
+    ]
+    assert documented_size == [640, 512]
+    assert {
+        tuple(model["input_size"]) for model in detection_models.values()
+    } == {tuple(documented_size)}
+    assert handoff["preprocess"]["channels"] == 3
+    assert isinstance(handoff["preprocess"]["resize"], str)
+    assert isinstance(handoff["preprocess"]["padding"], int)
+    assert isinstance(handoff["preprocess"]["color_space"], str)
+    assert isinstance(handoff["preprocess"]["normalize"], str)
+    assert handoff["postprocess"]["nms"] == "host"
+    assert "resize_mode" not in handoff_blocks[0]
+    assert "tensor_layout" not in handoff_blocks[0]
+    assert "唯一字段模板" in section
+    assert "模型预处理交接规范" in detection
+    assert "模型预处理交接规范" in deployment
+
+
+def test_model_handoff_covers_decision_and_no_old_data_incremental_learning():
+    root_readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    contracts = (ROOT / "docs" / "module_contracts.md").read_text(encoding="utf-8")
+    guide = (ROOT / "docs" / "model_integration_guide.md").read_text(
+        encoding="utf-8"
+    )
+
+    assert "无旧基础样本类别增量" in root_readme
+    assert "已登记的场景、决策、检测和增量候选 ONNX/OM" in root_readme
+    assert "无旧基础样本类别增量、KD/LwF/EWC" in contracts
+    assert "artifacts/models/decision/<model_id>/" in guide
+    assert "SceneAnalyzer、DecisionEngine 或 Detector" in guide
+    assert "场景、决策、检测模型以及晋级后的增量候选模型" in guide

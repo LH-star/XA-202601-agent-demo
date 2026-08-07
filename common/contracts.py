@@ -17,11 +17,13 @@ from common.contracts_v1 import (
     PipelineResult,
     QualityLevel,
     QualityResult,
+    SceneDescriptionResult,
     SceneLabel,
     SceneResult,
     SensorType,
     Split,
     StrategyResult,
+    calculate_krr,
 )
 
 __all__ = [
@@ -37,9 +39,11 @@ __all__ = [
     "PipelineResult",
     "QualityLevel",
     "QualityResult",
+    "SceneDescriptionResult",
     "SceneLabel",
     "SceneResult",
     "SensorType",
     "Split",
     "StrategyResult",
+    "calculate_krr",
 ]
