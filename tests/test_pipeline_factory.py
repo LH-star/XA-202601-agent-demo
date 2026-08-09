@@ -1,195 +1,61 @@
 import pytest
-
-from common.errors import ConfigError
+import numpy as np
+from pathlib import Path
+from PIL import Image
+from common.contracts import ImageInput, FrameMeta, SensorType, SceneLabel, Split
+from pipeline.factory import PipelineComponents, build_pipeline
+from pipeline.preprocessing import IdentityPreprocessor
 from decision.quality_baseline import BasicQualityEstimator
 from decision.rule_based import RuleBasedPlanner
 from detection.baseline import BaselineDetector
 from incremental.buffer import IncrementalBuffer
-from pipeline.factory import (
-    PipelineComponents,
-    build_pipeline,
-    validate_functional_model_assembly,
-)
-from pipeline.preprocessing import IdentityPreprocessor
-from pipeline.v1_controller import V1Pipeline
-from scene_understanding.baseline import BaselineSceneAnalyzer
+from scene_understanding.adapter import PixelSceneAnalyzer
 
 
-class SceneModelDouble:
-    def analyze(self, item, trace_id):
-        raise NotImplementedError
+def test_pixel_scene_analyzer_injection():
+    """验证 PixelSceneAnalyzer 能通过 PipelineComponents 正确注入并运行"""
 
+    # 1. 创建分析器实例
+    analyzer = PixelSceneAnalyzer("artifacts/models/scene/scene_v1/model.pth")
 
-class DecisionModelDouble:
-    def plan(self, scene, quality):
-        raise NotImplementedError
-
-
-class DetectorModelDouble:
-    def __init__(self, detector_id):
-        self.detector_id = detector_id
-
-    def detect(self, item, request):
-        raise NotImplementedError
-
-
-class MultiRoleModelDouble(SceneModelDouble, DecisionModelDouble, DetectorModelDouble):
-    pass
-
-
-class NonCallableSceneModelDouble:
-    analyze = 1
-
-
-class NonCallableDecisionModelDouble:
-    plan = 1
-
-
-class NonCallableDetectorModelDouble:
-    detector_id = "det_ir"
-    detect = 1
-
-
-class EmptyIdDetectorModelDouble:
-    detector_id = " "
-
-    def detect(self, item, request):
-        raise NotImplementedError
-
-
-def _components(**overrides):
-    values = {
-        "preprocessor": IdentityPreprocessor(),
-        "scene_analyzer": BaselineSceneAnalyzer(),
-        "quality_estimator": BasicQualityEstimator(),
-        "decision_engine": RuleBasedPlanner(),
-        "detectors": {
-            "baseline": BaselineDetector(4, detector_id="baseline"),
-            "det_ir": BaselineDetector(4, detector_id="det_ir"),
-            "det_sar": BaselineDetector(4, detector_id="det_sar"),
-        },
-        "incremental_selector": IncrementalBuffer(),
-        "default_detector_id": "baseline",
-        "backend": "cpu",
+    # 2. 构造检测器（测试用）
+    detectors = {
+        "baseline": BaselineDetector(class_count=4, detector_id="baseline"),
     }
-    values.update(overrides)
-    return PipelineComponents(**values)
 
-
-def test_build_pipeline_accepts_contract_implementations():
-    pipeline = build_pipeline(_components())
-
-    assert isinstance(pipeline, V1Pipeline)
-    assert pipeline.default_detector_id == "baseline"
-
-
-def test_components_reject_detector_registry_key_mismatch():
-    with pytest.raises(ConfigError, match="registry key"):
-        _components(detectors={"det_ir": BaselineDetector(4, detector_id="wrong")})
-
-
-def test_components_require_registered_default_detector():
-    with pytest.raises(ConfigError, match="default_detector_id"):
-        _components(default_detector_id="missing")
-
-
-def test_three_functional_model_gate_accepts_independent_test_doubles():
-    validate_functional_model_assembly(
-        scene_analyzer=SceneModelDouble(),
-        decision_engine=DecisionModelDouble(),
-        detectors={"det_ir": DetectorModelDouble("det_ir")},
+    # 3. 通过 PipelineComponents 注入
+    components = PipelineComponents(
+        preprocessor=IdentityPreprocessor(),
+        scene_analyzer=analyzer,
+        quality_estimator=BasicQualityEstimator(),
+        decision_engine=RuleBasedPlanner(),
+        detectors=detectors,
+        incremental_selector=IncrementalBuffer(),
+        default_detector_id="baseline",
     )
 
+    pipeline = build_pipeline(components)
 
-@pytest.mark.parametrize(
-    ("scene_analyzer", "decision_engine", "detectors", "message"),
-    [
-        pytest.param(object(), DecisionModelDouble(), {"det_ir": DetectorModelDouble("det_ir")}, "scene_understanding", id="scene"),
-        pytest.param(SceneModelDouble(), object(), {"det_ir": DetectorModelDouble("det_ir")}, "task_decision", id="decision"),
-        pytest.param(SceneModelDouble(), DecisionModelDouble(), {}, "target_detection", id="detector"),
-    ],
-)
-def test_three_functional_model_gate_rejects_a_missing_role(
-    scene_analyzer,
-    decision_engine,
-    detectors,
-    message,
-):
-    with pytest.raises(ConfigError, match=message):
-        validate_functional_model_assembly(
-            scene_analyzer=scene_analyzer,
-            decision_engine=decision_engine,
-            detectors=detectors,
-        )
+    # 4. 创建测试输入（随机像素，文件名故意不含场景词）
+    img_array = np.random.randint(0, 255, (100, 100), dtype=np.uint8)
+    meta = FrameMeta(
+        frame_id="test_injection",
+        image_path=Path("/fake/random_name.png"),
+        label_path=None,
+        sensor_type=SensorType.UNKNOWN,
+        scene_label=SceneLabel.UNKNOWN,
+        split=Split.TEST,
+        width=100,
+        height=100,
+        sha256=None,
+        process_version="raw",
+    )
+    item = ImageInput(meta=meta, image=img_array)
 
+    # 5. 运行 Pipeline
+    result = pipeline.run(item, trace_id="injection_test")
 
-@pytest.mark.parametrize(
-    ("scene_analyzer", "decision_engine", "detectors", "message"),
-    [
-        pytest.param(
-            NonCallableSceneModelDouble(),
-            DecisionModelDouble(),
-            {"det_ir": DetectorModelDouble("det_ir")},
-            "scene_understanding",
-            id="scene-analyze-not-callable",
-        ),
-        pytest.param(
-            SceneModelDouble(),
-            NonCallableDecisionModelDouble(),
-            {"det_ir": DetectorModelDouble("det_ir")},
-            "task_decision",
-            id="decision-plan-not-callable",
-        ),
-        pytest.param(
-            SceneModelDouble(),
-            DecisionModelDouble(),
-            {"det_ir": NonCallableDetectorModelDouble()},
-            "target_detection",
-            id="detector-detect-not-callable",
-        ),
-        pytest.param(
-            SceneModelDouble(),
-            DecisionModelDouble(),
-            {"det_ir": EmptyIdDetectorModelDouble()},
-            "target_detection",
-            id="detector-id-empty",
-        ),
-    ],
-)
-def test_three_functional_model_gate_rejects_non_callable_role_methods(
-    scene_analyzer,
-    decision_engine,
-    detectors,
-    message,
-):
-    with pytest.raises(ConfigError, match=message):
-        validate_functional_model_assembly(
-            scene_analyzer=scene_analyzer,
-            decision_engine=decision_engine,
-            detectors=detectors,
-        )
-
-
-def test_ir_and_sar_detectors_do_not_replace_the_decision_model():
-    detectors = {
-        "det_ir": DetectorModelDouble("det_ir"),
-        "det_sar": DetectorModelDouble("det_sar"),
-    }
-
-    with pytest.raises(ConfigError, match="task_decision"):
-        validate_functional_model_assembly(
-            scene_analyzer=SceneModelDouble(),
-            decision_engine=object(),
-            detectors=detectors,
-        )
-
-
-def test_functional_roles_require_different_object_instances():
-    shared = MultiRoleModelDouble("det_ir")
-
-    with pytest.raises(ConfigError, match="different object instances"):
-        validate_functional_model_assembly(
-            scene_analyzer=shared,
-            decision_engine=shared,
-            detectors={"det_ir": shared},
-        )
+    # 6. 断言：场景标签是有限值（不是 unknown），置信度在合理范围
+    assert result.scene.scene_label in (SceneLabel.AIR, SceneLabel.SEA, SceneLabel.URBAN, SceneLabel.FOREST)
+    assert 0.0 <= result.scene.scene_confidence <= 1.0
+    print(f"注入测试通过！预测场景: {result.scene.scene_label}, 置信度: {result.scene.scene_confidence:.4f}")

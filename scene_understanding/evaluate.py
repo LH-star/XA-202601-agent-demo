@@ -1,0 +1,111 @@
+import argparse
+import json
+import os
+import torch
+import torch.nn as nn
+from torch.utils.data import DataLoader, Subset
+from torchvision import transforms
+from data_pipeline.dataset import MultiModalManifestDataset
+from sklearn.metrics import accuracy_score, f1_score, confusion_matrix
+from collections import defaultdict
+
+def main():
+    parser = argparse.ArgumentParser(description="评估四类场景分类模型")
+    parser.add_argument("--manifest", required=True, help="场景清单文件路径（如 docs/scene_manifest.csv）")
+    parser.add_argument("--model", required=True, help="模型目录路径（如 artifacts/models/scene/scene_v1）")
+    args = parser.parse_args()
+
+    print(f"数据清单: {args.manifest}")
+    print(f"模型目录: {args.model}")
+
+    # 数据预处理（与训练时一致）
+    transform = transforms.Compose([
+        transforms.Grayscale(num_output_channels=1),
+        transforms.Resize((224, 224)),
+        transforms.ToTensor(),
+        transforms.Normalize(mean=[0.5], std=[0.5])
+    ])
+
+    manifest_path = args.manifest
+
+    full_dataset = MultiModalManifestDataset(
+        manifest_path,
+        mode="classification",
+        transform=transform
+    )
+
+    test_indices = [
+        i for i, row in enumerate(full_dataset.rows)
+        if row.get("split") == "test"
+    ]
+    print(f"测试集: {len(test_indices)} 张")
+
+    test_dataset = Subset(full_dataset, test_indices)
+    test_loader = DataLoader(test_dataset, batch_size=32, shuffle=False)
+
+    # 加载模型
+    from torchvision.models import resnet18
+    model = resnet18(weights=None)
+    model.conv1 = nn.Conv2d(1, 64, kernel_size=7, stride=2, padding=3, bias=False)
+    model.fc = nn.Linear(model.fc.in_features, 4)
+
+    model_path = os.path.join(args.model, "model.pth")
+    model.load_state_dict(torch.load(model_path, map_location=torch.device('cpu')))
+    model.eval()
+
+    # 推理
+    all_labels = []
+    all_preds = []
+    sensor_types = []
+    scene_labels = []
+
+    with torch.no_grad():
+        for batch in test_loader:
+            images = batch['image']
+            labels = batch['target']
+            outputs = model(images)
+            _, predicted = torch.max(outputs, 1)
+
+            all_labels.extend(labels.numpy().tolist())
+            all_preds.extend(predicted.numpy().tolist())
+            sensor_types.extend(batch.get('sensor_type', ['UNKNOWN'] * len(labels)))
+            scene_labels.extend(batch.get('scene_label', ['UNKNOWN'] * len(labels)))
+
+    # 计算指标
+    accuracy = accuracy_score(all_labels, all_preds)
+    macro_f1 = f1_score(all_labels, all_preds, average='macro')
+    conf_matrix = confusion_matrix(all_labels, all_preds)
+
+    print(f"\n测试集准确率: {accuracy:.4f}")
+    print(f"Macro-F1: {macro_f1:.4f}")
+    print("混淆矩阵:")
+    print(conf_matrix)
+
+    # 按 sensor×scene 分组统计
+    print("\n按 sensor×scene 分组统计:")
+    sensor_scene_counts = defaultdict(int)
+    for i, (sensor, scene) in enumerate(zip(sensor_types, scene_labels)):
+        if i < len(all_preds):
+            key = f"{sensor}_{scene}"
+            sensor_scene_counts[key] += 1
+    for key, count in sorted(sensor_scene_counts.items()):
+        print(f"  {key}: {count}")
+
+    # 保存评估结果
+    results = {
+        "accuracy": accuracy,
+        "macro_f1": macro_f1,
+        "confusion_matrix": conf_matrix.tolist(),
+        "sensor_scene_counts": dict(sensor_scene_counts),
+        "model_version": "scene_v1",
+        "data_version": "base_split_v1"
+    }
+
+    os.makedirs("docs/metrics", exist_ok=True)
+    with open("docs/metrics/scene_v1.json", "w") as f:
+        json.dump(results, f, indent=2)
+
+    print("\n评估结果已保存到 docs/metrics/scene_v1.json")
+
+if __name__ == "__main__":
+    main()

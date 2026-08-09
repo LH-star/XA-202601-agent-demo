@@ -1,0 +1,13 @@
+scene_v1:
+  model_id: scene_v1
+  version: v1.0
+  owner: 朱-JF
+  module: scene
+  backend: pytorch
+  artifact_path: artifacts/models/scene/scene_v1/model.pth
+  sha256: efbcb0a32668494df81cbab07e673173956050f4c19eaabc79fe597e5b6c0a49
+  input_size: [224, 224]
+  dataset_version: base_split_v1
+  reproduce_command: python -m scene_understanding.train --manifest docs/scene_manifest.csv --output artifacts/models/scene/scene_v1 --seed 20260705
+  config_path: scene_understanding/configs/scene_v1.yaml
+  metrics_path: docs/metrics/scene_v1.json
