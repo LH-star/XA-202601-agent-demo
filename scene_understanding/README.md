@@ -26,7 +26,8 @@ python -m pip install -r scene_understanding/requirements.txt
 
 ## 当前状态
 
-场景分类模型（v1）已完成训练和评估，可作为正式场景识别模型使用。
+场景分类模型（v1）候选版本已提交，仍在验收中。
+本模块当前为候选实现，待 Issue #21 全部验收通过并完成正式装配后，方可作为正式场景识别模型使用。
 
 ### 模型信息
 
@@ -104,7 +105,7 @@ ONNX 路径: scene_v1.onnx
 - 它使用 `FrameMeta` 和文件名解析 `IR/SAR`、`air/sea/urban/forest`，并返回 v1 `SceneResult`。
 - 该实现用于 Contracts v1 参考链路和烟雾测试，不是训练得到的场景模型，不能用于报告分类准确率、Macro-F1 或真实泛化能力。
 
-当前结论：参考 `SceneAnalyzer` 已接入 V1 Pipeline；正式训练场景模型尚未实现。
+当前结论：参考 `SceneAnalyzer` 已接入 V1 Pipeline；候选 `PixelSceneAnalyzer` 已提交，待 Issue #21 验收通过后替换该 reference。
 
 正式实现必须实现 `common.interfaces.SceneAnalyzer`，接收 `ImageInput` 并返回 `SceneResult`。模型代码留在本目录，权重放在 `artifacts/models/scene/<model_id>/`，由同学 1 通过 `PipelineComponents.scene_analyzer` 注册；详见 [正式模型接入指南](../docs/model_integration_guide.md)。
 
@@ -119,12 +120,11 @@ ONNX 路径: scene_v1.onnx
 
 ### 负责人接下来要完成的事项
 
-- 基于 `docs/scene_manifest.csv` 训练四类场景模型，并按固定 test split 报告指标与混淆矩阵。
-- 实现 `common/interfaces.py` 中的 v1 `SceneAnalyzer.analyze(ImageInput, trace_id)`。
+- ~~基于 `docs/scene_manifest.csv` 训练四类场景模型，并按固定 test split 报告指标与混淆矩阵。~~（已完成，见上方性能指标）
+- ~~实现 `common/interfaces.py` 中的 v1 `SceneAnalyzer.analyze(ImageInput, trace_id)`。~~（已完成，见 `adapter.py`）
 - 输出 v1 `SceneResult`，保持 `frame_id`、`trace_id`、sensor 和 warning 语义一致。
 - 与同学 6 约定模型导出输入、shape、dtype 和版本记录，但不在本模块实现部署 backend。
 - 先完成 IR-only、SAR-only 场景基线；只有确认配对关系后再评估双分支注意力融合，并保留单模态对照实验。
-
 ## 输入类型（v1）
 
 `ImageInput` 与运行级 `trace_id`。

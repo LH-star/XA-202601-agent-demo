@@ -1,31 +1,67 @@
 import numpy as np
 from pathlib import Path
-from PIL import Image
+from dataclasses import replace
 from common.contracts import ImageInput, FrameMeta, SensorType, SceneLabel, Split
 from scene_understanding.adapter import PixelSceneAnalyzer
 
 
-def test_adapter_does_not_depend_on_filename():
-    """防泄漏测试：修改文件名和 metadata，模型预测必须不变"""
-    # 1. 创建一张固定的测试图像
-    img_array = np.random.randint(0, 255, (100, 100), dtype=np.uint8)
+def test_adapter_ignores_filename_and_metadata():
+    """防泄漏测试：修改文件名、frame_id、scene_label 后预测结果不变"""
+    # 1. 创建固定的测试像素
+    pixels = np.random.randint(0, 255, (100, 100), dtype=np.uint8)
 
-    # 2. 构造两个不同的文件名/元数据，但图像内容相同
-    meta1 = FrameMeta(
-        frame_id="test1",
+    # 2. 创建基础 metadata
+    base_meta = FrameMeta(
+        frame_id="base",
+        image_path=Path("/fake/image.png"),
+        label_path=None,
+        sensor_type=SensorType.UNKNOWN,
+        scene_label=SceneLabel.UNKNOWN,
+        split=Split.TEST,
+        width=100,
+        height=100,
+        sha256=None,
+        process_version="raw",
+    )
+
+    # 3. 构造不同的 metadata（文件名、frame_id、scene_label 都不同）
+    meta_a = replace(
+        base_meta,
+        frame_id="frame_a",
         image_path=Path("/fake/urban_image.png"),
-        label_path=None,
-        sensor_type=SensorType.UNKNOWN,
-        scene_label=SceneLabel.UNKNOWN,
-        split=Split.TEST,
-        width=100,
-        height=100,
-        sha256=None,
-        process_version="raw",
+        scene_label=SceneLabel.URBAN,
     )
-    meta2 = FrameMeta(
-        frame_id="test2",
+    meta_b = replace(
+        base_meta,
+        frame_id="frame_b",
         image_path=Path("/fake/random_name.png"),
+        scene_label=SceneLabel.FOREST,
+    )
+
+    item_a = ImageInput(meta=meta_a, image=pixels.copy())
+    item_b = ImageInput(meta=meta_b, image=pixels.copy())
+
+    # 4. 加载模型并预测
+    analyzer = PixelSceneAnalyzer("artifacts/models/scene/scene_v1/model.pth")
+    result_a = analyzer.analyze(item_a, "trace-1")
+    result_b = analyzer.analyze(item_b, "trace-2")
+
+    # 5. 断言：相同像素得到相同预测（不依赖文件名或 scene_label）
+    assert result_a.scene_label == result_b.scene_label, \
+        f"metadata 影响预测: {result_a.scene_label} vs {result_b.scene_label}"
+    assert result_a.scene_confidence == result_b.scene_confidence, \
+        "置信度因 metadata 变化"
+    print(f"防泄漏测试通过！预测: {result_a.scene_label}, 置信度: {result_a.scene_confidence:.4f}")
+
+
+def test_sensor_type_preserved_from_metadata():
+    """验证 sensor_type 来自元数据，不从文件名猜测"""
+    pixels = np.random.randint(0, 255, (100, 100), dtype=np.uint8)
+
+    # 文件名包含 IR，但元数据指定 UNKNOWN
+    base_meta = FrameMeta(
+        frame_id="test",
+        image_path=Path("/fake/ir_image.png"),
         label_path=None,
         sensor_type=SensorType.UNKNOWN,
         scene_label=SceneLabel.UNKNOWN,
@@ -36,19 +72,11 @@ def test_adapter_does_not_depend_on_filename():
         process_version="raw",
     )
 
-    item1 = ImageInput(meta=meta1, image=img_array)
-    item2 = ImageInput(meta=meta2, image=img_array)
-
-    # 3. 加载模型并预测
+    item = ImageInput(meta=base_meta, image=pixels)
     analyzer = PixelSceneAnalyzer("artifacts/models/scene/scene_v1/model.pth")
+    result = analyzer.analyze(item, "trace-sensor")
 
-    result1 = analyzer.analyze(item1, "trace-1")
-    result2 = analyzer.analyze(item2, "trace-2")
-
-    # 4. 断言：图像相同，预测相同（不依赖文件名）
-    assert result1.scene_label == result2.scene_label, \
-        f"文件名影响预测: {result1.scene_label} vs {result2.scene_label}"
-    assert result1.scene_confidence == result2.scene_confidence, \
-        "置信度因文件名变化"
-
-    print("防泄漏测试通过！模型预测不依赖文件名和 metadata。")
+    # 即使文件名包含 ir，sensor_type 仍为 UNKNOWN
+    assert result.sensor_type == SensorType.UNKNOWN, \
+        f"sensor_type 不应从文件名猜测: {result.sensor_type}"
+    print("sensor_type 来源测试通过！")

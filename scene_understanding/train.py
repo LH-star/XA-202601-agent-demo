@@ -1,32 +1,50 @@
 import argparse
 import os
+import yaml
 import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader, Subset
 from torchvision import transforms
 from data_pipeline.dataset import MultiModalManifestDataset
+from copy import deepcopy
 
 def main():
     parser = argparse.ArgumentParser(description="训练四类场景分类模型")
     parser.add_argument("--manifest", required=True, help="场景清单文件路径（如 docs/scene_manifest.csv）")
+    parser.add_argument("--config", required=True, help="配置文件路径（如 scene_understanding/configs/scene_v1.yaml）")
     parser.add_argument("--output", required=True, help="模型输出目录（如 artifacts/models/scene/scene_v1）")
     parser.add_argument("--seed", type=int, default=20260705, help="随机种子")
+    parser.add_argument("--epochs", type=int, default=None, help="覆盖配置文件中的训练轮数")
     args = parser.parse_args()
+
+    # 读取配置文件
+    with open(args.config, 'r', encoding='utf-8') as f:
+        config = yaml.safe_load(f)
+
+    # 确定最终参数（命令行覆盖配置文件）
+    epochs = args.epochs if args.epochs is not None else config.get('epochs', 30)
+    batch_size = config.get('batch_size', 16)
+    learning_rate = config.get('learning_rate', 0.001)
+
+    # 打印生效配置
+    print(f"配置文件: {args.config}")
+    print(f"数据清单: {args.manifest}")
+    print(f"输出目录: {args.output}")
+    print(f"随机种子: {args.seed}")
+    print(f"训练轮数: {epochs}")
+    print(f"批次大小: {batch_size}")
+    print(f"学习率: {learning_rate}")
 
     # 固定随机种子
     torch.manual_seed(args.seed)
 
-    print(f"数据清单: {args.manifest}")
-    print(f"输出目录: {args.output}")
-    print(f"随机种子: {args.seed}")
-
     # 数据预处理
     transform = transforms.Compose([
-    transforms.Grayscale(num_output_channels=1),  # 转为单通道灰度图
-    transforms.Resize((224, 224)),                
-    transforms.ToTensor(),
-    transforms.Normalize(mean=[0.5], std=[0.5])
-])
+        transforms.Grayscale(num_output_channels=1),
+        transforms.Resize((224, 224)),
+        transforms.ToTensor(),
+        transforms.Normalize(mean=[0.5], std=[0.5])
+    ])
 
     manifest_path = args.manifest
 
@@ -51,18 +69,17 @@ def main():
     train_dataset = Subset(full_dataset, train_indices)
     val_dataset = Subset(full_dataset, val_indices)
 
-    train_loader = DataLoader(train_dataset, batch_size=16, shuffle=True)
-    val_loader = DataLoader(val_dataset, batch_size=16, shuffle=False)
+    train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True)
+    val_loader = DataLoader(val_dataset, batch_size=batch_size, shuffle=False)
 
     from torchvision.models import resnet18
     model = resnet18(weights=None)
     model.conv1 = nn.Conv2d(1, 64, kernel_size=7, stride=2, padding=3, bias=False)
     model.fc = nn.Linear(model.fc.in_features, 4)
 
-    optimizer = torch.optim.Adam(model.parameters(), lr=0.001)
+    optimizer = torch.optim.Adam(model.parameters(), lr=learning_rate)
     criterion = nn.CrossEntropyLoss()
 
-    epochs = 30
     best_acc = 0
     best_state_dict = None
 
@@ -97,9 +114,9 @@ def main():
 
         if acc > best_acc:
             best_acc = acc
-            best_state_dict = model.state_dict().copy()
+            best_state_dict = deepcopy(model.state_dict())
 
-    # 保存最佳模型到输出目录
+    # 保存最佳模型
     os.makedirs(args.output, exist_ok=True)
     model_path = os.path.join(args.output, "model.pth")
     torch.save(best_state_dict, model_path)

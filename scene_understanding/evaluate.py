@@ -81,24 +81,37 @@ def main():
     print("混淆矩阵:")
     print(conf_matrix)
 
-    # 按 sensor×scene 分组统计
-    print("\n按 sensor×scene 分组统计:")
-    sensor_scene_counts = defaultdict(int)
+    # 按 sensor×scene 分组统计（含准确率）
+    sensor_scene_metrics = {}
+    sensor_scene_data = defaultdict(lambda: {"correct": 0, "total": 0})
+
     for i, (sensor, scene) in enumerate(zip(sensor_types, scene_labels)):
         if i < len(all_preds):
             key = f"{sensor}_{scene}"
-            sensor_scene_counts[key] += 1
-    for key, count in sorted(sensor_scene_counts.items()):
-        print(f"  {key}: {count}")
+            sensor_scene_data[key]["total"] += 1
+            if all_labels[i] == all_preds[i]:
+                sensor_scene_data[key]["correct"] += 1
+
+    print("\n按 sensor×scene 分组指标:")
+    for key, stats in sorted(sensor_scene_data.items()):
+        acc = stats["correct"] / stats["total"] if stats["total"] > 0 else 0.0
+        sensor_scene_metrics[key] = {
+            "support": stats["total"],
+            "accuracy": acc
+        }
+        print(f"  {key}: support={stats['total']}, accuracy={acc:.4f}")
 
     # 保存评估结果
     results = {
         "accuracy": accuracy,
         "macro_f1": macro_f1,
         "confusion_matrix": conf_matrix.tolist(),
-        "sensor_scene_counts": dict(sensor_scene_counts),
+        "sensor_scene_metrics": sensor_scene_metrics,
         "model_version": "scene_v1",
-        "data_version": "base_split_v1"
+        "data_version": "base_split_v1",
+        "sha256": "efbcb0a32668494df81cbab07e673173956050f4c19eaabc79fe597e5b6c0a49",
+        "test_samples": len(all_labels),
+        "classes": ["air", "sea", "urban", "forest"]
     }
 
     os.makedirs("docs/metrics", exist_ok=True)

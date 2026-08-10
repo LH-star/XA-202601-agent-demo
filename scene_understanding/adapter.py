@@ -20,8 +20,9 @@ class PixelSceneAnalyzer:
         self.model = model.to(device)
         self.model.eval()
 
-        # 预处理
+        # 预处理（与训练保持一致：灰度图 -> resize -> tensor -> 归一化）
         self.transform = transforms.Compose([
+            transforms.Grayscale(num_output_channels=1),
             transforms.Resize((224, 224)),
             transforms.ToTensor(),
             transforms.Normalize(mean=[0.5], std=[0.5])
