@@ -47,12 +47,21 @@ training:
   imgsz: 640                   # input image size
 
 # ── 增量训练数据 ───────────────────────────────────────────────
-# 绝对禁止包含 base_train 图片或标签。
-# 仅使用 new_class_ids 对应的样本（训练 split）。
+# ⚠️ 代理阶段说明：
+#   当前仅有 base_train 样本可用于代理算法验证。stage_filter 使用
+#   base_train 是因为尚无官方 incremental_round_N 数据（8 月到达）。
+#   data_config.py 会在生成训练数据时：
+#     1. 过滤 YOLO 标签中的 old class 标注行
+#     2. 拒绝 base_test / test / base_val / val 进入训练
+#     3. 拒绝未登记的增量 stage
+#   因此代理训练虽然使用 base_train 的图像文件，但不会消费旧类标签。
+#   正式训练必须切换为官方 incremental_round_N stage。
+#
+#   绝对禁止：base_test、test、base_val、val、未登记 stage。
 incremental_data:
   manifest: "docs/incremental_split_manifest.csv"
   class_filter: [3]             # 仅训练 new_class_ids
-  stage_filter: ["base_train"]  # 仅训练集的 new 类样本
+  stage_filter: ["base_train"]  # ⚠️ proxy only — 正式切换为 ["incremental_round_1"]
 
 # ── Base 模型 ──────────────────────────────────────────────────
 # checkpoint 路径由 CLI --base-checkpoint 参数覆盖。

@@ -154,6 +154,40 @@ class TestExtendYoloHead:
         with pytest.raises(ValueError, match="No Conv2d layers"):
             extend_yolo_head(model, old_class_count=999, added_class_count=1)
 
+    def test_updates_detect_nc_when_present(self):
+        """Detect.nc must be updated to reflect extended class count."""
+        model = _MockYOLO(num_classes=4)
+        # Simulate a real Detect head by adding nc/no attributes
+        model.detect.nc = 4
+        model.detect.no = 4 + 64  # nc + reg_max*4 (for reg_max=16)
+        extend_yolo_head(model, old_class_count=4, added_class_count=2)
+        assert model.detect.nc == 6
+        # no should increase by added_class_count
+        assert model.detect.no == 6 + 64
+
+    def test_updates_detect_nc_when_only_nc_present(self):
+        """When only nc is present (no no), nc is still updated."""
+        model = _MockYOLO(num_classes=4)
+        model.detect.nc = 4
+        extend_yolo_head(model, old_class_count=4, added_class_count=3)
+        assert model.detect.nc == 7
+
+    def test_detect_without_nc_still_works(self):
+        """Head extension must not crash when Detect has no nc/no attrs."""
+        model = _MockYOLO(num_classes=4)
+        # No nc, no no — extension should still succeed
+        extend_yolo_head(model, old_class_count=4, added_class_count=1)
+        assert model.detect.cls_conv.out_channels == 5
+
+    def test_detect_nc_equals_new_total_after_extension(self):
+        """Regression: nc must always equal old_class_count + added_class_count."""
+        for old, add in [(4, 1), (4, 3), (10, 5)]:
+            model = _MockYOLO(num_classes=old)
+            model.detect.nc = old
+            extend_yolo_head(model, old_class_count=old, added_class_count=add)
+            assert model.detect.nc == old + add
+            assert model.detect.cls_conv.out_channels == old + add
+
 
 # ---------------------------------------------------------------------------
 # KDLoss
@@ -187,8 +221,20 @@ class TestKDLoss:
         loss_high = kd_high_t(student, teacher)
         loss_low = kd_low_t(student, teacher)
 
-        # Higher temperature → softer distribution → lower KL divergence
-        assert loss_high.item() < loss_low.item()
+        # At higher T the teacher distribution is softer, so the raw
+        # (unscaled) KL divergence is smaller.  The T² scaling factor
+        # (standard in KD literature) means the *scaled* loss can be
+        # larger at higher T.  We verify that the unscaled KL follows
+        # the expected direction.
+        kl_high_unscaled = loss_high / (10.0 * 10.0)
+        kl_low_unscaled = loss_low / (1.0 * 1.0)
+        assert kl_high_unscaled.item() < kl_low_unscaled.item(), (
+            f"Higher T should produce smaller unscaled KL: "
+            f"T=10 KL={kl_high_unscaled:.4f}, T=1 KL={kl_low_unscaled:.4f}"
+        )
+        # The total KD loss with T² scaling is non-zero in both cases.
+        assert loss_high.item() > 0
+        assert loss_low.item() > 0
 
     def test_raises_on_invalid_old_class_count(self):
         with pytest.raises(ValueError):
@@ -409,6 +455,7 @@ class TestBuildProxyDataYAML:
             new_class_ids={3},
             old_class_ids={0, 1, 2},
             stage_filter={"base_train"},
+            allow_base_train=True,
         )
 
         assert result["train_images"] == 1
@@ -447,6 +494,7 @@ class TestBuildProxyDataYAML:
             output_path=output,
             new_class_ids={3},
             stage_filter={"base_train"},
+            allow_base_train=True,
         )
         assert result["train_images"] == 0
 
@@ -473,6 +521,7 @@ class TestBuildProxyDataYAML:
             output_path=output,
             new_class_ids={3},
             stage_filter={"base_train"},
+            allow_base_train=True,
         )
         assert result["train_images"] == 0
 
@@ -504,9 +553,204 @@ class TestBuildProxyDataYAML:
             output_path=output,
             new_class_ids={3},
             stage_filter={"base_train"},
+            allow_base_train=True,
         )
         assert result["train_images"] == 0
         assert len(result["missing"]) == 1
+
+    # ---- Stage guard tests --------------------------------------------------
+
+    def test_rejects_base_test_in_stage_filter(self, tmp_path):
+        """base_test must not be used as a training stage."""
+        from incremental.data_config import build_proxy_data_yaml
+
+        manifest = tmp_path / "manifest.csv"
+        manifest.write_text(
+            "image_path,label_path,split,stage,class_ids,sensor_type,scene_label\n",
+            encoding="utf-8",
+        )
+        output = tmp_path / "proxy_data.yaml"
+        with pytest.raises(SystemExit):
+            build_proxy_data_yaml(
+                manifest_path=manifest,
+                output_path=output,
+                new_class_ids={3},
+                stage_filter={"base_test"},
+            )
+
+    def test_rejects_test_in_stage_filter(self, tmp_path):
+        """'test' must not be used as a training stage."""
+        from incremental.data_config import build_proxy_data_yaml
+
+        manifest = tmp_path / "manifest.csv"
+        manifest.write_text(
+            "image_path,label_path,split,stage,class_ids,sensor_type,scene_label\n",
+            encoding="utf-8",
+        )
+        output = tmp_path / "proxy_data.yaml"
+        with pytest.raises(SystemExit):
+            build_proxy_data_yaml(
+                manifest_path=manifest,
+                output_path=output,
+                new_class_ids={3},
+                stage_filter={"test"},
+            )
+
+    def test_rejects_base_val_in_stage_filter(self, tmp_path):
+        """base_val must not be used as a training stage."""
+        from incremental.data_config import build_proxy_data_yaml
+
+        manifest = tmp_path / "manifest.csv"
+        manifest.write_text(
+            "image_path,label_path,split,stage,class_ids,sensor_type,scene_label\n",
+            encoding="utf-8",
+        )
+        output = tmp_path / "proxy_data.yaml"
+        with pytest.raises(SystemExit):
+            build_proxy_data_yaml(
+                manifest_path=manifest,
+                output_path=output,
+                new_class_ids={3},
+                stage_filter={"base_val"},
+            )
+
+    def test_rejects_val_in_stage_filter(self, tmp_path):
+        """'val' must not be used as a training stage."""
+        from incremental.data_config import build_proxy_data_yaml
+
+        manifest = tmp_path / "manifest.csv"
+        manifest.write_text(
+            "image_path,label_path,split,stage,class_ids,sensor_type,scene_label\n",
+            encoding="utf-8",
+        )
+        output = tmp_path / "proxy_data.yaml"
+        with pytest.raises(SystemExit):
+            build_proxy_data_yaml(
+                manifest_path=manifest,
+                output_path=output,
+                new_class_ids={3},
+                stage_filter={"val"},
+            )
+
+    def test_rejects_unregistered_incremental_stage(self, tmp_path):
+        """Unregistered stages that don't start with 'incremental' are rejected."""
+        from incremental.data_config import build_proxy_data_yaml
+
+        manifest = tmp_path / "manifest.csv"
+        manifest.write_text(
+            "image_path,label_path,split,stage,class_ids,sensor_type,scene_label\n",
+            encoding="utf-8",
+        )
+        output = tmp_path / "proxy_data.yaml"
+        with pytest.raises(SystemExit):
+            build_proxy_data_yaml(
+                manifest_path=manifest,
+                output_path=output,
+                new_class_ids={3},
+                stage_filter={"random_unknown_stage"},
+            )
+
+    def test_allows_incremental_round_stages(self, tmp_path):
+        """incremental_round_N stages are allowed (future official rounds)."""
+        from incremental.data_config import build_proxy_data_yaml
+
+        manifest = tmp_path / "manifest.csv"
+        manifest.write_text(
+            "image_path,label_path,split,stage,class_ids,sensor_type,scene_label\n",
+            encoding="utf-8",
+        )
+        output = tmp_path / "proxy_data.yaml"
+        # Should NOT raise (starts with 'incremental')
+        result = build_proxy_data_yaml(
+            manifest_path=manifest,
+            output_path=output,
+            new_class_ids={3},
+            stage_filter={"incremental_round_1"},
+        )
+        assert result["train_images"] == 0
+
+    def test_rejects_mixed_forbidden_and_allowed_stages(self, tmp_path):
+        """A mix of allowed + forbidden stages in stage_filter is rejected."""
+        from incremental.data_config import build_proxy_data_yaml
+
+        manifest = tmp_path / "manifest.csv"
+        manifest.write_text(
+            "image_path,label_path,split,stage,class_ids,sensor_type,scene_label\n",
+            encoding="utf-8",
+        )
+        output = tmp_path / "proxy_data.yaml"
+        with pytest.raises(SystemExit):
+            build_proxy_data_yaml(
+                manifest_path=manifest,
+                output_path=output,
+                new_class_ids={3},
+                stage_filter={"base_train", "base_test"},
+            )
+
+    def test_rejects_base_train_when_allow_base_train_is_false(self, tmp_path):
+        """base_train must be rejected when allow_base_train=False (default)."""
+        from incremental.data_config import build_proxy_data_yaml
+
+        manifest = tmp_path / "manifest.csv"
+        manifest.write_text(
+            "image_path,label_path,split,stage,class_ids,sensor_type,scene_label\n",
+            encoding="utf-8",
+        )
+        output = tmp_path / "proxy_data.yaml"
+        with pytest.raises(SystemExit, match="allow_base_train"):
+            build_proxy_data_yaml(
+                manifest_path=manifest,
+                output_path=output,
+                new_class_ids={3},
+                stage_filter={"base_train"},
+                # allow_base_train defaults to False
+            )
+
+    # ---- Label filtering tests ----------------------------------------------
+
+    def test_filters_old_class_ids_from_labels(self, tmp_path):
+        """YOLO labels must have old-class lines removed."""
+        from incremental.data_config import build_proxy_data_yaml
+
+        manifest = tmp_path / "manifest.csv"
+        img_dir = tmp_path / "images" / "train"
+        img_dir.mkdir(parents=True)
+        lbl_dir = tmp_path / "labels" / "train"
+        lbl_dir.mkdir(parents=True)
+
+        test_img = img_dir / "test001.png"
+        test_img.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 100)
+        test_lbl = lbl_dir / "test001.txt"
+        # Mixed label: class 0 (old), class 3 (new)
+        test_lbl.write_text("0 0.5 0.5 0.1 0.1\n3 0.3 0.3 0.2 0.2\n", encoding="utf-8")
+
+        manifest.write_text(
+            "image_path,label_path,split,stage,class_ids,sensor_type,scene_label\n"
+            f"{test_img},{test_lbl},train,base_train,3,IR,air\n",
+            encoding="utf-8",
+        )
+
+        output = tmp_path / "proxy_data.yaml"
+        result = build_proxy_data_yaml(
+            manifest_path=manifest,
+            output_path=output,
+            new_class_ids={3},
+            old_class_ids={0, 1, 2},
+            stage_filter={"base_train"},
+            allow_base_train=True,
+        )
+
+        assert result["train_images"] == 1
+
+        # Check that proxy label file was created and only has class 3
+        proxy_dir = tmp_path / "proxy_dataset" / "labels" / "train"
+        assert proxy_dir.is_dir()
+        proxy_labels = list(proxy_dir.glob("*.txt"))
+        assert len(proxy_labels) == 1
+        content = proxy_labels[0].read_text(encoding="utf-8")
+        lines = [l.strip() for l in content.splitlines() if l.strip()]
+        assert len(lines) == 1
+        assert lines[0].startswith("3 ")
 
 
 # ---------------------------------------------------------------------------
@@ -632,6 +876,88 @@ class TestTrainIncrementalCLI:
         with pytest.raises(SystemExit):
             main(["--config", str(config_path)])
 
+    def test_synthetic_smoke_flag_accepted(self, tmp_path, monkeypatch):
+        """--synthetic-smoke flag is accepted at CLI parse time."""
+        import yaml as _yaml
+
+        monkeypatch.chdir(tmp_path)
+
+        config_dir = tmp_path / "incremental" / "configs"
+        config_dir.mkdir(parents=True)
+        config_path = config_dir / "test_config.yaml"
+        config = {
+            "experiment": {
+                "name": "test",
+                "method": "kd_lwf",
+                "seed": 42,
+                "data_version": "proxy_v1",
+                "proxy_split": {
+                    "old_class_ids": [0, 1, 2],
+                    "new_class_ids": [3],
+                },
+            },
+            "training": {
+                "epochs": 1,
+                "batch_size": 2,
+                "learning_rate": 0.001,
+                "weight_decay": 0.0005,
+                "kd_temperature": 3.0,
+                "kd_alpha": 0.5,
+                "device": "cpu",
+                "imgsz": 640,
+            },
+            "incremental_data": {
+                "manifest": "docs/incremental_split_manifest.csv",
+                "class_filter": [3],
+                "stage_filter": ["base_train"],
+            },
+            "base_model": {
+                "checkpoint": None,
+                "detector_id": "det_ir",
+                "model_version": "det_ir_v1",
+                "class_count": 4,
+            },
+            "output": {"dir": str(tmp_path / "output")},
+        }
+        config_path.write_text(_yaml.safe_dump(config), encoding="utf-8")
+
+        from incremental.train_incremental import main
+
+        # --dry-run --synthetic-smoke should validate config and return
+        # without trying to load the model
+        main(["--config", str(config_path), "--dry-run", "--synthetic-smoke"])
+
+    def test_real_training_without_checkpoint_fails(self, tmp_path, monkeypatch):
+        """Without --synthetic-smoke, missing checkpoint raises SystemExit."""
+        import yaml as _yaml
+
+        monkeypatch.chdir(tmp_path)
+
+        config_dir = tmp_path / "incremental" / "configs"
+        config_dir.mkdir(parents=True)
+        config_path = config_dir / "test_config.yaml"
+        config = {
+            "experiment": {
+                "name": "test",
+                "method": "kd_lwf",
+                "seed": 42,
+                "data_version": "proxy_v1",
+                "proxy_split": {
+                    "old_class_ids": [0, 1, 2],
+                    "new_class_ids": [3],
+                },
+            },
+            "incremental_data": {"class_filter": [3]},
+            "base_model": {"checkpoint": None},
+            "output": {"dir": str(tmp_path / "output")},
+        }
+        config_path.write_text(_yaml.safe_dump(config), encoding="utf-8")
+
+        from incremental.train_incremental import main
+
+        with pytest.raises(SystemExit):
+            main(["--config", str(config_path)])  # no --synthetic-smoke → fails
+
 
 # ---------------------------------------------------------------------------
 # _sha256_hex helper
@@ -658,3 +984,261 @@ class TestSHA256Helper:
         assert len(h) == 64
         # Known SHA256 of empty file
         assert h == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
+
+# ---------------------------------------------------------------------------
+# Real Ultralytics Detect head smoke test
+# ---------------------------------------------------------------------------
+
+
+class TestRealUltralyticsDetectHead:
+    """Verify head extension against a real Ultralytics Detect module.
+
+    These tests require ``ultralytics`` to be installed; they skip
+    gracefully when it is not available (CI / lightweight envs).
+
+    In YOLOv8 Detect:
+    * ``cv2`` = bbox/DFL regression head (output = 4 * reg_max).
+    * ``cv3`` = classification head (output = nc).
+    * ``cv3[i][-1]`` is the last ``Conv2d`` in the Sequential whose
+      ``out_channels`` equals ``nc`` — this is what we extend.
+    """
+
+    @pytest.fixture
+    def real_detect(self):
+        """Build a real Ultralytics YOLOv8 Detect head."""
+        ultralytics = pytest.importorskip("ultralytics")
+        from ultralytics.nn.modules import Detect
+
+        detect = Detect(nc=4, ch=(64,))
+        return detect
+
+    @staticmethod
+    def _last_class_conv(detect) -> torch.Tensor:
+        """Return the weight tensor of the last Conv2d in cv3[0]."""
+        # cv3[0] is a Sequential whose last child is nn.Conv2d(nc, kernel=1).
+        seq = detect.cv3[0]
+        # Find the last Conv2d in the Sequential
+        for mod in reversed(list(seq.children())):
+            if isinstance(mod, nn.Conv2d):
+                return mod.weight
+        raise AssertionError("No Conv2d found in cv3[0]")
+
+    def test_real_detect_nc_updated(self, real_detect):
+        """Detect.nc must be updated to old+new after extension."""
+        old_nc = real_detect.nc
+        old_no = real_detect.no
+        assert old_nc == 4
+
+        class _Wrapper(nn.Module):
+            def __init__(self, detect):
+                super().__init__()
+                self.detect = detect
+
+        wrapper = _Wrapper(real_detect)
+        extend_yolo_head(wrapper, old_class_count=4, added_class_count=2)
+
+        assert real_detect.nc == 6
+        # no = nc + reg_portion; reg_portion = old_no - old_nc (unchanged).
+        expected_no = old_no + 2  # +added_class_count
+        assert real_detect.no == expected_no, (
+            f"no should be {expected_no} (old_no={old_no} + 2 new classes), "
+            f"got {real_detect.no}"
+        )
+
+    def test_real_detect_cv3_out_channels_increased(self, real_detect):
+        """cv3 classification conv out_channels must increase by added_class_count."""
+        old_nc = real_detect.nc
+
+        # Find last Conv2d in cv3[0] and check its out_channels
+        seq = real_detect.cv3[0]
+        last_conv = [m for m in seq.children() if isinstance(m, nn.Conv2d)][-1]
+        old_out = last_conv.out_channels
+        assert old_out == old_nc
+
+        class _Wrapper(nn.Module):
+            def __init__(self, detect):
+                super().__init__()
+                self.detect = detect
+
+        wrapper = _Wrapper(real_detect)
+        extend_yolo_head(wrapper, old_class_count=old_nc, added_class_count=2)
+
+        # Find the new last Conv2d (it was replaced by _extend_conv2d_out_channels)
+        seq = real_detect.cv3[0]
+        new_last_conv = [m for m in seq.children() if isinstance(m, nn.Conv2d)][-1]
+        assert new_last_conv.out_channels == old_out + 2
+        assert real_detect.nc == old_nc + 2
+
+    def test_real_detect_new_weights_not_all_zero(self, real_detect):
+        """New class channels must be initialised (not all zeros)."""
+        old_nc = real_detect.nc
+        old_weight = self._last_class_conv(real_detect).clone()
+
+        class _Wrapper(nn.Module):
+            def __init__(self, detect):
+                super().__init__()
+                self.detect = detect
+
+        wrapper = _Wrapper(real_detect)
+        extend_yolo_head(wrapper, old_class_count=old_nc, added_class_count=2)
+
+        new_weight = self._last_class_conv(real_detect)
+        new_channels = new_weight[old_nc:]
+        assert not torch.allclose(
+            new_channels, torch.zeros_like(new_channels)
+        ), "New class channels should be initialised, not zero"
+
+    def test_real_detect_old_weights_unchanged(self, real_detect):
+        """Old class weights must be preserved exactly."""
+        old_nc = real_detect.nc
+        old_weight = self._last_class_conv(real_detect).clone()
+
+        class _Wrapper(nn.Module):
+            def __init__(self, detect):
+                super().__init__()
+                self.detect = detect
+
+        wrapper = _Wrapper(real_detect)
+        extend_yolo_head(wrapper, old_class_count=old_nc, added_class_count=2)
+
+        new_weight = self._last_class_conv(real_detect)
+        new_old_channels = new_weight[:old_nc]
+        assert torch.allclose(old_weight[:old_nc], new_old_channels)
+
+
+# ---------------------------------------------------------------------------
+# KD loss channel selection tests
+# ---------------------------------------------------------------------------
+
+
+class TestKDChannelSelection:
+    """Verify that _compute_yolo_kd_loss uses classification channels only."""
+
+    def test_bbox_channels_do_not_affect_kd(self):
+        """Changing bbox/DFL regression channels must not change KD loss."""
+        from incremental.train_incremental import _compute_yolo_kd_loss
+
+        old_c = 3
+        reg = 64  # pseudonym for 4*reg_max
+
+        # Student: (B, reg + old_c + new_c, H, W)
+        sp = [torch.randn(2, reg + old_c + 1, 8, 8)]
+        tp = [torch.randn(2, reg + old_c, 8, 8)]
+
+        kd1 = _compute_yolo_kd_loss(sp, tp, old_c, temperature=3.0)
+
+        # Mutate only bbox channels [0:reg], keep class channels identical.
+        sp2 = [sp[0].clone()]
+        sp2[0][:, :reg] = torch.randn(2, reg, 8, 8)
+        tp2 = [tp[0].clone()]
+
+        kd2 = _compute_yolo_kd_loss(sp2, tp2, old_c, temperature=3.0)
+        # Because classification channels are unchanged, KD should match.
+        # We use a small tolerance since float order may differ slightly.
+        assert torch.allclose(kd1, kd2, atol=1e-5), (
+            f"KD changed when only bbox channels were modified: {kd1} vs {kd2}"
+        )
+
+    def test_old_class_logits_change_affects_kd(self):
+        """Changing old-class logits must change the KD loss."""
+        from incremental.train_incremental import _compute_yolo_kd_loss
+
+        old_c = 3
+        reg = 64
+
+        sp = [torch.randn(2, reg + old_c + 1, 8, 8)]
+        tp = [torch.randn(2, reg + old_c, 8, 8)]
+
+        kd1 = _compute_yolo_kd_loss(sp, tp, old_c, temperature=3.0)
+
+        # Mutate old-class channels (last old_c channels of teacher = last old_c channels)
+        sp2 = [sp[0].clone()]
+        new_c = 1
+        # Student old-class channels: [-(old_c+new_c):-new_c]
+        sp2[0][:, -(old_c + new_c) : -new_c] = torch.randn(
+            2, old_c, 8, 8
+        )
+        tp2 = [tp[0].clone()]
+
+        kd2 = _compute_yolo_kd_loss(sp2, tp2, old_c, temperature=3.0)
+        assert not torch.allclose(kd1, kd2, atol=1e-5), (
+            "KD should change when old-class logits are modified"
+        )
+
+    def test_new_class_logits_do_not_enter_kd(self):
+        """New-class logits must not affect old-class KD loss."""
+        from incremental.train_incremental import _compute_yolo_kd_loss
+
+        old_c = 3
+        new_c = 2
+        reg = 64
+
+        sp = [torch.randn(2, reg + old_c + new_c, 8, 8)]
+        tp = [torch.randn(2, reg + old_c, 8, 8)]
+
+        kd1 = _compute_yolo_kd_loss(sp, tp, old_c, temperature=3.0)
+
+        # Mutate only new-class channels (last new_c channels of student)
+        sp2 = [sp[0].clone()]
+        sp2[0][:, -new_c:] = torch.randn(2, new_c, 8, 8)
+
+        kd2 = _compute_yolo_kd_loss(sp2, tp, old_c, temperature=3.0)
+        assert torch.allclose(kd1, kd2, atol=1e-5), (
+            f"KD changed when only new-class channels were modified: {kd1} vs {kd2}"
+        )
+
+    def test_no_valid_scales_returns_zero_loss(self):
+        """When no 4-D prediction pairs exist, return a zero scalar tensor."""
+        from incremental.train_incremental import _compute_yolo_kd_loss
+
+        # 2-D tensors are not 4-D → should be skipped → count==0 → return 0.
+        sp = [torch.randn(2, 8)]  # not 4-D
+        tp = [torch.randn(2, 8)]  # not 4-D
+        kd = _compute_yolo_kd_loss(sp, tp, old_class_count=3, temperature=3.0)
+        assert kd.ndim == 0
+        assert kd.item() == 0.0
+
+    def test_empty_prediction_list_returns_zero_loss(self):
+        """Empty prediction list returns scalar zero without error."""
+        from incremental.train_incremental import _compute_yolo_kd_loss
+
+        kd = _compute_yolo_kd_loss([], [], old_class_count=3, temperature=3.0)
+        assert kd.ndim == 0
+        assert kd.item() == 0.0
+
+    def test_teacher_only_has_old_classes_produces_valid_kd(self):
+        """Teacher with exactly old_class_count classification channels works."""
+        from incremental.train_incremental import _compute_yolo_kd_loss
+
+        old_c = 4
+        new_c = 2
+        reg = 64
+
+        # Proper YOLO shapes
+        sp = [torch.randn(2, reg + old_c + new_c, 8, 8)]
+        tp = [torch.randn(2, reg + old_c, 8, 8)]
+
+        kd = _compute_yolo_kd_loss(sp, tp, old_class_count=old_c, temperature=3.0)
+        assert kd.ndim == 0
+        assert kd.item() > 0
+
+    def test_two_scales_averaged(self):
+        """With multiple detection scales, KD is averaged across valid scales."""
+        from incremental.train_incremental import _compute_yolo_kd_loss
+
+        old_c = 3
+        reg = 64
+
+        sp = [
+            torch.randn(2, reg + old_c + 1, 8, 8),
+            torch.randn(2, reg + old_c + 1, 16, 16),
+        ]
+        tp = [
+            torch.randn(2, reg + old_c, 8, 8),
+            torch.randn(2, reg + old_c, 16, 16),
+        ]
+
+        kd = _compute_yolo_kd_loss(sp, tp, old_class_count=old_c, temperature=3.0)
+        assert kd.ndim == 0
+        assert kd.item() > 0

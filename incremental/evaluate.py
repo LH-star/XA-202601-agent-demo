@@ -32,7 +32,11 @@ import sys
 from pathlib import Path
 
 from common.serialization import dumps_json
-from incremental.evaluator import IncrementalEvaluatorImpl, build_evaluation_result
+from incremental.evaluator import (
+    IncrementalEvaluatorImpl,
+    IncrementalMetrics,
+    build_evaluation_result,
+)
 
 
 def _load_training_metadata(train_dir: Path) -> dict:
@@ -110,18 +114,24 @@ def main(argv: list[str] | None = None) -> None:
     if args.update_time_ms is None:
         args.update_time_ms = 0.0
 
-    # --- Auto-promotion logic ----------------------------------------------
+    # --- Set up evaluator with metrics -------------------------------------
+    metrics = IncrementalMetrics(
+        old_map_before=args.old_map_before,
+        old_map_after=args.old_map_after,
+        new_map=args.new_map,
+        update_time_ms=float(args.update_time_ms),
+    )
+    evaluator = IncrementalEvaluatorImpl(
+        method=args.method,
+        metrics=metrics,
+    )
+
+    # --- Compute KRR for auto-promotion ------------------------------------
     try:
-        result_no_promotion = build_evaluation_result(
-            evaluation_id=args.evaluation_id or "eval_tmp",
-            stage=args.stage,
+        result_no_promotion = evaluator.evaluate_with_decision(
             base_model_version=args.base_model_version or "unknown",
             candidate_model_version=args.candidate_model_version or "unknown",
-            method=args.method,
-            old_map_before=args.old_map_before,
-            old_map_after=args.old_map_after,
-            new_map=args.new_map,
-            update_time_ms=float(args.update_time_ms),
+            stage=args.stage,
             promoted=True,  # Temporary to compute KRR
         )
         computed_krr = result_no_promotion.krr
@@ -154,17 +164,12 @@ def main(argv: list[str] | None = None) -> None:
 
     # --- Build final result ------------------------------------------------
     try:
-        result = build_evaluation_result(
+        result = evaluator.evaluate_with_decision(
             evaluation_id=args.evaluation_id
             or f"eval_{args.stage}_{args.candidate_model_version or 'unknown'}",
-            stage=args.stage,
             base_model_version=args.base_model_version or "unknown",
             candidate_model_version=args.candidate_model_version or "unknown",
-            method=args.method,
-            old_map_before=args.old_map_before,
-            old_map_after=args.old_map_after,
-            new_map=args.new_map,
-            update_time_ms=float(args.update_time_ms),
+            stage=args.stage,
             promoted=args.promoted,
             rejection_reason=args.rejection_reason if not args.promoted else None,
         )

@@ -1,5 +1,5 @@
 from incremental.buffer import CandidateRecord, IncrementalBuffer
-from incremental.data_config import build_proxy_data_yaml
+from incremental.data_config import FORBIDDEN_TRAINING_STAGES, build_proxy_data_yaml
 from incremental.distillation import (
     IncrementalTrainingWrapper,
     KDLoss,
@@ -8,7 +8,7 @@ from incremental.distillation import (
     extend_yolo_head,
     freeze_model,
 )
-from incremental.evaluator import IncrementalEvaluatorImpl, build_evaluation_result
+from incremental.evaluator import IncrementalEvaluatorImpl, IncrementalMetrics, build_evaluation_result
 from incremental.manifest import (
     IncrementalSample,
     load_incremental_manifest,
@@ -31,6 +31,7 @@ __all__ = [
     "freeze_model",
     # evaluator
     "IncrementalEvaluatorImpl",
+    "IncrementalMetrics",
     "build_evaluation_result",
     # manifest
     "IncrementalSample",

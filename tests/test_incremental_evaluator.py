@@ -10,7 +10,11 @@ import pytest
 from common.contracts import IncrementalEvaluationResult, calculate_krr
 from common.errors import ContractError
 from common.interfaces import IncrementalEvaluator
-from incremental.evaluator import IncrementalEvaluatorImpl, build_evaluation_result
+from incremental.evaluator import (
+    IncrementalEvaluatorImpl,
+    IncrementalMetrics,
+    build_evaluation_result,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -292,54 +296,105 @@ class TestEvaluatorImpl:
         evaluator = IncrementalEvaluatorImpl(method="kd_lwf")
         assert isinstance(evaluator, IncrementalEvaluator)
 
-    def test_evaluate_returns_valid_result(self):
-        evaluator = IncrementalEvaluatorImpl(method="kd_lwf")
-        result = evaluator.evaluate(
-            base_model_version="det_ir_v1",
-            candidate_model_version="det_ir_inc_v1_r1",
-            stage="incremental_round_1",
+    def test_protocol_signature_callable_with_metrics(self):
+        """evaluate(base, candidate, stage) must be callable per Protocol."""
+        metrics = IncrementalMetrics(
             old_map_before=0.72,
             old_map_after=0.69,
             new_map=0.45,
             update_time_ms=100000.0,
+        )
+        evaluator = IncrementalEvaluatorImpl(method="kd_lwf", metrics=metrics)
+        # This is the Protocol-mandated signature — must NOT raise TypeError.
+        result = evaluator.evaluate("det_ir_v1", "det_ir_inc_v1_r1", "incremental_round_1")
+        assert isinstance(result, IncrementalEvaluationResult)
+        assert result.stage == "incremental_round_1"
+        assert result.base_model_version == "det_ir_v1"
+        assert result.candidate_model_version == "det_ir_inc_v1_r1"
+        assert result.old_map_before == 0.72
+        assert result.old_map_after == 0.69
+        assert result.new_map == 0.45
+        assert result.update_time_ms == 100000.0
+
+    def test_protocol_signature_raises_not_implemented_without_metrics(self):
+        """evaluate() without metrics raises NotImplementedError."""
+        evaluator = IncrementalEvaluatorImpl(method="kd_lwf")
+        with pytest.raises(NotImplementedError, match="metrics"):
+            evaluator.evaluate("b", "c", "s")
+
+    def test_set_metrics_enables_protocol_call(self):
+        """After set_metrics(), evaluate() works per Protocol."""
+        evaluator = IncrementalEvaluatorImpl(method="kd_lwf")
+        evaluator.set_metrics(IncrementalMetrics(
+            old_map_before=0.5, old_map_after=0.5,
+            new_map=0.3, update_time_ms=0.0,
+        ))
+        result = evaluator.evaluate("b", "c", "s")
+        assert isinstance(result, IncrementalEvaluationResult)
+
+    def test_evaluate_with_decision_returns_valid_result(self):
+        metrics = IncrementalMetrics(
+            old_map_before=0.72,
+            old_map_after=0.69,
+            new_map=0.45,
+            update_time_ms=100000.0,
+        )
+        evaluator = IncrementalEvaluatorImpl(method="kd_lwf", metrics=metrics)
+        result = evaluator.evaluate_with_decision(
+            base_model_version="det_ir_v1",
+            candidate_model_version="det_ir_inc_v1_r1",
+            stage="incremental_round_1",
             promoted=True,
         )
         assert result.evaluation_id.startswith("eval_")
         assert result.method == "kd_lwf"
         assert result.stage == "incremental_round_1"
 
-    def test_evaluate_custom_evaluation_id(self):
-        evaluator = IncrementalEvaluatorImpl()
-        result = evaluator.evaluate(
+    def test_evaluate_with_decision_custom_evaluation_id(self):
+        metrics = IncrementalMetrics(
+            old_map_before=0.5, old_map_after=0.5,
+            new_map=0.5, update_time_ms=0.0,
+        )
+        evaluator = IncrementalEvaluatorImpl(metrics=metrics)
+        result = evaluator.evaluate_with_decision(
             base_model_version="b",
             candidate_model_version="c",
             stage="s",
-            old_map_before=0.5,
-            old_map_after=0.5,
-            new_map=0.5,
-            update_time_ms=0.0,
             promoted=True,
             evaluation_id="my_custom_id",
         )
         assert result.evaluation_id == "my_custom_id"
 
-    def test_evaluate_proxy_not_promoted(self):
+    def test_evaluate_with_decision_proxy_not_promoted(self):
         """A proxy result that fails the promotion threshold."""
-        evaluator = IncrementalEvaluatorImpl()
-        result = evaluator.evaluate(
-            base_model_version="det_ir_v1",
-            candidate_model_version="det_ir_inc_proxy_v1",
-            stage="incremental_round_1",
+        metrics = IncrementalMetrics(
             old_map_before=0.80,
             old_map_after=0.55,
             new_map=0.30,
             update_time_ms=50000.0,
+        )
+        evaluator = IncrementalEvaluatorImpl(metrics=metrics)
+        result = evaluator.evaluate_with_decision(
+            base_model_version="det_ir_v1",
+            candidate_model_version="det_ir_inc_proxy_v1",
+            stage="incremental_round_1",
             promoted=False,
             rejection_reason="krr_below_threshold",
         )
         assert result.promoted is False
         assert result.rejection_reason == "krr_below_threshold"
         assert result.krr < 1.0
+
+    def test_evaluate_with_decision_requires_metrics(self):
+        """evaluate_with_decision without metrics raises ContractError."""
+        evaluator = IncrementalEvaluatorImpl()
+        with pytest.raises(ContractError, match="Metrics must be set"):
+            evaluator.evaluate_with_decision(
+                base_model_version="b",
+                candidate_model_version="c",
+                stage="s",
+                promoted=True,
+            )
 
 
 # ---------------------------------------------------------------------------

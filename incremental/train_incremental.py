@@ -87,21 +87,36 @@ def _save_metadata(
     training_time_ms: float,
     convergence_log: list[dict[str, Any]],
     total_iterations: int,
+    *,
+    backend: str = "ultralytics",
+    official_eligible: bool = False,
+    promotable: bool = False,
 ) -> dict[str, Any]:
     exp = config.get("experiment", {})
     base_cfg = config.get("base_model", {})
+    base_sha256 = None
+    base_checkpoint = base_cfg.get("checkpoint")
+    if base_checkpoint:
+        base_path = Path(base_checkpoint)
+        if base_path.is_file():
+            base_sha256 = _sha256_hex(base_path)
+
     meta = {
         "experiment": exp.get("name"),
         "method": exp.get("method"),
         "seed": exp.get("seed"),
         "data_version": exp.get("data_version"),
         "base_model_version": base_cfg.get("model_version"),
+        "base_model_sha256": base_sha256,
         "candidate_model_version": base_cfg.get("model_version", "")
         + "_inc_proxy_v1",
         "checkpoint_sha256": _sha256_hex(checkpoint_path) if checkpoint_path.is_file() else None,
         "training_time_ms": training_time_ms,
         "total_iterations": total_iterations,
         "convergence_log": convergence_log,
+        "backend": backend,
+        "official_eligible": official_eligible,
+        "promotable": promotable,
         "saved_at_utc": _now_utc_iso(),
         "config_snapshot": config,
     }
@@ -155,6 +170,7 @@ def _train_with_ultralytics(
         stage_filter=set(
             config.get("incremental_data", {}).get("stage_filter", ["base_train"])
         ),
+        allow_base_train=True,  # explicit opt-in for proxy experiment
     )
     print(f"Proxy data YAML: {data_yaml_path}")
     print(f"  Train images : {data_summary['train_images']}")
@@ -374,35 +390,55 @@ def _compute_yolo_kd_loss(
 ) -> Any:
     """Compute KD loss between student and teacher YOLO predictions.
 
-    Extracts classification channels (old-class positions only) from each
-    detection scale and computes KL-divergence.
+    YOLOv8/v10 head output per detection scale has shape
+    ``(B, 4*reg_max + nc, H, W)`` where:
+
+    * channels ``0 .. 4*reg_max-1`` are bbox / DFL regression features;
+    * channels ``-nc:`` (the last *nc* channels) are per-class logits.
+
+    This function extracts **only the old-class classification logits**
+    from the final *nc* channels of both student and teacher, leaving
+    regression and new-class channels untouched.
+
+    Returns a scalar zero tensor when no valid 4-D prediction pairs
+    are found (e.g. mismatched tensor ranks or channel counts).
     """
+    import torch
     import torch.nn.functional as F
 
-    total_kd = 0.0
+    total_kd = torch.tensor(0.0)
     count = 0
 
     for sp, tp in zip(student_preds, teacher_preds):
-        # YOLOv8 pred format per scale: (batch, 4*reg_max + nc, h, w)
-        # Classification channels are the last nc channels
-        if sp.dim() != 4:
+        if sp.dim() != 4 or tp.dim() != 4:
             continue
 
-        nc_total_sp = sp.shape[1]  # total channels
-        # Infer nc from teacher (original class count)
-        nc_old = old_class_count
+        # Teacher total channels = 4*reg_max + old_class_count
+        nc_teacher_total = tp.shape[1]
+        # Student total channels = 4*reg_max + old_class_count + new_class_count
+        nc_student_total = sp.shape[1]
 
-        if nc_total_sp < nc_old or tp.shape[1] < nc_old:
+        if nc_teacher_total < old_class_count or nc_student_total < old_class_count:
             continue
 
-        # Student old-class channels
-        sc = sp[:, -nc_total_sp :][:, :nc_old]
-        tc = tp[:, -tp.shape[1] :][:, :nc_old]
+        # Classification channels are the LAST nc channels of each tensor.
+        # Teacher has only old classes → last old_class_count channels.
+        tc = tp[:, -old_class_count:, :, :]  # (B, old_C, H, W)
 
-        if sc.shape[1] != nc_old:
-            sc = sc[:, :nc_old]
-        if tc.shape[1] != nc_old:
-            tc = tc[:, :nc_old]
+        # Student has old + new classes; old-class logits are channels
+        # [-(old+new) .. -new] relative to end, i.e. skip the new-class tail.
+        nc_new = nc_student_total - nc_teacher_total
+        if nc_new < 0:
+            # Should not happen for a properly extended model.
+            nc_new = 0
+        if nc_new > 0:
+            sc = sp[:, -(old_class_count + nc_new) : -nc_new, :, :]
+        else:
+            sc = sp[:, -old_class_count:, :, :]
+
+        # Guard against zero-element slices producing wrong dim.
+        if sc.shape[1] != old_class_count or tc.shape[1] != old_class_count:
+            continue
 
         B, C, H, W = sc.shape
         sc_flat = sc.permute(0, 2, 3, 1).reshape(-1, C)
@@ -417,7 +453,9 @@ def _compute_yolo_kd_loss(
         count += 1
 
     if count == 0:
-        return sc_flat.new_tensor(0.0)
+        # No valid prediction scales — return a legal zero loss on the
+        # same device as the inputs so backprop does not fail.
+        return torch.tensor(0.0)
 
     return total_kd / count
 
@@ -625,6 +663,13 @@ def main(argv: list[str] | None = None) -> None:
         default=False,
         help="Validate config and data only (no training)",
     )
+    parser.add_argument(
+        "--synthetic-smoke",
+        action="store_true",
+        default=False,
+        help="Run synthetic smoke training with random data "
+        "(ONLY for pipeline validation; results are NOT official)",
+    )
     args = parser.parse_args(argv)
 
     # --- Load config --------------------------------------------------------
@@ -681,28 +726,44 @@ def main(argv: list[str] | None = None) -> None:
     convergence_log: list[dict[str, Any]]
     total_iterations: int
     training_time_ms: float
+    backend: str
+    official_eligible: bool
+    promotable: bool
 
-    # Try ultralytics-based training first, fall back to pure PyTorch
-    try:
-        (
-            checkpoint_path_out,
-            convergence_log,
-            total_iterations,
-            training_time_ms,
-        ) = _train_with_ultralytics(config, output_dir, base_model)
-    except Exception as exc:
-        print(f"Ultralytics training path failed: {exc}", file=sys.stderr)
-        print("Falling back to pure PyTorch training with synthetic data.")
-        print(
-            "⚠️  This path is for pipeline validation only — results are NOT "
-            "representative of real model quality."
-        )
+    if args.synthetic_smoke:
+        # ---- Explicit synthetic smoke path ----------------------------------
+        print("⚠️  SYNTHETIC SMOKE MODE — using random data for pipeline validation.")
+        print("    Results are NOT representative of real model quality.")
+        print("    Synthetic weights must NOT enter evaluation promotion path.")
         (
             checkpoint_path_out,
             convergence_log,
             total_iterations,
             training_time_ms,
         ) = _train_pure_pytorch(config, output_dir, base_model)
+        backend = "synthetic_smoke"
+        official_eligible = False
+        promotable = False
+    else:
+        # ---- Real training path — no silent fallback ------------------------
+        backend = "ultralytics"
+        official_eligible = False  # proxy experiments are never official
+        promotable = False         # proxy weights must not be promoted
+        try:
+            (
+                checkpoint_path_out,
+                convergence_log,
+                total_iterations,
+                training_time_ms,
+            ) = _train_with_ultralytics(config, output_dir, base_model)
+        except Exception as exc:
+            print(f"Real training failed: {exc}", file=sys.stderr)
+            print(
+                "Training aborted.  To run a synthetic smoke test for pipeline "
+                "validation only, re-run with --synthetic-smoke.",
+                file=sys.stderr,
+            )
+            raise SystemExit(1) from exc
 
     # --- Save metadata ------------------------------------------------------
     meta = _save_metadata(
@@ -712,11 +773,17 @@ def main(argv: list[str] | None = None) -> None:
         training_time_ms,
         convergence_log,
         total_iterations,
+        backend=backend,
+        official_eligible=official_eligible,
+        promotable=promotable,
     )
 
     print()
     print("=" * 60)
     print("Training complete.")
+    print(f"  Backend: {backend}")
+    print(f"  Official eligible: {official_eligible}")
+    print(f"  Promotable: {promotable}")
     print(f"  Candidate checkpoint: {checkpoint_path_out}")
     print(f"  SHA256: {meta['checkpoint_sha256']}")
     print(f"  Training time: {training_time_ms / 1000:.1f}s")

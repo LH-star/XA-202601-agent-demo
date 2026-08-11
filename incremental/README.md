@@ -188,6 +188,24 @@ python -m pytest -q \
 python -m pytest -q
 ```
 
+## MVP/reference 边界
+
+- 在线 `IncrementalSelector` 只选样，不训练——它是 metadata-only selector，不存储、复制或重建旧基础图像或标签。
+- 离线训练不得读取旧基础样本：`train_incremental.py` 和 `data_config.py` 内置 stage/class 守卫，拒绝 `base_train`、`base_test`、`base_val` 和未登记增量 stage 进入训练数据。
+- proxy 实验不代表正式比赛指标：所有代理配置、版本号、CLI 输出和元数据均含 `proxy` 标记，不得登记为正式 New-mAP50/KRR。
+- 官方增量数据审计完成后，才启动正式轮次训练和评估（待 8 月官方数据到达并由同学 2 审计）。
+- 离线 `IncrementalEvaluator` 根据 old/before、old/after、New-mAP50 和 KRR 做出 promote/reject 决策，不能退回 `bool consider()`。
+
+**退役条件：**正式增量训练完成固定 test split 评估、登记正式模型版本、通过契约测试并记录官方 New-mAP50/KRR 后，proxy 配置和代理实验权重停止使用。仍需保留的算法烟雾测试逻辑应迁入测试夹具或明确的 reference 区。
+
+## 旧基础样本 Replay
+
+- 本次增量学习方案（#22）**不建立也不使用旧基础样本 replay buffer**。
+- `incremental/buffer.py` 仅存储在线候选 metadata（frame_id、image_path、stage、reason、uncertainty_score），不复制、缓存或重建任何 base 图像像素或标签内容。
+- 离线训练管线 `train_incremental.py` 只从 manifest 中按 `new_class_ids` + 合法 `stage_filter` 筛选增量样本，不从 buffer 读取旧样本。
+- 旧类知识通过 KD/LwF 蒸馏 teacher 模型的 soft label 保持，不通过重放旧训练样本实现。
+- 若后续官方规则允许保留旧类原型、特征摘要或 Fisher 信息，需另开 Issue 评估并实现，不在 #22 范围内。
+
 ## 禁止事项
 
 - 不修改原始数据、标签、split 或随意创建新类别。

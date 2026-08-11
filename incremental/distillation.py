@@ -102,6 +102,10 @@ def extend_yolo_head(
     channel count equals *old_class_count* are extended (this matches
     the per‑anchor classification heads in YOLOv8/v10 Detect modules).
 
+    Also synchronises ``Detect.nc`` and ``Detect.no`` metadata when
+    present so that real Ultralytics inference / training does not
+    operate with a stale output-channel layout.
+
     Parameters
     ----------
     model:
@@ -133,11 +137,26 @@ def extend_yolo_head(
         if child.out_channels != old_class_count:
             continue
         new_conv = _extend_conv2d_out_channels(child, old_class_count, added_class_count)
+
+        # Navigate to the parent of the target Conv2d.  PyTorch module
+        # names may contain numeric segments for ModuleList / Sequential
+        # children (e.g. "cv3.0.2") — those must be accessed via
+        # __getitem__ rather than getattr.  Split on *every* dot and
+        # try int-subscript before getattr for each segment.
         parent = detect
-        *parents, leaf = name.rsplit(".", 1) if "." in name else ([], name)
+        parts = name.split(".") if "." in name else [name]
+        *parents, leaf = parts  # all but last = path to parent; last = target
         for part in parents:
-            parent = getattr(parent, part)
-        setattr(parent, leaf, new_conv)
+            try:
+                parent = parent[int(part)]
+            except (ValueError, TypeError):
+                parent = getattr(parent, part)
+        # Replace the leaf module.
+        try:
+            leaf_idx = int(leaf)
+            parent[leaf_idx] = new_conv
+        except (ValueError, TypeError):
+            setattr(parent, leaf, new_conv)
         extended_any = True
 
     if not extended_any:
@@ -145,6 +164,21 @@ def extend_yolo_head(
             f"No Conv2d layers with out_channels={old_class_count} "
             f"found in Detect head.  Is this a supported YOLO architecture?"
         )
+
+    # Synchronise Detect‑level metadata so that real Ultralytics
+    # inference (which reads detect.nc / detect.no) stays consistent
+    # with the extended classification convolution outputs.
+    new_total = old_class_count + added_class_count
+    if hasattr(detect, "nc"):
+        detect.nc = new_total
+    if hasattr(detect, "no"):
+        # no = nc + 4 * reg_max (default reg_max=16 in YOLOv8).
+        # We preserve the existing reg_max-derived portion.
+        reg_portion = getattr(detect, "no", old_class_count) - old_class_count
+        if reg_portion < 0:
+            reg_portion = 0
+        detect.no = new_total + reg_portion
+
     return model
 
 
