@@ -9,7 +9,7 @@ version: 1.0
 owner: test
 backend: onnxruntime_cpu
 training_framework: pytorch
-opset_version: 20
+opset_version: 18
 dataset_version: test
 
 
@@ -27,24 +27,31 @@ sha256:
 # 输入信息
 # =========================
 
-input:
-  name: input
-  shape: [1,3,224,224]
-#  shape: [1, 3, 640, 640]
-  dtype: float32
-  layout: NCHW
-  dynamic_batch: false
+inputs:
+
+  - name: input
+
+    shape:
+      - 1
+      - 3
+      - 224
+      - 224
+
+    dtype: float32
 
 
-# =========================
-# 输出信息
-# =========================
 
-output:
-  name: output
-  shape: [1,3,224,224]
-#  shape: [1, 3, 640, 640]
-  dtype: float32
+outputs:
+
+  - name: output
+
+    shape:
+      - 1
+      - 3
+      - 224
+      - 224
+
+    dtype: float32
 
 
 # =========================

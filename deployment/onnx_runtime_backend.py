@@ -35,6 +35,27 @@ class ONNXRuntimeBackend:
             })
 
         return inputs
+    def get_all_inputs(self):
+        """
+        获取全部模型输入信息。
+
+        区别：
+        get_inputs()
+        旧接口，保持兼容
+
+        get_all_inputs()
+        新接口，用于完整验收
+        """
+
+        return [
+            {
+                "name": item.name,
+                "shape": list(item.shape),
+                "dtype": item.type
+            }
+
+            for item in self.session.get_inputs()
+        ]
 
     def get_outputs(self):
         """获取模型输出信息。"""
@@ -48,6 +69,20 @@ class ONNXRuntimeBackend:
             })
 
         return outputs
+    def get_all_outputs(self):
+        """
+        获取全部模型输出信息。
+        """
+
+        return [
+            {
+                "name": item.name,
+                "shape": list(item.shape),
+                "dtype": item.type
+            }
+
+            for item in self.session.get_outputs()
+        ]
 
     def _create_dummy_input(self):
         """根据模型输入规格创建随机输入。"""

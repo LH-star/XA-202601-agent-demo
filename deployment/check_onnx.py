@@ -26,14 +26,13 @@ import json
 import argparse
 import hashlib
 
+import onnx
 import yaml
 
 
 from deployment.onnx_runtime_backend import (
     ONNXRuntimeBackend
 )
-
-
 
 # =========================
 # SHA256
@@ -91,102 +90,201 @@ def normalize_dtype(dtype):
     return dtype
 
 # =========================
+# ONNX Graph检查
+# =========================
+
+def check_onnx_graph(model_path):
+
+    """
+    使用 onnx checker
+    检查模型结构是否合法
+    """
+
+    try:
+
+        model = onnx.load(
+            model_path
+        )
+
+
+        onnx.checker.check_model(
+            model
+        )
+
+
+        return {
+            "status": "PASS",
+            "reason":
+                "onnx graph valid"
+        }
+
+
+    except Exception as exc:
+
+        return {
+            "status": "FAIL",
+            "reason": str(exc)
+        }
+
+# =========================
 # 输入检查
 # =========================
 
-def check_input(
-    model_input,
-    spec_input
+def check_tensor_list(
+    model_tensors,
+    spec_tensors
 ):
+    """
+    检查模型输入输出规格
 
-    if not spec_input:
+    v1规则:
+    1. 输入输出数量必须一致
+    2. name必须一致
+    3. shape必须一致
+    4. dtype必须一致
+    5. 动态维度允许使用 -1
+    """
+
+
+    if not spec_tensors:
 
         return {
-            "status": "SKIP"
+            "status": "FAIL",
+            "reason": "unsupported_schema"
         }
 
 
-    if (
-        model_input["name"]
-        ==
-        spec_input["name"]
+    if len(model_tensors) != len(spec_tensors):
 
-        and
+        return {
 
-        model_input["shape"]
-        ==
-        spec_input["shape"]
+            "status": "FAIL",
 
-        and
+            "reason":
+                "tensor number mismatch",
 
-        normalize_dtype(
-            model_input["dtype"]
-        )
-        ==
-        normalize_dtype(
-            spec_input["dtype"]
-        )
+            "model_count":
+                len(model_tensors),
+
+            "spec_count":
+                len(spec_tensors)
+
+        }
+
+
+    for model_tensor, spec_tensor in zip(
+        model_tensors,
+        spec_tensors
     ):
 
-        return {
-            "status": "PASS"
-        }
+
+        # name检查
+
+        if model_tensor["name"] != spec_tensor["name"]:
+
+            return {
+
+                "status":"FAIL",
+
+                "reason":
+                    "tensor name mismatch",
+
+                "model":
+                    model_tensor["name"],
+
+                "spec":
+                    spec_tensor["name"]
+
+            }
+
+
+
+        # shape检查
+
+        model_shape = model_tensor["shape"]
+
+        spec_shape = spec_tensor["shape"]
+
+
+        if len(model_shape) != len(spec_shape):
+
+            return {
+
+                "status":"FAIL",
+
+                "reason":
+                    "tensor rank mismatch",
+
+                "name":
+                    model_tensor["name"]
+
+            }
+
+
+        for m, s in zip(
+            model_shape,
+            spec_shape
+        ):
+
+            # -1代表动态维度
+
+            if s == -1:
+
+                continue
+
+
+            if m != s:
+
+                return {
+
+                    "status":"FAIL",
+
+                    "reason":
+                        "tensor shape mismatch",
+
+                    "name":
+                        model_tensor["name"],
+
+                    "model_shape":
+                        model_shape,
+
+                    "spec_shape":
+                        spec_shape
+
+                }
+
+
+
+        # dtype检查
+
+        if normalize_dtype(
+            model_tensor["dtype"]
+        ) != normalize_dtype(
+            spec_tensor["dtype"]
+        ):
+
+            return {
+
+                "status":"FAIL",
+
+                "reason":
+                    "tensor dtype mismatch",
+
+                "name":
+                    model_tensor["name"]
+
+            }
+
 
 
     return {
-        "status": "FAIL"
+
+        "status":"PASS",
+
+        "reason":
+            "all tensors matched"
+
     }
-
-
-
-# =========================
-# 输出检查
-# =========================
-
-def check_output(
-    model_output,
-    spec_output
-):
-
-    if not spec_output:
-
-        return {
-            "status": "SKIP"
-        }
-
-
-    if (
-        model_output["name"]
-        ==
-        spec_output["name"]
-
-        and
-
-        model_output["shape"]
-        ==
-        spec_output["shape"]
-
-        and
-
-        normalize_dtype(
-            model_output["dtype"]
-        )
-        ==
-        normalize_dtype(
-            spec_output["dtype"]
-        )
-
-    ):
-
-        return {
-            "status": "PASS"
-        }
-
-
-    return {
-        "status": "FAIL"
-    }
-
 
 
 # =========================
@@ -195,15 +293,41 @@ def check_output(
 
 def check_sha256(
     model_path,
-    expected_sha
+    expected_sha,
+    artifact_kind
 ):
+    actual = calculate_sha256(
+        model_path
+    )
 
     if not expected_sha:
 
-        return {
-            "status": "SKIP",
-            "reason": "sha256 not provided"
-        }
+        if artifact_kind == "toy":
+
+            return {
+
+                "status": "PASS",
+
+                "warning":
+                    "sha256_not_provided",
+
+                "actual_sha256":
+                    actual
+            }
+
+
+        else:
+
+            return {
+
+                "status": "FAIL",
+
+                "reason":
+                    "formal artifact requires sha256",
+
+                "actual_sha256":
+                    actual
+            }
 
 
     actual = calculate_sha256(
@@ -223,6 +347,56 @@ def check_sha256(
         "reason": "sha256 mismatch"
     }
 
+# =========================
+# Opset检查
+# =========================
+
+def check_opset(model_path, expected_opset):
+    """
+    检查ONNX模型opset版本
+
+    toy:
+    可以不提供
+
+    formal:
+    如果spec提供，则必须一致
+    """
+
+    # import onnx
+
+
+    if not expected_opset:
+        return {
+            "status": "SKIP",
+            "reason": "opset not provided"
+        }
+
+
+    model = onnx.load(
+        model_path
+    )
+
+
+    actual_opset = (
+        model.opset_import[0].version
+    )
+
+
+    if actual_opset == expected_opset:
+
+        return {
+            "status": "PASS",
+            "actual": actual_opset,
+            "expected": expected_opset
+        }
+
+
+    return {
+        "status": "FAIL",
+        "actual": actual_opset,
+        "expected": expected_opset,
+        "reason": "opset mismatch"
+    }
 
 
 # =========================
@@ -254,20 +428,30 @@ def main():
         required=True
     )
 
+    parser.add_argument(
+        "--artifact-kind",
+        choices=[
+            "toy",
+            "formal"
+        ],
+        default="formal",
+        help="artifact type"
+    )
 
     args = parser.parse_args()
-
-
 
     report = {
 
         "backend":
-        "onnxruntime_cpu",
+            "onnxruntime_cpu",
 
         "model":
-        os.path.basename(
-            args.model
-        )
+            os.path.basename(
+                args.model
+            ),
+
+        "artifact_kind":
+            args.artifact_kind
 
     }
 
@@ -297,7 +481,56 @@ def main():
         file_check = check_file(
             args.model
         )
+        # =====================
+        # ONNX graph检查
+        # =====================
 
+        onnx_check = check_onnx_graph(
+            args.model
+        )
+
+        # =====================
+        # 读取spec
+        # =====================
+
+        with open(
+                args.spec,
+                "r",
+                encoding="utf-8"
+        ) as f:
+
+            spec = yaml.safe_load(
+                f
+            )
+        opset_check = check_opset(
+            args.model,
+            spec.get(
+                "opset_version"
+            )
+        )
+
+        # =====================
+        # Opset检查
+        # =====================
+
+
+
+        report["opset_check"] = opset_check
+
+        if opset_check["status"] == "FAIL":
+            report["status"] = "FAIL"
+
+            raise RuntimeError(
+                "opset version mismatch"
+            )
+        report["onnx_check"] = onnx_check
+
+        if onnx_check["status"] != "PASS":
+            report["status"] = "FAIL"
+
+            raise RuntimeError(
+                "onnx graph invalid"
+            )
 
         report["file_check"] = file_check
 
@@ -313,20 +546,7 @@ def main():
 
 
 
-        # =====================
-        # 读取spec
-        # =====================
 
-        with open(
-            args.spec,
-            "r",
-            encoding="utf-8"
-        ) as f:
-
-
-            spec = yaml.safe_load(
-                f
-            )
 
 
 
@@ -362,29 +582,32 @@ def main():
         # 输入输出检查
         # =====================
 
-
         input_spec = spec.get(
-            "input"
+            "inputs"
         )
 
+        if input_spec is None:
+            input_spec = [
+                spec.get("input")
+            ]
 
         output_spec = spec.get(
-            "output"
+            "outputs"
         )
 
-
-
-        report["input_check"] = check_input(
-            inputs[0],
+        if output_spec is None:
+            output_spec = [
+                spec.get("output")
+            ]
+        report["input_check"] = check_tensor_list(
+            inputs,
             input_spec
         )
 
-
-        report["output_check"] = check_output(
-            outputs[0],
+        report["output_check"] = check_tensor_list(
+            outputs,
             output_spec
         )
-
 
 
         # =====================
@@ -397,7 +620,9 @@ def main():
 
             spec.get(
                 "sha256"
-            )
+            ),
+
+            args.artifact_kind
 
         )
 
@@ -426,11 +651,77 @@ def main():
             repeat=100
 
         )
+        # =====================
+        # 汇总检查结果
+        # =====================
+
+        checks = [
+
+            {
+                "name": "file_check",
+                **report["file_check"],
+                "required": True
+            },
+
+            {
+                "name": "opset_check",
+                **report["opset_check"],
+                "required": False
+            },
+
+            {
+                "name": "input_check",
+                **report["input_check"],
+                "required": True
+            },
+
+            {
+                "name": "output_check",
+                **report["output_check"],
+                "required": True
+            },
+
+            {
+                "name": "sha256_check",
+                **report["sha256_check"],
+                "required": True
+            },
+
+            {
+                "name": "runtime_test",
+                **report["runtime_test"],
+                "required": True
+            }
+
+        ]
+
+        report["checks"] = checks
+
+        blocking_failures = [
+
+            item
+
+            for item in checks
+
+            if item["required"]
+
+               and item["status"] != "PASS"
+
+        ]
+
+        if blocking_failures:
+
+            report["status"] = "FAIL"
+
+        else:
+
+            report["status"] = "PASS"
+
         print("benchmark finished")
 
 
 
-        report["status"] = "PASS"
+        # report["status"] = "PASS"
 
 
 

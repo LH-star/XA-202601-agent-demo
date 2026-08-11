@@ -1,136 +1,243 @@
 """
-生成 ONNX Markdown 验收报告。
+ONNX 验收报告生成器
+
+功能:
+1. 读取 check_onnx.py 生成的 JSON
+2. 生成 Markdown 验收报告
 """
+
 
 import json
 from datetime import datetime
 
 
+
 class ReportGenerator:
 
-    def __init__(self, json_path):
+
+    def __init__(
+        self,
+        json_path
+    ):
+
         self.json_path = json_path
 
+
+
     def load_result(self):
-        """读取 JSON 报告。"""
+
         with open(
             self.json_path,
             "r",
             encoding="utf-8"
-        ) as file:
-            return json.load(file)
+        ) as f:
 
-    def generate(self, output_path):
-        """根据 JSON 结果生成 Markdown 报告。"""
+            return json.load(f)
+
+
+
+    def generate(
+        self,
+        output_path
+    ):
+
         result = self.load_result()
 
-        content = []
 
-        content.append(
-            "# ONNX 模型验收报告\n\n"
+        lines = []
+
+
+        lines.append(
+            "# ONNX模型验收报告\n\n"
         )
 
-        content.append(
-            "生成时间："
-            f"{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"
-            "\n\n"
+
+        lines.append(
+            f"生成时间: "
+            f"{datetime.now()}\n\n"
         )
 
-        content.append("---\n\n")
 
-        content.append("## 1. 模型信息\n\n")
-
-        content.append(
-            f"- 模型路径：`{result.get('model', '')}`\n"
+        lines.append(
+            "---\n\n"
         )
 
-        content.append(
-            f"- 后端：`{result.get('backend', '')}`\n"
+
+
+        # ===================
+        # 基本信息
+        # ===================
+
+        lines.append(
+            "## 1. 模型信息\n\n"
         )
 
-        content.append("\n")
 
-        content.append(
-            "## 2. 最终验收结果\n\n"
+        lines.append(
+            f"- 模型: `{result.get('model','')}`\n"
         )
 
-        content.append(
-            f"**{result.get('status', 'UNKNOWN')}**\n\n"
+
+        lines.append(
+            f"- Backend: `{result.get('backend','')}`\n"
         )
 
-        checks = [
-            ("文件检查", "file_check"),
-            ("输入检查", "input_check"),
-            ("输出检查", "output_check"),
-            ("SHA256 检查", "sha256_check"),
-            ("ORT CPU 推理", "runtime_test")
-        ]
 
-        for title, key in checks:
+        lines.append(
+            f"- Artifact类型: `{result.get('artifact_kind','')}`\n\n"
+        )
 
-            item = result.get(
-                key,
-                {}
+
+
+        # ===================
+        # 总结果
+        # ===================
+
+        lines.append(
+            "## 2. 总体结果\n\n"
+        )
+
+
+        lines.append(
+            f"状态: **{result.get('status')}**\n\n"
+        )
+
+
+
+        # ===================
+        # 检查项
+        # ===================
+
+        lines.append(
+            "## 3. 检查结果\n\n"
+        )
+
+
+        for item in result.get(
+            "checks",
+            []
+        ):
+
+
+            lines.append(
+                f"### {item.get('name')}\n\n"
             )
 
-            content.append(
-                f"## {title}\n\n"
+
+            lines.append(
+                f"- 状态: `{item.get('status')}`\n"
             )
 
-            content.append(
-                f"- 状态："
-                f"`{item.get('status', 'UNKNOWN')}`\n"
-            )
 
-            if item.get("reason"):
-                content.append(
-                    f"- 原因：{item['reason']}\n"
+            if item.get(
+                "reason"
+            ):
+
+                lines.append(
+                    f"- 原因: {item.get('reason')}\n"
                 )
 
-            content.append("\n")
+
+            lines.append(
+                "\n"
+            )
+
+
+
+        # ===================
+        # Benchmark
+        # ===================
 
         benchmark = result.get(
             "benchmark",
             {}
         )
 
-        content.append(
-            "## CPU Benchmark\n\n"
+
+        lines.append(
+            "## 4. CPU Benchmark\n\n"
         )
 
-        content.append(
-            f"- Warmup："
-            f"`{benchmark.get('warmup', 'N/A')}`\n"
+
+        lines.append(
+            f"- Warmup: `{benchmark.get('warmup')}`\n"
         )
 
-        content.append(
-            f"- Repeat："
-            f"`{benchmark.get('repeat', 'N/A')}`\n"
+
+        lines.append(
+            f"- Repeat: `{benchmark.get('repeat')}`\n"
         )
 
-        content.append(
-            f"- 平均耗时："
-            f"`{benchmark.get('avg_ms', 'N/A')} ms`\n"
+
+        lines.append(
+            f"- 平均耗时: `{benchmark.get('avg_ms')} ms`\n"
         )
 
-        content.append(
-            f"- 最小耗时："
-            f"`{benchmark.get('min_ms', 'N/A')} ms`\n"
+
+        lines.append(
+            f"- 最小时延: `{benchmark.get('min_ms')} ms`\n"
         )
 
-        content.append(
-            f"- 最大耗时："
-            f"`{benchmark.get('max_ms', 'N/A')} ms`\n"
+
+        lines.append(
+            f"- 最大时延: `{benchmark.get('max_ms')} ms`\n"
         )
+
+
 
         with open(
             output_path,
             "w",
             encoding="utf-8"
-        ) as file:
+        ) as f:
 
-            file.write(
-                "".join(content)
+            f.write(
+                "".join(lines)
             )
 
+
         return output_path
+if __name__ == "__main__":
+
+    import argparse
+
+
+    parser = argparse.ArgumentParser(
+        description="Generate ONNX markdown report"
+    )
+
+
+    parser.add_argument(
+        "--json",
+        required=True,
+        help="onnx check json path"
+    )
+
+
+    parser.add_argument(
+        "--output",
+        required=True,
+        help="markdown output path"
+    )
+
+
+    args = parser.parse_args()
+
+
+    generator = ReportGenerator(
+        args.json
+    )
+
+
+    result = generator.generate(
+        args.output
+    )
+
+
+    print(
+        "Report generated:"
+    )
+
+    print(
+        result
+    )
