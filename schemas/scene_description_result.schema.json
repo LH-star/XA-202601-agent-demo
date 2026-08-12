@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://xa-202601.local/schemas/scene_description_result.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["frame_id", "trace_id", "scene_label", "sensor_type", "scene_confidence", "quality_level", "blur_score", "contrast_score", "noise_score", "brightness_score", "weather", "description", "scene_model_version", "quality_model_version", "warnings", "contract_version"],
+  "properties": {
+    "contract_version": {"const": "1.0"},
+    "frame_id": {"type": "string", "minLength": 1},
+    "trace_id": {"type": "string", "minLength": 1},
+    "scene_label": {"enum": ["air", "sea", "urban", "forest", "unknown"]},
+    "sensor_type": {"enum": ["IR", "SAR", "UNKNOWN"]},
+    "scene_confidence": {"type": "number", "minimum": 0, "maximum": 1},
+    "quality_level": {"enum": ["low", "medium", "high", "unknown"]},
+    "blur_score": {"type": "number", "minimum": 0, "maximum": 1},
+    "contrast_score": {"type": "number", "minimum": 0, "maximum": 1},
+    "noise_score": {"type": "number", "minimum": 0, "maximum": 1},
+    "brightness_score": {"type": "number", "minimum": 0, "maximum": 1},
+    "weather": {"const": "unknown"},
+    "description": {
+      "type": "string",
+      "pattern": "^scene=(air|sea|urban|forest|unknown); sensor=(IR|SAR|UNKNOWN); scene_confidence=(0\\.[0-9]{6}|1\\.000000); quality=(low|medium|high|unknown); blur=(0\\.[0-9]{6}|1\\.000000); contrast=(0\\.[0-9]{6}|1\\.000000); noise=(0\\.[0-9]{6}|1\\.000000); brightness=(0\\.[0-9]{6}|1\\.000000); weather=unknown$"
+    },
+    "scene_model_version": {"type": "string", "minLength": 1},
+    "quality_model_version": {"type": "string", "minLength": 1},
+    "warnings": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1, "pattern": "^[a-z][a-z0-9_]*$"}}
+  }
+}

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: XA-202601 任务规划与岗位验收
+    url: https://github.com/LH-star/XA-202601-agent-demo/blob/develop/docs/issue_backlog.md
+    about: 创建任务前先确认任务编号、依赖、责任边界和验收标准。
+  - name: Contracts v1 模块接口
+    url: https://github.com/LH-star/XA-202601-agent-demo/blob/develop/docs/module_contracts.md
+    about: 接口、字段或错误语义不明确时先查阅公共契约。

@@ -1,0 +1,6 @@
+-r ../requirements.txt
+
+# Select a PyTorch build compatible with the target CPU/CUDA/Ascend environment.
+torch>=2.1,<3
+torchvision>=0.16,<1
+scikit-learn>=1.3,<2

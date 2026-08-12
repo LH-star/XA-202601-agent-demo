@@ -12,11 +12,91 @@
 
 `scene_understanding/`；训练数据入口为同学 2 维护的 `docs/scene_manifest.csv` 与 `data_pipeline/`。
 
+## 安装依赖
+
+在仓库根目录激活虚拟环境后执行：
+
+```powershell
+python -m pip install -r scene_understanding/requirements.txt
+```
+
+该入口先安装公共依赖，再安装场景训练所需的 PyTorch、TorchVision 和 scikit-learn。PyTorch 的 CPU/CUDA/Ascend 构建必须与实际机器匹配；正式训练 PR 还要记录 Python、PyTorch 和加速环境的精确版本。
+
 任务领取、接口交付和验收命令统一见 [同学 3：场景认知与决策交付卡](../docs/issue_backlog.md#同学-3场景认知与决策交付卡)。任务状态只在 backlog 更新，本 README 只说明模块边界和使用方式。
 
 ## 当前状态
 
-`reference`：已有元数据/文件名解析的参考实现；正式场景分类模型、训练入口与独立评估尚待实现。
+场景分类模型（v1）已完成训练和评估，可作为正式场景识别模型使用。
+
+### 模型信息
+
+- **模型架构**: ResNet18（单通道适配）
+- **输入尺寸**: 224×224（灰度图）
+- **输出类别**: air / sea / urban / forest（4类）
+- **数据版本**: base_split_v1
+- **随机种子**: 20260705
+- **训练轮数**: 30
+
+### 性能指标（固定 test=106）
+
+| 指标 | 值 |
+|------|-----|
+| 准确率 | 65.09% |
+| Macro-F1 | 64.23% |
+
+**混淆矩阵**:
+
+| 真实\预测 | air | sea | urban | forest |
+|-----------|-----|-----|-------|--------|
+| air | 17 | 12 | 0 | 0 |
+| sea | 0 | 25 | 0 | 0 |
+| urban | 0 | 2 | 17 | 6 |
+| forest | 0 | 9 | 8 | 10 |
+
+**sensor×scene 分组统计**:
+
+| 分组 | 样本数 |
+|------|--------|
+| IR_air | 29 |
+| IR_sea | 18 |
+| IR_urban | 18 |
+| IR_forest | 18 |
+| SAR_forest | 9 |
+| SAR_sea | 7 |
+| SAR_urban | 7 |
+
+### 复现命令
+
+```powershell
+# 训练
+python -m scene_understanding.train --manifest docs/scene_manifest.csv --output artifacts/models/scene/scene_v1 --seed 20260705
+
+# 评估
+python -m scene_understanding.evaluate --manifest docs/scene_manifest.csv --model artifacts/models/scene/scene_v1
+
+# 导出 ONNX
+python -m scene_understanding.export_onnx --model_dir artifacts/models/scene/scene_v1 --output scene_v1.onnx
+
+# 运行测试
+python -m pytest tests/test_scene_model.py tests/test_pipeline_factory.py -v
+
+###防泄漏验证
+已通过防泄漏测试：修改文件名和 scene_label metadata 后，模型预测结果保持不变，证明推理仅依赖图像像素。
+
+###模型注册
+model_id: scene_v1
+
+version: v1.0
+
+SHA256: efbcb0a32668494df81cbab07e673173956050f4c19eaabc79fe597e5b6c0a49
+
+注册表: configs/model_registry.yaml
+
+权重路径: artifacts/models/scene/scene_v1/model.pth
+
+ONNX 路径: scene_v1.onnx
+
+评估指标: docs/metrics/scene_v1.json
 
 ### 当前代码与实际作用
 
@@ -99,3 +179,36 @@ class MySceneAnalyzer:
 - 输出只使用允许的场景、传感器和 warning code；
 - 提供可复现训练/推理配置、指标与按 sensor×scene 的报告；
 - 更新本 README 并通过新增测试。
+
+## 最小 PipelineComponents 注入示例
+
+以下示例展示如何使用当前 reference 组件构造 Pipeline：
+
+```python
+from decision.quality_baseline import BasicQualityEstimator
+from decision.rule_based import RuleBasedPlanner
+from detection.baseline import BaselineDetector
+from incremental.buffer import IncrementalBuffer
+from pipeline.controller import load_v1_image_input
+from pipeline.factory import PipelineComponents, build_pipeline
+from pipeline.preprocessing import IdentityPreprocessor
+from scene_understanding.baseline import BaselineSceneAnalyzer
+
+detectors = {
+    "baseline": BaselineDetector(4, detector_id="baseline"),
+    "det_ir": BaselineDetector(4, detector_id="det_ir"),
+    "det_sar": BaselineDetector(4, detector_id="det_sar"),
+}
+
+pipeline = build_pipeline(PipelineComponents(
+    preprocessor=IdentityPreprocessor(),
+    scene_analyzer=BaselineSceneAnalyzer(),
+    quality_estimator=BasicQualityEstimator(),
+    decision_engine=RuleBasedPlanner(),
+    detectors=detectors,
+    incremental_selector=IncrementalBuffer(),
+))
+
+item = load_v1_image_input(r"D:\path\to\image.png")
+result = pipeline.run(item, trace_id="demo")
+print(result.scene)
