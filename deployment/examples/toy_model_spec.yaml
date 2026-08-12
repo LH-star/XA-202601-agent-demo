@@ -53,6 +53,21 @@ outputs:
 
     dtype: float32
 
+runtime_check:
+
+  reference_input:
+
+    enabled: false
+
+
+  reference_output:
+
+    enabled: false
+
+
+  atol: 1e-5
+
+  rtol: 1e-5
 
 # =========================
 # 预处理
@@ -136,3 +151,34 @@ reference_output:
 
 export_command: |
   toy model generated for ONNX Runtime validation
+
+reference:
+
+  enabled: false
+
+  atol: 0.00001
+
+  rtol: 0.001
+
+deployment:
+
+  target_soc:
+    value: Ascend310B
+
+  cann_version:
+    value: ""
+
+  input_format:
+    layout: NCHW
+
+
+  atc:
+
+    verified: false
+
+    command: >
+      atc
+      --model=xxx.onnx
+      --framework=5
+      --output=xxx
+      --soc_version=Ascend310B
