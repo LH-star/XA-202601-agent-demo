@@ -28,30 +28,63 @@ python -m pip install -r deployment/requirements.txt
 
 ## 当前状态
 
-`todo`：有接口与验收规划，W1 ONNX 交付规范已完成,尚无真实 backend,尚无正式 CLI、CPU backend 或真实设备 benchmark。
+`todo`：
+
+当前已完成 W1 ONNX 交付规范、ONNX 文件检查、ONNX Graph 验证、输入输出规格检查、SHA256 校验、Opset 检查、动态轴检查、ONNX Runtime CPU 推理验证、参考输出比较、CPU Benchmark 和报告生成。
+
+当前实现支持在普通 CPU 环境下完成 ONNX 模型交付验收和性能参考，包括：
+
+- ONNX 模型检查 CLI
+- ONNX Runtime CPU backend
+- CPU benchmark（warmup、平均耗时、P95、FPS）
+- JSON/Markdown 报告生成
+
+真实 Ascend 310B 环境相关的 ATC 转换、OM 推理、CANN/ACL backend、量化和板端 FPS/mAP 实测仍待设备到位后完成。
+
+没有真实设备不得声明板端部署结果。
 
 ### 当前代码与实际作用
 
-- 当前目录只有本 README，没有 `check_onnx.py`、CPU backend、计时器、benchmark 或 Ascend 适配代码。
-- Contracts v1 已经定义 `DeploymentTimingResult` 和 `DeploymentBenchmarkResult`，但这里只是上游接口定义，不代表部署模块已经实现。
+当前目录已实现：
 
-当前结论：部署模块目前处于规划状态，没有可运行实现，也没有真实 Ascend 性能结果。
+- `check_onnx.py`
+  - ONNX 模型检查主入口。
+  - 支持模型文件检查、ONNX Graph 验证、输入输出规格检查、SHA256 校验、Opset 检查、动态轴检查等。
+  - 支持 `--artifact-kind toy/formal` 区分开发测试和正式模型验收。
+
+- `onnx_runtime_backend.py`
+  - ONNX Runtime CPU 推理后端。
+  - 用于 ONNX 模型加载、CPU 推理验证和参考输出比较。
+  - `formal` 交付必须提供同一输入样本生成的 `reference_input.npy` 和 `reference_output.npy`；缺任一文件即失败，随机输入只用于 `toy` smoke。
+
+- `benchmark.py`
+  - CPU Benchmark 工具。
+  - 支持 warmup、多轮测量、平均耗时、P95、FPS 和运行环境记录。
+
+- `reporting.py`
+  - 报告生成器。
+  - 输出 JSON 和 Markdown 格式验证报告。
+
+Contracts v1 已定义 `DeploymentTimingResult` 和 `DeploymentBenchmarkResult`，当前部署模块已完成 CPU/mock 验证闭环，可用于模型交付前检查和性能参考。
+
+当前结论：部署模块已具备 ONNX 检查、CPU backend 和 benchmark 的可运行实现；真实 Ascend 310B 环境下的 OM 转换、CANN/ACL 推理和板端性能结果仍待设备到位后完成。
 
 ## MVP/reference 边界
 
-- 本目录当前没有部署 MVP、ONNX Runtime backend、OM 推理代码或真实设备 benchmark。
-- Contracts 中的计时和 benchmark 结果类型属于正式公共基础，不是部署成果。
-- CPU/mock 测试只能验证接口和统计口径，不能替代昇腾 310B 实测。
-- 部署 backend 应封装在对应 SceneAnalyzer、DecisionEngine 或 Detector 适配器内部，不能把设备私有输出泄露给 Pipeline。
+- 本目录当前包含 ONNX Runtime CPU backend、模型检查工具和 CPU benchmark，可用于模型交付前验收和 CPU 性能参考。
+- Contracts 中的计时和 benchmark 结果类型属于正式公共基础，用于统一接口和结果格式，不代表真实设备部署成果。
+- CPU/mock 测试只能验证接口、推理流程和统计口径，不能替代昇腾 310B 实测。
+- 部署 backend 应封装在对应 `SceneAnalyzer`、`DecisionEngine` 或 `Detector` 适配器内部，不能把设备私有输出泄露给 Pipeline。
+- `--artifact-kind toy` 用于开发和 CI 验证，`formal` 用于正式模型验收，toy 结果不得登记为正式模型结果。
 
-**退役条件：**当前没有可退役的部署 MVP。未来若增加 CPU/mock reference，只有真实后端完成一致性测试、设备实测和模型资源登记，并且 Pipeline 不再依赖 mock 时，才能从默认运行路径移除；仍用于 CI 的 mock 应留在测试夹具中。
+**退役条件：**当前 CPU/mock reference 用于开发验证和 CI，不作为最终部署路径。未来若真实 Ascend backend 完成一致性测试、设备实测和模型资源登记，并且 Pipeline 不再依赖 mock 时，才能从默认运行路径移除；仍用于 CI 的 mock 应保留在测试夹具中。
 
 ### 负责人接下来要完成的事项
 
-- 先实现 ONNX 输入输出检查和 CPU/ONNX Runtime backend，建立可在普通电脑验证的最小闭环。
-- 实现单帧阶段计时与多轮 benchmark，明确 warmup、测量次数、平均/P95/FPS 口径。
-- 与同学 3/4/5 核对场景、决策、检测和增量候选模型的输入名、shape、dtype、opset 和输出结构。
-- 获得真实 Ascend/CANN 环境后实现全部正式模型的 ATC/ACL，并按完整单帧链路报告实测结果；没有设备时不得宣称板端部署完成。
+- 与同学 3/4/5 核对场景、决策、检测和增量候选模型的输入名、shape、dtype、opset 和输出结构，确保正式模型符合交付规范。
+- 根据正式模型 spec 完成模型接入验证，确保 ONNX Runtime CPU 验证结果与模型方提供结果一致。
+- 获得真实 Ascend/CANN 环境后实现正式模型的 ATC 转换、ACL 推理和 OM 部署。
+- 完成真实设备上的量化、FPS/mAP 实测，并按照完整单帧链路输出端侧性能报告；没有设备时不得宣称板端部署完成。
 
 ## 模型预处理交接规范
 
@@ -88,11 +121,50 @@ def empty_timing(frame_id, trace_id):
 
 ## 如何单独运行
 
-当前尚无正式 CLI，负责人完成模块后必须补充。
+当前已提供 ONNX 检查 CLI，可在普通 CPU 环境下独立运行模型检查和 CPU 验证流程。
+
+### 检查 ONNX 模型
+
+```bash
+python -m deployment.check_onnx \
+    --model path/to/model.onnx \
+    --spec path/to/model_spec.yaml \
+    --artifact-kind toy \
+    --report artifacts/models/deployment/model_id/onnx_check_report.json
+```
+参数说明
+
+|参数	|说明|
+| --- | --- |
+|--model	| ONNX 模型文件路径|
+|--spec | model_spec.yaml 文件路径|
+|--artifact-kind	| toy（开发/CI）或 formal（正式模型验收）|
+|--report | JSON 报告输出路径，同时生成 Markdown 报告|
+
+退出码
+0：所有必检项通过
+1：存在必检项失败
+
+当前 CLI 支持 ONNX 文件检查、Graph 验证、输入输出规格检查、SHA256 校验、Opset 检查、动态轴检查等功能。
+
+真实 Ascend 310B 的 ATC 转换、OM 推理和 ACL 后端运行需在设备环境到位后接入。
 
 ## 测试
 
 正式实现必须新增 ONNX schema、CPU 结果一致性、耗时单位/有限值和 benchmark 统计测试；没有设备时只测试 CPU/mock，不宣称 Ascend 通过。
+
+当前已实现部署专项测试：
+
+- ONNX backend 加载与推理验证
+- CPU 结果一致性检查
+- benchmark 统计结果检查
+- 耗时单位和有限值检查
+
+运行：
+
+```bash
+pytest -q tests/test_deployment_backend.py tests/test_deployment_benchmark.py
+```
 
 ## 禁止事项
 

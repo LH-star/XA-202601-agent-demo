@@ -34,8 +34,10 @@ class DetectorModelDouble:
 
 
 class MultiRoleModelDouble(SceneModelDouble, DecisionModelDouble, DetectorModelDouble):
-    pass
-
+    def __init__(self, detector_id="det_ir"):
+        SceneModelDouble.__init__(self)
+        DecisionModelDouble.__init__(self)
+        DetectorModelDouble.__init__(self, detector_id)
 
 class NonCallableSceneModelDouble:
     analyze = 1
@@ -185,7 +187,7 @@ def test_ir_and_sar_detectors_do_not_replace_the_decision_model():
 
 
 def test_functional_roles_require_different_object_instances():
-    shared = MultiRoleModelDouble("det_ir")
+    shared = MultiRoleModelDouble()
 
     with pytest.raises(ConfigError, match="different object instances"):
         validate_functional_model_assembly(
@@ -193,3 +195,68 @@ def test_functional_roles_require_different_object_instances():
             decision_engine=shared,
             detectors={"det_ir": shared},
         )
+
+
+def test_pixel_scene_analyzer_injection(tmp_path):
+    """验证 PixelSceneAnalyzer 能通过 PipelineComponents 正确注入并运行（使用临时模型）"""
+    import torch
+    import torch.nn as nn
+    from torchvision.models import resnet18
+    from scene_understanding.adapter import PixelSceneAnalyzer
+    from pipeline.factory import PipelineComponents, build_pipeline
+    from pipeline.preprocessing import IdentityPreprocessor
+    from decision.quality_baseline import BasicQualityEstimator
+    from decision.rule_based import RuleBasedPlanner
+    from detection.baseline import BaselineDetector
+    from incremental.buffer import IncrementalBuffer
+    import numpy as np
+    from pathlib import Path
+    from common.contracts import ImageInput, FrameMeta, SensorType, SceneLabel, Split
+
+    # 1. 创建临时模型权重
+    model = resnet18(weights=None)
+    model.conv1 = nn.Conv2d(1, 64, kernel_size=7, stride=2, padding=3, bias=False)
+    model.fc = nn.Linear(model.fc.in_features, 4)
+
+    model_path = tmp_path / "model.pth"
+    torch.save(model.state_dict(), model_path)
+
+    # 2. 用临时权重实例化 adapter
+    analyzer = PixelSceneAnalyzer(str(model_path))
+
+    detectors = {
+        "baseline": BaselineDetector(class_count=4, detector_id="baseline"),
+    }
+
+    components = PipelineComponents(
+        preprocessor=IdentityPreprocessor(),
+        scene_analyzer=analyzer,
+        quality_estimator=BasicQualityEstimator(),
+        decision_engine=RuleBasedPlanner(),
+        detectors=detectors,
+        incremental_selector=IncrementalBuffer(),
+        default_detector_id="baseline",
+    )
+
+    pipeline = build_pipeline(components)
+
+    img_array = np.random.randint(0, 255, (100, 100), dtype=np.uint8)
+    meta = FrameMeta(
+        frame_id="test_injection",
+        image_path=Path("/fake/random_name.png"),
+        label_path=None,
+        sensor_type=SensorType.UNKNOWN,
+        scene_label=SceneLabel.UNKNOWN,
+        split=Split.TEST,
+        width=100,
+        height=100,
+        sha256=None,
+        process_version="raw",
+    )
+    item = ImageInput(meta=meta, image=img_array)
+
+    result = pipeline.run(item, trace_id="injection_test")
+
+    assert result.scene.scene_label in (SceneLabel.AIR, SceneLabel.SEA, SceneLabel.URBAN, SceneLabel.FOREST)
+    assert 0.0 <= result.scene.scene_confidence <= 1.0
+    print(f"注入测试通过！预测场景: {result.scene.scene_label}, 置信度: {result.scene.scene_confidence:.4f}")

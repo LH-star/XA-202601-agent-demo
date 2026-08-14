@@ -1,0 +1,43 @@
+# Official incremental-learning template.
+#
+# Do not replace the stage below with base_train/base_val/base_test.  The
+# competition permits incremental training only on the released incremental
+# dataset.  Populate the class IDs and checkpoint from the official round
+# release before running a real training command.
+
+experiment:
+  name: "official_incremental_round_1_template"
+  method: "kd_lwf"
+  seed: 20260705
+  data_version: "official_incremental_round_1_pending"
+  proxy_split:
+    old_class_ids: [0, 1, 2]
+    new_class_ids: [3]
+    note: "Template only. Replace IDs with the official round definition."
+
+training:
+  epochs: 50
+  batch_size: 8
+  learning_rate: 0.001
+  weight_decay: 0.0005
+  kd_temperature: 3.0
+  kd_alpha: 0.5
+  device: "cpu"
+  imgsz: 640
+
+incremental_data:
+  manifest: "docs/incremental_split_manifest.csv"
+  class_filter: [3]
+  stage_filter: ["incremental_round_1"]
+
+base_model:
+  checkpoint: null
+  detector_id: "det_ir"
+  model_version: "det_ir_v1"
+  class_count: 4
+
+output:
+  dir: "artifacts/models/incremental/round_1/"
+  save_best: true
+  save_last: true
+  save_metadata: true
