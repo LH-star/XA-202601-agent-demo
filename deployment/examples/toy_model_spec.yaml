@@ -1,0 +1,184 @@
+# =========================
+# 基本信息
+# =========================
+
+model_id: toy_model
+detector_id: toy
+version: 1.0
+
+owner: test
+backend: onnxruntime_cpu
+training_framework: pytorch
+opset_version: 18
+dataset_version: test
+
+
+# =========================
+# 模型文件
+# =========================
+
+artifact_path: toy.onnx
+config_path:
+
+sha256:
+
+
+# =========================
+# 输入信息
+# =========================
+
+inputs:
+
+  - name: input
+
+    shape:
+      - 1
+      - 3
+      - 224
+      - 224
+
+    dtype: float32
+
+
+
+outputs:
+
+  - name: output
+
+    shape:
+      - 1
+      - 3
+      - 224
+      - 224
+
+    dtype: float32
+
+runtime_check:
+
+  reference_input:
+
+    enabled: false
+
+
+  reference_output:
+
+    enabled: false
+
+
+  atol: 1e-5
+
+  rtol: 1e-5
+
+# =========================
+# 预处理
+# =========================
+
+preprocess:
+
+  resize: 224
+
+  interpolation: bilinear
+
+  padding: zero
+
+  color_space: RGB
+
+  channels: 3
+
+  normalize: false
+
+  mean:
+
+  std:
+
+  layout_transform: HWC_TO_CHW
+
+
+# =========================
+# 后处理
+# =========================
+
+postprocess:
+
+  decode:
+
+  nms:
+
+  sigmoid:
+
+  softmax:
+
+  coordinate_restore:
+
+  reference:
+
+
+# =========================
+# 一致性验证
+# =========================
+
+consistency_check:
+
+  output_name_match:
+
+  output_shape_match:
+
+  has_nan:
+
+  has_infinity:
+
+  atol: 1e-5
+
+  rtol: 1e-3
+
+  comparison_status:
+
+  reason:
+
+
+# =========================
+# 参考输入输出
+# =========================
+
+reference_input:
+
+reference_output:
+
+
+# =========================
+# 导出信息
+# =========================
+
+export_command: |
+  toy model generated for ONNX Runtime validation
+
+reference:
+
+  enabled: false
+
+  atol: 0.00001
+
+  rtol: 0.001
+
+deployment:
+
+  target_soc:
+    value: Ascend310B
+
+  cann_version:
+    value: ""
+
+  input_format:
+    layout: NCHW
+
+
+  atc:
+
+    verified: false
+
+    command: >
+      atc
+      --model=xxx.onnx
+      --framework=5
+      --output=xxx
+      --soc_version=Ascend310B
