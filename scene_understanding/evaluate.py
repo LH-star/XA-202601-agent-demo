@@ -3,6 +3,7 @@ import json
 import os
 import torch
 import torch.nn as nn
+import hashlib
 from torch.utils.data import DataLoader, Subset
 from torchvision import transforms
 from data_pipeline.dataset import MultiModalManifestDataset
@@ -44,10 +45,8 @@ def main():
     test_loader = DataLoader(test_dataset, batch_size=32, shuffle=False)
 
     # 加载模型
-    from torchvision.models import resnet18
-    model = resnet18(weights=None)
-    model.conv1 = nn.Conv2d(1, 64, kernel_size=7, stride=2, padding=3, bias=False)
-    model.fc = nn.Linear(model.fc.in_features, 4)
+    from scene_understanding.model import build_scene_model
+    model = build_scene_model(num_classes=4, input_channels=1)
 
     model_path = os.path.join(args.model, "model.pth")
     model.load_state_dict(torch.load(model_path, map_location=torch.device('cpu')))
@@ -102,6 +101,13 @@ def main():
         print(f"  {key}: support={stats['total']}, accuracy={acc:.4f}")
 
     # 保存评估结果
+    # 在保存 JSON 之前，动态计算 SHA256
+    model_path = os.path.join(args.model, "model.pth")
+    with open(model_path, "rb") as f:
+        file_bytes = f.read()
+        sha256_hash = hashlib.sha256(file_bytes).hexdigest()
+    print(f"实际权重 SHA256: {sha256_hash}")
+    
     results = {
         "accuracy": accuracy,
         "macro_f1": macro_f1,
@@ -109,7 +115,7 @@ def main():
         "sensor_scene_metrics": sensor_scene_metrics,
         "model_version": "scene_v1",
         "data_version": "base_split_v1",
-        "sha256": "efbcb0a32668494df81cbab07e673173956050f4c19eaabc79fe597e5b6c0a49",
+        "sha256": sha256_hash,
         "test_samples": len(all_labels),
         "classes": ["air", "sea", "urban", "forest"]
     }

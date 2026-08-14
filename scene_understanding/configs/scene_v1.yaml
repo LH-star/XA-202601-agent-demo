@@ -2,7 +2,7 @@ model: resnet18
 seed: 20260705
 input_size: [224, 224]
 epochs: 30
-batch_size: 16
+batch_size: 32
 learning_rate: 0.001
 data_version: base_split_v1
 num_classes: 4

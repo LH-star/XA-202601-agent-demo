@@ -11,7 +11,7 @@ models:
       python -m scene_understanding.evaluate
       --manifest docs/scene_manifest.csv
       --model artifacts/models/scene/scene_v1
-    sha256: efbcb0a32668494df81cbab07e673173956050f4c19eaabc79fe597e5b6c0a49
+    sha256: 714b067000094d5ede92c26d96a182d13885a387fcf75ef6504ee8270e9dc58a
     input_size: [224, 224]
     config_path: scene_understanding/configs/scene_v1.yaml
     metrics_path: docs/metrics/scene_v1.json

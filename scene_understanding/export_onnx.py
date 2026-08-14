@@ -13,10 +13,9 @@ def main():
     model_path = os.path.join(args.model_dir, "model.pth")
     print(f"加载模型: {model_path}")
 
-    # 1. 重建模型结构
-    model = resnet18(weights=None)
-    model.conv1 = nn.Conv2d(1, 64, kernel_size=7, stride=2, padding=3, bias=False)
-    model.fc = nn.Linear(model.fc.in_features, 4)
+    # 1. 重建模型结构（使用统一的模型构造函数）
+    from scene_understanding.model import build_scene_model
+    model = build_scene_model(num_classes=4, input_channels=1)
 
     # 2. 加载权重
     model.load_state_dict(torch.load(model_path, map_location=torch.device('cpu')))
