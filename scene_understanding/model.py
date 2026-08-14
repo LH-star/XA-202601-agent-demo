@@ -2,6 +2,11 @@ import torch
 import torch.nn as nn
 from torchvision.models import resnet18
 
+
+def load_scene_weights(path, device: str = "cpu"):
+    """Load a state dict without permitting arbitrary pickle objects."""
+    return torch.load(path, map_location=torch.device(device), weights_only=True)
+
 def build_scene_model(num_classes=4, input_channels=1):
     """创建四类场景分类模型
     

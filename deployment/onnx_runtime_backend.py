@@ -1,10 +1,12 @@
-"""
-ONNX Runtime CPU 推理后端。
-"""
+"""CPU ONNX Runtime validation backend for model handoff artifacts."""
 
-import time
+from __future__ import annotations
+
 import platform
 import sys
+import time
+from pathlib import Path
+from typing import Any, Mapping
 
 import numpy as np
 import onnxruntime as ort
@@ -13,335 +15,242 @@ from deployment.benchmark import Benchmark
 
 
 class ONNXRuntimeBackend:
+    """Run a single-input/single-output ONNX model on the CPU provider."""
 
-    def __init__(self, model_path):
-        """加载 ONNX 模型并使用 CPU。"""
-        self.model_path = model_path
-
+    def __init__(self, model_path: str | Path):
+        self.model_path = str(model_path)
         self.session = ort.InferenceSession(
-            model_path,
-            providers=[
-                "CPUExecutionProvider"
-            ]
+            self.model_path,
+            providers=["CPUExecutionProvider"],
         )
 
-    def _get_environment(self):
-        """获取环境信息"""
-        providers = []
-        try:
-            providers = self.session.get_providers()
-        except:
-            providers = ["unknown"]
-
+    def _get_environment(self) -> dict[str, Any]:
         return {
             "platform": platform.platform(),
             "python": sys.version,
             "onnxruntime": ort.__version__,
-            "providers": providers
+            "providers": self.session.get_providers(),
         }
 
-    def get_inputs(self):
-        """获取所有模型输入信息"""
-        result = []
-        for item in self.session.get_inputs():
-            result.append({
-                "name": item.name,
-                "shape": list(item.shape),  # 转为列表，便于 JSON 序列化
-                "dtype": item.type,
-                "dynamic_axes": [
-                    i for i, dim in enumerate(item.shape)
-                    if not isinstance(dim, int)  # 字符串表示动态维度
-                ]
-            })
-        return result
+    @staticmethod
+    def _dynamic_axes(shape: list[Any]) -> list[int]:
+        return [index for index, dimension in enumerate(shape) if not isinstance(dimension, int)]
 
-    def get_all_inputs(self):
-        """
-        获取全部模型输入信息。
-        """
+    def get_inputs(self) -> list[dict[str, Any]]:
         return [
             {
                 "name": item.name,
                 "shape": list(item.shape),
-                "dtype": item.type
+                "dtype": item.type,
+                "dynamic_axes": self._dynamic_axes(list(item.shape)),
             }
             for item in self.session.get_inputs()
         ]
 
-    def get_outputs(self):
-        """获取所有模型输出信息"""
-        result = []
-        for item in self.session.get_outputs():
-            result.append({
-                "name": item.name,
-                "shape": list(item.shape),
-                "dtype": item.type,
-                "dynamic_axes": [
-                    i for i, dim in enumerate(item.shape)
-                    if not isinstance(dim, int)
-                ]
-            })
-        return result
+    def get_all_inputs(self) -> list[dict[str, Any]]:
+        return [
+            {"name": item.name, "shape": list(item.shape), "dtype": item.type}
+            for item in self.session.get_inputs()
+        ]
 
-    def get_all_outputs(self):
-        """
-        获取全部模型输出信息。
-        """
+    def get_outputs(self) -> list[dict[str, Any]]:
         return [
             {
                 "name": item.name,
                 "shape": list(item.shape),
-                "dtype": item.type
+                "dtype": item.type,
+                "dynamic_axes": self._dynamic_axes(list(item.shape)),
             }
             for item in self.session.get_outputs()
         ]
 
-    def _create_dummy_input(self):
-        """根据模型输入规格创建随机输入（仅用于单输入模型）"""
-        inputs = self.session.get_inputs()
+    def get_all_outputs(self) -> list[dict[str, Any]]:
+        return [
+            {"name": item.name, "shape": list(item.shape), "dtype": item.type}
+            for item in self.session.get_outputs()
+        ]
 
+    def _single_input(self):
+        inputs = self.session.get_inputs()
         if len(inputs) != 1:
             raise ValueError(
                 f"Expected exactly 1 input, got {len(inputs)}. "
-                "Current version only supports single-input models."
+                "Contracts v1 validation supports single-input models only."
             )
+        return inputs[0]
 
-        input_info = inputs[0]
-        input_name = input_info.name
-        shape = input_info.shape
+    @staticmethod
+    def _numpy_dtype(onnx_dtype: str) -> np.dtype:
+        mapping = {
+            "tensor(float)": np.dtype(np.float32),
+            "tensor(float16)": np.dtype(np.float16),
+            "tensor(double)": np.dtype(np.float64),
+            "tensor(int64)": np.dtype(np.int64),
+            "tensor(int32)": np.dtype(np.int32),
+            "tensor(uint8)": np.dtype(np.uint8),
+        }
+        return mapping.get(onnx_dtype, np.dtype(np.float32))
 
-        real_shape = []
-        for dim in shape:
-            if isinstance(dim, int):
-                real_shape.append(dim)
-            else:
-                real_shape.append(1)  # 动态维度填充 1
+    def _create_dummy_input(self) -> tuple[str, np.ndarray]:
+        """Create a finite smoke-test input when formal parity is not required."""
+        input_info = self._single_input()
+        shape = [dimension if isinstance(dimension, int) else 1 for dimension in input_info.shape]
+        input_value = np.random.default_rng(20260705).standard_normal(shape)
+        return input_info.name, input_value.astype(self._numpy_dtype(input_info.type))
 
-        # 根据 dtype 创建对应的随机数据
-        dtype_str = input_info.type
-        if "float" in dtype_str:
-            np_dtype = np.float32
-        elif "int64" in dtype_str:
-            np_dtype = np.int64
-        elif "int32" in dtype_str:
-            np_dtype = np.int32
-        else:
-            np_dtype = np.float32  # 默认
+    def _load_reference_input(self, reference: Mapping[str, Any]) -> tuple[str, np.ndarray]:
+        input_path = reference.get("input")
+        if not input_path:
+            raise ValueError("reference input path missing")
+        path = Path(input_path)
+        if not path.is_file():
+            raise FileNotFoundError(f"reference input not found: {path}")
 
-        dummy_input = np.random.randn(*real_shape).astype(np_dtype)
-        return input_name, dummy_input
+        input_info = self._single_input()
+        value = np.load(path, allow_pickle=False)
+        expected_dtype = self._numpy_dtype(input_info.type)
+        if value.dtype != expected_dtype:
+            raise ValueError(
+                f"reference input dtype mismatch: expected {expected_dtype}, got {value.dtype}"
+            )
+        if value.ndim != len(input_info.shape):
+            raise ValueError(
+                f"reference input rank mismatch: expected {len(input_info.shape)}, got {value.ndim}"
+            )
+        for index, (actual, expected) in enumerate(zip(value.shape, input_info.shape)):
+            if isinstance(expected, int) and actual != expected:
+                raise ValueError(
+                    f"reference input shape mismatch at axis {index}: expected {expected}, got {actual}"
+                )
+        if not np.isfinite(value).all():
+            raise ValueError("reference input contains NaN or Inf")
+        return input_info.name, value
+
+    @staticmethod
+    def _not_compared(reason: str) -> dict[str, Any]:
+        return {"status": "NOT_COMPARED", "reason": reason}
+
+    @staticmethod
+    def _comparison_failure(reason: str) -> dict[str, Any]:
+        return {"status": "FAIL", "reason": reason}
 
     def inference(
-            self,
-            reference=None
-    ):
+        self,
+        reference: Mapping[str, Any] | None = None,
+        *,
+        require_reference: bool = False,
+    ) -> dict[str, Any]:
+        """Run inference and, when supplied, compare against a fixed output.
+
+        A successful formal handoff must pass `require_reference=True` with an
+        enabled reference that supplies both an exact `.npy` input and output.
+        Random data remains limited to toy/smoke execution.
         """
-        执行一次 CPU 推理。
-
-        reference:
-        可选参考输出配置
-
-        支持:
-        {
-            "enabled": true,
-            "output": "xxx.npy",
-            "atol": 1e-5,
-            "rtol": 1e-3
-        }
-
-        没有reference:
-        返回 NOT_COMPARED
-        """
-
         try:
-            input_name, dummy_input = (
-                self._create_dummy_input()
-            )
-
-            start = time.perf_counter()
-
-            outputs = self.session.run(
-                None,
-                {
-                    input_name: dummy_input
+            reference_enabled = bool(reference and reference.get("enabled", False))
+            if require_reference and not reference_enabled:
+                return {
+                    "status": "FAIL",
+                    "compare": self._comparison_failure("reference artifacts required for formal model"),
+                    "environment": self._get_environment(),
                 }
-            )
 
-            end = time.perf_counter()
+            if reference_enabled:
+                input_name, input_value = self._load_reference_input(reference)
+            else:
+                input_name, input_value = self._create_dummy_input()
 
-            cost_ms = (
-                              end - start
-                      ) * 1000
-
-            # ======================
-            # NaN / Inf检查
-            # ======================
-
-            output_check = self._check_outputs(
-                outputs
-            )
-
+            started = time.perf_counter()
+            outputs = self.session.run(None, {input_name: input_value})
+            elapsed_ms = (time.perf_counter() - started) * 1000
+            output_check = self._check_outputs(outputs)
             if output_check["status"] != "PASS":
                 return {
                     "status": "FAIL",
-                    "time_ms": round(cost_ms, 3),
+                    "time_ms": round(elapsed_ms, 3),
                     "output_check": output_check,
                     "output_count": len(outputs),
-                    "compare": {
-                        "status": "NOT_COMPARED",
-                        "reason": "output check failed"
-                    },
-                    "environment": self._get_environment()
+                    "compare": self._comparison_failure("output check failed"),
+                    "environment": self._get_environment(),
                 }
 
-            # ======================
-            # reference比较
-            # ======================
-
-            compare_result = (
-                self._compare_reference(
-                    outputs,
-                    reference
-                )
-            )
-
-            final_status = "PASS"
-            if compare_result["status"] == "FAIL":
-                final_status = "FAIL"
-
+            compare = self._compare_reference(outputs, reference, require_reference=require_reference)
             return {
-                "status": final_status,
-                "time_ms": round(cost_ms, 3),
+                "status": "PASS" if compare["status"] != "FAIL" else "FAIL",
+                "time_ms": round(elapsed_ms, 3),
                 "output_check": output_check,
-                "compare": compare_result,
+                "compare": compare,
                 "output_count": len(outputs),
-                "environment": self._get_environment()
+                "environment": self._get_environment(),
             }
-
         except Exception as exc:
             return {
                 "status": "FAIL",
                 "error": str(exc),
-                "environment": self._get_environment()
+                "compare": self._comparison_failure(str(exc)),
+                "environment": self._get_environment(),
             }
 
-    def _check_outputs(self, outputs):
-        """检查输出是否包含 NaN 或 Inf。"""
+    @staticmethod
+    def _check_outputs(outputs: list[Any]) -> dict[str, str]:
         for index, output in enumerate(outputs):
-            array = np.asarray(output)
-
-            if np.isnan(array).any():
-                return {
-                    "status": "FAIL",
-                    "reason": f"output {index} contains NaN"
-                }
-
-            if np.isinf(array).any():
-                return {
-                    "status": "FAIL",
-                    "reason": f"output {index} contains Inf"
-                }
-
-        return {
-            "status": "PASS",
-            "reason": "all outputs are finite"
-        }
+            if not np.isfinite(np.asarray(output)).all():
+                return {"status": "FAIL", "reason": f"output {index} contains NaN or Inf"}
+        return {"status": "PASS", "reason": "all outputs are finite"}
 
     def _compare_reference(
-            self,
-            outputs,
-            reference
-    ):
-        """
-        比较参考输出。
-
-        没有参考文件:
-        NOT_COMPARED
-
-        有参考:
-        np.allclose比较
-        """
-
-        # ======================
-        # 没提供reference
-        # ======================
-
-        if not reference:
-            return {
-                "status": "NOT_COMPARED",
-                "reason": "reference output not provided"
-            }
-
-        if not reference.get("enabled", False):
-            return {
-                "status": "NOT_COMPARED",
-                "reason": "reference comparison disabled"
-            }
+        self,
+        outputs: list[Any],
+        reference: Mapping[str, Any] | None,
+        *,
+        require_reference: bool,
+    ) -> dict[str, Any]:
+        if not reference or not reference.get("enabled", False):
+            return (
+                self._comparison_failure("reference artifacts required for formal model")
+                if require_reference
+                else self._not_compared("reference comparison disabled")
+            )
 
         output_path = reference.get("output")
         if not output_path:
-            return {
-                "status": "NOT_COMPARED",
-                "reason": "reference output path missing"
-            }
+            return self._comparison_failure("reference output path missing")
+        path = Path(output_path)
+        if not path.is_file():
+            return self._comparison_failure(f"reference output not found: {path}")
 
         try:
-            expected = np.load(output_path)
+            expected = np.load(path, allow_pickle=False)
             actual = np.asarray(outputs[0])
-
-            atol = reference.get("atol", 1e-5)
-            rtol = reference.get("rtol", 1e-3)
-
-            # 计算最大误差
-            diff = np.abs(actual - expected)
-            max_abs_error = float(np.max(diff))
-
-            # 计算相对误差（处理分母为零的情况）
-            eps = 1e-10
-            rel_diff = diff / (np.abs(expected) + eps)
-            max_rel_error = float(np.max(rel_diff))
-
-            matched = np.allclose(
-                actual,
-                expected,
-                atol=atol,
-                rtol=rtol
-            )
-
-            if matched:
+            if actual.shape != expected.shape:
+                return self._comparison_failure(
+                    f"reference output shape mismatch: expected {expected.shape}, got {actual.shape}"
+                )
+            if not np.isfinite(expected).all():
+                return self._comparison_failure("reference output contains NaN or Inf")
+            atol = float(reference.get("atol", 1e-5))
+            rtol = float(reference.get("rtol", 1e-3))
+            difference = np.abs(actual - expected)
+            max_abs_error = float(np.max(difference))
+            max_rel_error = float(np.max(difference / (np.abs(expected) + 1e-10)))
+            if np.allclose(actual, expected, atol=atol, rtol=rtol):
                 return {
                     "status": "PASS",
                     "atol": atol,
                     "rtol": rtol,
                     "max_abs_error": max_abs_error,
-                    "max_rel_error": max_rel_error
+                    "max_rel_error": max_rel_error,
                 }
-
             return {
                 "status": "FAIL",
                 "reason": "output mismatch",
                 "atol": atol,
                 "rtol": rtol,
                 "max_abs_error": max_abs_error,
-                "max_rel_error": max_rel_error
+                "max_rel_error": max_rel_error,
             }
-
         except Exception as exc:
-            return {
-                "status": "FAIL",
-                "reason": str(exc)
-            }
+            return self._comparison_failure(str(exc))
 
-    def benchmark(
-        self,
-        warmup=10,
-        repeat=100
-    ):
-        """执行 CPU Benchmark。"""
-        tester = Benchmark(
-            session=self.session,
-            warmup=warmup,
-            repeat=repeat
-        )
-
-        return tester.run()
+    def benchmark(self, warmup: int = 10, repeat: int = 100) -> dict[str, Any]:
+        return Benchmark(session=self.session, warmup=warmup, repeat=repeat).run()

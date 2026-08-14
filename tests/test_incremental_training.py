@@ -405,7 +405,10 @@ class TestConfigGuards:
 
         config = {
             "experiment": {"proxy_split": {"old_class_ids": [0, 1, 2], "new_class_ids": [3]}},
-            "incremental_data": {"class_filter": [3]},
+            "incremental_data": {
+                "class_filter": [3],
+                "stage_filter": ["incremental_round_1"],
+            },
         }
         _assert_no_base_train_references(config)  # No exception
 
@@ -414,9 +417,27 @@ class TestConfigGuards:
 
         config = {
             "experiment": {"proxy_split": {"old_class_ids": [0, 1], "new_class_ids": [2, 3]}},
-            "incremental_data": {"class_filter": []},
+            "incremental_data": {
+                "class_filter": [],
+                "stage_filter": ["incremental_round_1"],
+            },
         }
         _assert_no_base_train_references(config)
+
+    def test_rejects_base_stage_during_config_validation(self):
+        """Even --dry-run must reject base data before a trainer is created."""
+        from incremental.train_incremental import _assert_no_base_train_references
+
+        config = {
+            "experiment": {"proxy_split": {"old_class_ids": [0, 1, 2]}},
+            "incremental_data": {
+                "class_filter": [3],
+                "stage_filter": ["base_train"],
+            },
+        }
+
+        with pytest.raises(SystemExit, match="base_train"):
+            _assert_no_base_train_references(config)
 
 
 # ---------------------------------------------------------------------------
@@ -425,8 +446,8 @@ class TestConfigGuards:
 
 
 class TestBuildProxyDataYAML:
-    def test_builds_yaml_with_mock_manifest(self, tmp_path):
-        """build_proxy_data_yaml writes a valid YAML for a synthetic manifest."""
+    def test_builds_yaml_with_official_incremental_manifest(self, tmp_path):
+        """Only an incremental round can produce an isolated YOLO training view."""
         import yaml as _yaml
 
         from incremental.data_config import build_proxy_data_yaml
@@ -442,9 +463,11 @@ class TestBuildProxyDataYAML:
         test_img = img / "test001.png"
         test_img.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 100)
 
+        test_label = lbl / "test001.txt"
+        test_label.write_text("3 0.5 0.5 0.1 0.1\n", encoding="utf-8")
         manifest.write_text(
             "image_path,label_path,split,stage,class_ids,sensor_type,scene_label\n"
-            f"{test_img},{lbl / 'test001.txt'},train,base_train,3,IR,air\n",
+            f"{test_img},{test_label},incremental,incremental_round_1,3,IR,air\n",
             encoding="utf-8",
         )
 
@@ -454,8 +477,7 @@ class TestBuildProxyDataYAML:
             output_path=output,
             new_class_ids={3},
             old_class_ids={0, 1, 2},
-            stage_filter={"base_train"},
-            allow_base_train=True,
+            stage_filter={"incremental_round_1"},
         )
 
         assert result["train_images"] == 1
@@ -467,9 +489,14 @@ class TestBuildProxyDataYAML:
         # Verify YAML content
         data = _yaml.safe_load(output.read_text(encoding="utf-8"))
         assert data["nc"] == 4
-        assert data["proxy_experiment"] is True
+        assert data["source_is_official_incremental_round"] is True
         assert data["old_class_ids"] == [0, 1, 2]
         assert data["new_class_ids"] == [3]
+        isolated_image = tmp_path / "proxy_dataset" / "images" / "train" / "test001.png"
+        isolated_label = tmp_path / "proxy_dataset" / "labels" / "train" / "test001.txt"
+        assert isolated_image.is_file()
+        assert isolated_label.read_text(encoding="utf-8") == "3 0.5 0.5 0.1 0.1\n"
+        assert isolated_image.as_posix() in (tmp_path / "proxy_dataset" / "train_list.txt").read_text(encoding="utf-8")
 
     def test_skips_wrong_stage(self, tmp_path):
         from incremental.data_config import build_proxy_data_yaml
@@ -493,8 +520,7 @@ class TestBuildProxyDataYAML:
             manifest_path=manifest,
             output_path=output,
             new_class_ids={3},
-            stage_filter={"base_train"},
-            allow_base_train=True,
+            stage_filter={"incremental_round_1"},
         )
         assert result["train_images"] == 0
 
@@ -520,8 +546,7 @@ class TestBuildProxyDataYAML:
             manifest_path=manifest,
             output_path=output,
             new_class_ids={3},
-            stage_filter={"base_train"},
-            allow_base_train=True,
+            stage_filter={"incremental_round_1"},
         )
         assert result["train_images"] == 0
 
@@ -543,7 +568,7 @@ class TestBuildProxyDataYAML:
         # Reference a file that doesn't exist
         manifest.write_text(
             "image_path,label_path,split,stage,class_ids,sensor_type,scene_label\n"
-            "/nonexistent/path/img.png,/nonexistent/path/label.txt,train,base_train,3,IR,air\n",
+            "/nonexistent/path/img.png,/nonexistent/path/label.txt,incremental,incremental_round_1,3,IR,air\n",
             encoding="utf-8",
         )
 
@@ -552,8 +577,7 @@ class TestBuildProxyDataYAML:
             manifest_path=manifest,
             output_path=output,
             new_class_ids={3},
-            stage_filter={"base_train"},
-            allow_base_train=True,
+            stage_filter={"incremental_round_1"},
         )
         assert result["train_images"] == 0
         assert len(result["missing"]) == 1
@@ -687,8 +711,8 @@ class TestBuildProxyDataYAML:
                 stage_filter={"base_train", "base_test"},
             )
 
-    def test_rejects_base_train_when_allow_base_train_is_false(self, tmp_path):
-        """base_train must be rejected when allow_base_train=False (default)."""
+    def test_rejects_base_train_even_with_explicit_proxy_opt_in(self, tmp_path):
+        """Competition training may never consume base training samples."""
         from incremental.data_config import build_proxy_data_yaml
 
         manifest = tmp_path / "manifest.csv"
@@ -697,13 +721,13 @@ class TestBuildProxyDataYAML:
             encoding="utf-8",
         )
         output = tmp_path / "proxy_data.yaml"
-        with pytest.raises(SystemExit, match="allow_base_train"):
+        with pytest.raises(SystemExit, match="base_train"):
             build_proxy_data_yaml(
                 manifest_path=manifest,
                 output_path=output,
                 new_class_ids={3},
                 stage_filter={"base_train"},
-                # allow_base_train defaults to False
+                allow_base_train=True,
             )
 
     # ---- Label filtering tests ----------------------------------------------
@@ -726,7 +750,7 @@ class TestBuildProxyDataYAML:
 
         manifest.write_text(
             "image_path,label_path,split,stage,class_ids,sensor_type,scene_label\n"
-            f"{test_img},{test_lbl},train,base_train,3,IR,air\n",
+            f"{test_img},{test_lbl},incremental,incremental_round_1,3,IR,air\n",
             encoding="utf-8",
         )
 
@@ -736,8 +760,7 @@ class TestBuildProxyDataYAML:
             output_path=output,
             new_class_ids={3},
             old_class_ids={0, 1, 2},
-            stage_filter={"base_train"},
-            allow_base_train=True,
+            stage_filter={"incremental_round_1"},
         )
 
         assert result["train_images"] == 1
@@ -751,6 +774,38 @@ class TestBuildProxyDataYAML:
         lines = [l.strip() for l in content.splitlines() if l.strip()]
         assert len(lines) == 1
         assert lines[0].startswith("3 ")
+
+        isolated_image = tmp_path / "proxy_dataset" / "images" / "train" / "test001.png"
+        assert isolated_image.is_file()
+        assert isolated_image.as_posix() in (tmp_path / "proxy_dataset" / "train_list.txt").read_text(encoding="utf-8")
+
+    def test_rejects_malformed_or_undeclared_label_classes(self, tmp_path):
+        """Official incremental data must fail closed on unusable YOLO labels."""
+        from incremental.data_config import build_proxy_data_yaml
+
+        image_dir = tmp_path / "images" / "incremental"
+        label_dir = tmp_path / "labels" / "incremental"
+        image_dir.mkdir(parents=True)
+        label_dir.mkdir(parents=True)
+        image_path = image_dir / "sample.png"
+        image_path.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 100)
+        label_path = label_dir / "sample.txt"
+        label_path.write_text("9 0.5 0.5 0.1 0.1\n", encoding="utf-8")
+        manifest = tmp_path / "manifest.csv"
+        manifest.write_text(
+            "image_path,label_path,split,stage,class_ids,sensor_type,scene_label\n"
+            f"{image_path},{label_path},incremental,incremental_round_1,3,IR,air\n",
+            encoding="utf-8",
+        )
+
+        with pytest.raises(ValueError, match="not declared"):
+            build_proxy_data_yaml(
+                manifest_path=manifest,
+                output_path=tmp_path / "data.yaml",
+                old_class_ids={0, 1, 2},
+                new_class_ids={3},
+                stage_filter={"incremental_round_1"},
+            )
 
 
 # ---------------------------------------------------------------------------
@@ -793,7 +848,7 @@ class TestTrainIncrementalCLI:
             "incremental_data": {
                 "manifest": "docs/incremental_split_manifest.csv",
                 "class_filter": [3],
-                "stage_filter": ["base_train"],
+                "stage_filter": ["incremental_round_1"],
             },
             "base_model": {
                 "checkpoint": None,
@@ -909,7 +964,7 @@ class TestTrainIncrementalCLI:
             "incremental_data": {
                 "manifest": "docs/incremental_split_manifest.csv",
                 "class_filter": [3],
-                "stage_filter": ["base_train"],
+                "stage_filter": ["incremental_round_1"],
             },
             "base_model": {
                 "checkpoint": None,

@@ -10,10 +10,10 @@ class PixelSceneAnalyzer:
         self.device = device
 
         # 加载模型
-        from scene_understanding.model import build_scene_model
+        from scene_understanding.model import build_scene_model, load_scene_weights
         model = build_scene_model(num_classes=4, input_channels=1)
 
-        state_dict = torch.load(model_path, map_location=torch.device(device))
+        state_dict = load_scene_weights(model_path, device=device)
         model.load_state_dict(state_dict)
         self.model = model.to(device)
         self.model.eval()

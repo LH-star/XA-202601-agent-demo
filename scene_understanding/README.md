@@ -87,11 +87,12 @@ python -m scene_understanding.train `
 # 评估
 python -m scene_understanding.evaluate `
   --manifest docs/scene_manifest.csv `
-  --model artifacts/models/scene/scene_v1
+  --model artifacts/models/scene/scene_v1 `
+  --output artifacts/models/scene/scene_v1/eval_result.json
 
 # 导出 ONNX
 python -m scene_understanding.export_onnx `
-  --model_dir artifacts/models/scene/scene_v1 `
+  --model-dir artifacts/models/scene/scene_v1 `
   --output artifacts/models/scene/scene_v1/scene_v1.onnx
 
 # 运行测试

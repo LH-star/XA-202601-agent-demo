@@ -46,9 +46,13 @@ def _now_utc_iso() -> str:
 
 def _assert_no_base_train_references(config: dict[str, Any]) -> None:
     """Refuse configs that would train on old/base class samples."""
+    from incremental.data_config import _validate_training_stages
+
     proxy = config.get("experiment", {}).get("proxy_split", {})
     old_ids = set(proxy.get("old_class_ids", []))
-    class_filter = set(config.get("incremental_data", {}).get("class_filter", []))
+    incremental_data = config.get("incremental_data", {})
+    class_filter = set(incremental_data.get("class_filter", []))
+    _validate_training_stages(set(incremental_data.get("stage_filter", [])))
     overlap = old_ids & class_filter
     if overlap:
         raise SystemExit(
@@ -160,7 +164,7 @@ def _train_with_ultralytics(
     if not manifest_path.is_absolute():
         manifest_path = (Path.cwd() / manifest_path).resolve()
 
-    data_yaml_path = output_dir / "proxy_data.yaml"
+    data_yaml_path = output_dir / "incremental_data.yaml"
 
     data_summary = build_proxy_data_yaml(
         manifest_path=manifest_path,
@@ -168,21 +172,19 @@ def _train_with_ultralytics(
         new_class_ids=set(proxy["new_class_ids"]),
         old_class_ids=set(proxy["old_class_ids"]),
         stage_filter=set(
-            config.get("incremental_data", {}).get("stage_filter", ["base_train"])
+            config.get("incremental_data", {}).get("stage_filter", [])
         ),
-        allow_base_train=True,  # explicit opt-in for proxy experiment
     )
-    print(f"Proxy data YAML: {data_yaml_path}")
+    print(f"Incremental data YAML: {data_yaml_path}")
     print(f"  Train images : {data_summary['train_images']}")
     print(f"  Missing      : {len(data_summary['missing'])}")
     print(f"  Total classes: {data_summary['total_classes']}")
 
     if data_summary["train_images"] == 0:
         raise RuntimeError(
-            "No training images found for the proxy new classes. "
-            "Run 'python tools/bootstrap_local_data.py --source <path>' first "
-            "to materialise the YOLO dataset, or check that "
-            f"new_class_ids={proxy['new_class_ids']} samples exist in the manifest."
+            "No training images found for the official incremental round. "
+            "Audit the released incremental manifest, then check that "
+            f"new_class_ids={proxy['new_class_ids']} samples exist in the selected stage."
         )
 
     # --- Prepare student model with extended head --------------------------

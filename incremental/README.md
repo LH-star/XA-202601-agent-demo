@@ -37,6 +37,8 @@ python -m pip install -r incremental/requirements.txt
 
 ## 当前状态
 
+> **正式训练尚未开始。** 当前仓库没有官方 `incremental_round_N` 数据；`base_train`、`base_val`、`base_test` 和 `test` 全部被训练入口拒绝。拿到官方增量包后，先由同学 2 审计并生成该轮 manifest，再填写本模块配置中的新旧类别 ID、数据版本和基础检测器权重。
+
 > **代理阶段已交付（v1 proxy）。** 输出头扩展、KD/LwF、Evaluator、指标计算链路、代理 smoke 测试全部完成。
 > ⚠️ 代理结果只能证明算法链路可以运行，**不得登记为比赛正式 New-mAP50/KRR**。
 > 正式官方增量指标待 8 月官方数据到达后按正式轮次重新训练。
@@ -134,16 +136,16 @@ print(buffer.size)              # 候选数量
 print(buffer.snapshot())        # 可复现摘要
 ```
 
-### 训练（代理阶段）
+### 训练（官方数据到达后）
 
 ```bash
-# 代理增量训练（需先 bootstrap 本地数据）
+# 官方增量训练（必须先完成该轮数据审计）
 python -m incremental.train_incremental \
   --config incremental/configs/no_old_data_v1.yaml \
   --base-checkpoint artifacts/models/detection/det_ir_v1/model.pt \
-  --output-dir artifacts/models/incremental/proxy_round_1/
+  --output-dir artifacts/models/incremental/round_1/
 
-# 仅校验配置和数据（不训练）
+# 仅校验配置和 stage 守卫（不训练）
 python -m incremental.train_incremental \
   --config incremental/configs/no_old_data_v1.yaml \
   --dry-run

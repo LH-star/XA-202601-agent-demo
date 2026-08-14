@@ -6,7 +6,9 @@ import os
 import subprocess
 import sys
 import json
+import hashlib
 
+import numpy as np
 import pytest
 
 # 先检查依赖，再导入
@@ -78,6 +80,86 @@ def test_output_finite(toy_model):
     result = backend.inference()
 
     assert result["output_check"]["status"] == "PASS"
+
+
+def test_runtime_reference_uses_the_declared_input_and_output(toy_model, tmp_path):
+    """Parity must run the model with the exact input that produced expected output."""
+    backend = ONNXRuntimeBackend(toy_model)
+    reference_input = np.arange(1 * 3 * 224 * 224, dtype=np.float32).reshape(1, 3, 224, 224)
+    input_path = tmp_path / "input.npy"
+    output_path = tmp_path / "output.npy"
+    np.save(input_path, reference_input)
+    np.save(output_path, reference_input)
+
+    result = backend.inference(
+        reference={
+            "enabled": True,
+            "input": str(input_path),
+            "output": str(output_path),
+        },
+        require_reference=True,
+    )
+
+    assert result["status"] == "PASS"
+    assert result["compare"]["status"] == "PASS"
+
+
+def test_formal_runtime_rejects_missing_reference_artifacts(toy_model):
+    """A formal ONNX handoff cannot claim parity without saved input and output."""
+    result = ONNXRuntimeBackend(toy_model).inference(require_reference=True)
+
+    assert result["status"] == "FAIL"
+    assert result["compare"]["status"] == "FAIL"
+    assert "reference" in result["compare"]["reason"]
+
+
+def test_formal_check_command_rejects_missing_runtime_reference(tmp_path):
+    """The CLI must not convert a missing formal parity check into a PASS."""
+    model = tmp_path / "toy.onnx"
+    create_toy_onnx(str(model))
+    sha256 = hashlib.sha256(model.read_bytes()).hexdigest()
+    spec = tmp_path / "formal.yaml"
+    spec.write_text(
+        f"""
+artifact_path: {model.name}
+opset_version: 17
+sha256: {sha256}
+inputs:
+  - name: input
+    shape: [1, 3, 224, 224]
+    dtype: float32
+outputs:
+  - name: output
+    shape: [1, 3, 224, 224]
+    dtype: float32
+runtime_check:
+  enabled: false
+""",
+        encoding="utf-8",
+    )
+    report = tmp_path / "report.json"
+
+    process = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "deployment.check_onnx",
+            "--model",
+            str(model),
+            "--spec",
+            str(spec),
+            "--artifact-kind",
+            "formal",
+            "--report",
+            str(report),
+        ],
+        capture_output=True,
+        text=True,
+    )
+
+    assert process.returncode != 0
+    runtime_check = next(item for item in json.loads(report.read_text(encoding="utf-8"))["checks"] if item["name"] == "runtime_test")
+    assert runtime_check["status"] == "FAIL"
 
 
 # ==========================

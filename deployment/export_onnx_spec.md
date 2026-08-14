@@ -367,8 +367,14 @@ consistency_check:
 # 固定参考数据
 # =========================
 
-reference_input:         
-reference_output:        
+runtime_check:
+  # formal artifact: enabled must be true and both files are required.
+  # The output must be generated from this exact input, not a random input.
+  enabled: true
+  input: path/to/reference_input.npy
+  output: path/to/reference_output.npy
+  atol: 1e-5
+  rtol: 1e-3
 
 # =========================
 # 导出命令

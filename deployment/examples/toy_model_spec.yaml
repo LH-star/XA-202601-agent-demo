@@ -54,19 +54,12 @@ outputs:
     dtype: float32
 
 runtime_check:
-
-  reference_input:
-
-    enabled: false
-
-
-  reference_output:
-
-    enabled: false
-
-
+  # toy artifacts may disable parity; formal artifacts must set enabled=true
+  # and provide both .npy files generated from the same input sample.
+  enabled: false
+  input:
+  output:
   atol: 1e-5
-
   rtol: 1e-5
 
 # =========================

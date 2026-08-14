@@ -1,4 +1,7 @@
 -r ../requirements.txt
 
-onnx>=1.16,<2
-onnxruntime>=1.17,<2
+# Tested CPU parity pair for Python 3.11 / Windows.  Do not float this range
+# without rerunning deployment backend tests because newer wheels may have
+# incompatible native DLL or ONNX IR support.
+onnx==1.20.0
+onnxruntime==1.19.2

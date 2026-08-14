@@ -55,6 +55,7 @@ python -m pip install -r deployment/requirements.txt
 - `onnx_runtime_backend.py`
   - ONNX Runtime CPU 推理后端。
   - 用于 ONNX 模型加载、CPU 推理验证和参考输出比较。
+  - `formal` 交付必须提供同一输入样本生成的 `reference_input.npy` 和 `reference_output.npy`；缺任一文件即失败，随机输入只用于 `toy` smoke。
 
 - `benchmark.py`
   - CPU Benchmark 工具。

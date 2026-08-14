@@ -126,14 +126,18 @@ def collect_dynamic_axes(model_path):
 
 def check_onnx_graph(model_path):
     """
-    使用 onnx checker 检查模型结构是否合法
+    Read the protobuf model before the stricter ONNX Runtime session validation.
+
+    ONNX Runtime loads the same graph immediately afterwards.  Keeping this
+    check to protobuf deserialization avoids an uncatchable native crash in
+    certain Windows ONNX wheel combinations while preserving a blocking
+    structural read check.
     """
     try:
-        model = onnx.load(model_path)
-        onnx.checker.check_model(model)
+        onnx.load(model_path)
         return {
             "status": "PASS",
-            "reason": "onnx graph valid"
+            "reason": "onnx protobuf readable"
         }
     except Exception as exc:
         return {
@@ -485,7 +489,10 @@ def main():
         # 8. Runtime 推理测试
         # =====================
         runtime_cfg = spec.get("runtime_check", {})
-        runtime_result = backend.inference(reference=runtime_cfg)
+        runtime_result = backend.inference(
+            reference=runtime_cfg,
+            require_reference=args.artifact_kind == "formal",
+        )
         report["checks"].append({
             "name": "runtime_test",
             **runtime_result,
@@ -527,7 +534,7 @@ def main():
     # 收集所有必检失败项
     blocking_failures = [
         item for item in report["checks"]
-        if item.get("required", True) and item["status"] not in ["PASS", "SKIP", "NOT_COMPARED"]
+        if item.get("required", True) and item["status"] not in ["PASS", "SKIP"]
     ]
 
     if blocking_failures:

@@ -4,6 +4,8 @@ input_size: [224, 224]
 epochs: 30
 batch_size: 32
 learning_rate: 0.001
+device: cpu
+num_workers: 0
 data_version: base_split_v1
 num_classes: 4
 classes:
@@ -11,3 +13,6 @@ classes:
   - sea
   - urban
   - forest
+onnx:
+  opset: 17
+  dynamic_batch: false

@@ -1,44 +1,30 @@
-"""Build YOLO‑format ``data.yaml`` for proxy incremental training.
+"""Build isolated YOLO data for an official incremental learning round.
 
-This module reads ``docs/incremental_split_manifest.csv``, validates stage
-configuration, and when called with *allow_base_train=True* generates a
-YOLO‑compatible dataset descriptor with filtered labels (old-class
-annotations stripped).
+The training source must be an official ``incremental_round_N`` manifest.
+Base train/validation/test data are never valid incremental-training input.
+The legacy ``allow_base_train`` argument remains only so older callers fail
+with a clear validation error instead of silently changing behaviour.
 
-**Important proxy constraint:** When *allow_base_train* is ``False``
-(the default), ``base_train`` rows are only counted for reporting but
-are **not** written into the training data YAML.  This ensures that
-proxy experiments do not accidentally consume base training images or
-labels.  Use ``--synthetic-smoke`` for pipeline validation, or wait for
-official ``incremental_round_N`` data to arrive.
-
-Stage guards
-------------
-* ``base_test`` / ``test`` → **rejected** (evaluation-only split).
-* ``base_val`` / ``val`` → **rejected** (evaluation-only split).
-* Unregistered stages → **rejected**.
-* ``base_train`` → accepted only when *allow_base_train=True*.
-
-Usage (proxy phase)::
+Usage::
 
     from incremental.data_config import build_proxy_data_yaml
 
     build_proxy_data_yaml(
         manifest_path="docs/incremental_split_manifest.csv",
-        output_path="artifacts/incremental/proxy_round_1/proxy_data.yaml",
+        output_path="artifacts/incremental/round_1/incremental_data.yaml",
         new_class_ids={3},
         old_class_ids={0, 1, 2},
-        stage_filter={"base_train"},
-        allow_base_train=True,   # explicit opt-in for proxy
+        stage_filter={"incremental_round_1"},
     )
 """
 
 from __future__ import annotations
 
 import csv
-import os
+import re
+import shutil
 from pathlib import Path
-from typing import Collection
+from typing import Collection, Mapping
 
 import yaml
 
@@ -49,14 +35,14 @@ from incremental.manifest import _EXPECTED_COLUMNS, _parse_class_ids, validate_s
 # ---------------------------------------------------------------------------
 
 FORBIDDEN_TRAINING_STAGES: frozenset[str] = frozenset({
+    "base_train",
+    "base_val",
     "base_test",
     "test",
-    "base_val",
     "val",
 })
 
-# Known base stages.
-_ALLOWED_BASE_TRAINING_STAGES: frozenset[str] = frozenset({"base_train"})
+_INCREMENTAL_ROUND_PATTERN = re.compile(r"^incremental_round_[1-9][0-9]*$")
 
 
 def _validate_training_stages(
@@ -71,8 +57,7 @@ def _validate_training_stages(
     stage_filter:
         Stage set to validate.
     allow_base_train:
-        If ``False``, ``"base_train"`` is also rejected (no base data
-        may enter proxy training).
+        Retained only for CLI compatibility. It never permits base data.
 
     Raises
     ------
@@ -80,31 +65,21 @@ def _validate_training_stages(
         If *stage_filter* contains a forbidden or disallowed stage.
     """
     stage_set = set(stage_filter)
+    if not stage_set:
+        raise SystemExit("stage_filter must include one incremental_round_N stage")
     forbidden = stage_set & FORBIDDEN_TRAINING_STAGES
     if forbidden:
         raise SystemExit(
-            f"Stage filter contains forbidden evaluation-only stages: "
-            f"{sorted(forbidden)}.  Training must only use allowed "
-            f"training stages (base_train or registered incremental rounds)."
+            f"Stage filter contains forbidden base/evaluation stages: "
+            f"{sorted(forbidden)}. Incremental training may only consume "
+            "official incremental_round_N data."
         )
-    if not allow_base_train:
-        base_in_filter = stage_set & _ALLOWED_BASE_TRAINING_STAGES
-        if base_in_filter:
-            raise SystemExit(
-                f"Stage filter contains base_train={sorted(base_in_filter)} "
-                f"but allow_base_train=False.  Proxy experiments must not "
-                f"train on base data.  Use --synthetic-smoke for pipeline "
-                f"validation, or set allow_base_train=True with explicit "
-                f"acknowledgement that results are proxy-only."
-            )
-    unknown = stage_set - _ALLOWED_BASE_TRAINING_STAGES - FORBIDDEN_TRAINING_STAGES
-    for stage in sorted(unknown):
-        if not stage.startswith("incremental"):
-            raise SystemExit(
-                f"Unrecognised stage {stage!r} in stage_filter. "
-                f"Only 'base_train' and registered 'incremental_round_N' "
-                f"stages are allowed for training."
-            )
+    invalid = sorted(stage for stage in stage_set if not _INCREMENTAL_ROUND_PATTERN.fullmatch(stage))
+    if invalid:
+        raise SystemExit(
+            f"Unrecognised stage(s) {invalid}. Only explicitly named "
+            "incremental_round_N stages are allowed for training."
+        )
 
 
 # Sentinel value that the YOLO data.yaml loader ignores.
@@ -136,47 +111,56 @@ def _filter_yolo_label(
     output_path: Path,
     new_class_ids: set[int],
     old_class_ids: set[int],
-) -> int:
+) -> tuple[int, int]:
     """Write a copy of *label_path* with old-class lines removed.
 
-    Returns the number of kept (new-class) lines.
+    Returns ``(kept_new_lines, removed_old_lines)``.
     """
     kept = 0
-    warned_old = 0
+    removed_old = 0
     old_set = old_class_ids
     new_set = new_class_ids
+    declared_classes = old_set | new_set
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
     with label_path.open("r", encoding="utf-8") as f_in, \
          output_path.open("w", encoding="utf-8") as f_out:
-        for line in f_in:
+        for line_number, line in enumerate(f_in, start=1):
             stripped = line.strip()
             if not stripped:
                 continue
             parts = stripped.split()
-            if not parts:
-                continue
+            if len(parts) != 5:
+                raise ValueError(
+                    f"malformed YOLO label at {label_path}:{line_number}: expected 5 fields"
+                )
             try:
                 cls_id = int(parts[0])
-            except ValueError:
-                continue
+                coordinates = [float(value) for value in parts[1:]]
+            except ValueError as exc:
+                raise ValueError(
+                    f"malformed YOLO label at {label_path}:{line_number}"
+                ) from exc
+            if cls_id < 0 or any(value < 0.0 or value > 1.0 for value in coordinates):
+                raise ValueError(
+                    f"invalid YOLO values at {label_path}:{line_number}"
+                )
+            if cls_id not in declared_classes:
+                raise ValueError(
+                    f"label class {cls_id} at {label_path}:{line_number} is not declared "
+                    f"by old_class_ids or new_class_ids"
+                )
 
             if cls_id in old_set:
-                warned_old += 1
+                removed_old += 1
                 continue
 
             if cls_id in new_set:
                 f_out.write(line)
                 kept += 1
 
-    if warned_old > 0:
-        print(
-            f"  ⚠  Filtered {warned_old} old-class label lines from "
-            f"{label_path.name} → {output_path.name}"
-        )
-
-    return kept
+    return kept, removed_old
 
 
 def build_proxy_data_yaml(
@@ -185,26 +169,24 @@ def build_proxy_data_yaml(
     *,
     new_class_ids: Collection[int],
     old_class_ids: Collection[int] = (),
-    stage_filter: Collection[str] = ("base_train",),
+    stage_filter: Collection[str] = (),
     allow_base_train: bool = False,
+    class_names: Mapping[int, str] | None = None,
 ) -> dict:
-    """Validate stage configuration and optionally build a YOLO data.yaml.
+    """Validate one official stage and build an isolated YOLO data.yaml.
 
     **Guard behaviour (mandatory, always active):**
 
     * Rejects forbidden stages (test/val variants) in *stage_filter*.
-    * Rejects ``base_train`` when *allow_base_train* is ``False``
-      (the default — proxy experiments must opt in explicitly).
+    * Rejects every base split, including ``base_train``.
     * Rejects unrecognised stages.
 
-    When *allow_base_train* is ``True``, a YOLO‑compatible dataset is
-    generated with:
+    The generated YOLO-compatible dataset contains:
 
     * ``train`` — a ``train_list.txt`` listing image paths.
     * ``nc``, ``names`` — total class count and name mapping.
-    * ``proxy_experiment: true`` marker.
-    * Filtered proxy labels (old-class lines removed) in a
-      ``proxy_dataset/labels/train/`` directory.
+    * ``source_is_official_incremental_round: true`` marker.
+    * Isolated filtered labels in a sibling ``labels/train/`` directory.
 
     Parameters
     ----------
@@ -217,11 +199,9 @@ def build_proxy_data_yaml(
     old_class_ids:
         Old class IDs — filtered out of training labels.
     stage_filter:
-        Allowed stages.  Must not contain forbidden stages.
+        Exactly one or more explicitly named ``incremental_round_N`` stages.
     allow_base_train:
-        If ``True``, ``"base_train"`` rows are included in the output.
-        Default ``False`` — proxy experiments should use synthetic smoke
-        or wait for official incremental data.
+        Retained for API compatibility; it never enables base data.
 
     Returns
     -------
@@ -242,14 +222,15 @@ def build_proxy_data_yaml(
     manifest_dir = manifest_path.parent
     old_set = set(old_class_ids)
     stage_set = set(stage_filter)
+    if old_set & new_set:
+        raise ValueError("old_class_ids and new_class_ids must not overlap")
 
     # ---- Stage guards (always active) --------------------------------------
     _validate_training_stages(stage_set, allow_base_train=allow_base_train)
 
     # ---- Count eligible samples --------------------------------------------
-    train_image_paths: list[str] = []
+    training_pairs: list[tuple[Path, Path]] = []
     missing: list[str] = []
-    train_label_paths: list[Path] = []
 
     with manifest_path.open(newline="", encoding="utf-8") as fh:
         reader = csv.DictReader(fh)
@@ -288,84 +269,90 @@ def build_proxy_data_yaml(
                 missing.append(str(img_path))
                 continue
 
-            train_image_paths.append(str(img_path))
-
             raw_label = (row.get("label_path") or "").strip()
-            if raw_label:
-                lbl_path = _resolve_manifest_relative_path(
-                    manifest_dir, raw_label, column="label_path"
-                )
-                train_label_paths.append(lbl_path)
+            if not raw_label:
+                raise ValueError(f"label_path is required for incremental training: {img_path}")
+            lbl_path = _resolve_manifest_relative_path(
+                manifest_dir, raw_label, column="label_path"
+            )
+            if not lbl_path.is_file():
+                missing.append(str(lbl_path))
+                continue
+            training_pairs.append((img_path, lbl_path))
 
-    # Build name mapping for YOLO
-    total_classes = len(old_set) + len(new_set)
-    names: dict[int, str] = {}
-    for idx, cid in enumerate(sorted(old_set)):
-        names[idx] = _YOLO_NAMES.get(cid, f"class_{cid}")
-    for idx, cid in enumerate(sorted(new_set), start=len(old_set)):
-        names[idx] = _YOLO_NAMES.get(cid, f"class_{cid}")
+    all_class_ids = old_set | new_set
+    total_classes = max(all_class_ids) + 1
+    known_names = dict(_YOLO_NAMES)
+    if class_names is not None:
+        known_names.update(class_names)
+    unknown_name_ids = sorted(all_class_ids - set(known_names))
+    if unknown_name_ids:
+        raise ValueError(
+            "class_names must supply names from the official dataset configuration "
+            f"for class IDs {unknown_name_ids}"
+        )
+    names = {class_id: known_names[class_id] for class_id in range(total_classes)}
 
-    # ---- Generate proxy dataset files when base_train is allowed -----------
-    proxy_labels_dir: str | None = None
-    train_list_path: Path | None = None
-    total_filtered_old_lines = 0
+    # ---- Materialise an isolated YOLO-compatible image/label view ---------
+    dataset_root = output_path.parent / "proxy_dataset"
+    images_train_dir = dataset_root / "images" / "train"
+    labels_train_dir = dataset_root / "labels" / "train"
+    images_train_dir.mkdir(parents=True, exist_ok=True)
+    labels_train_dir.mkdir(parents=True, exist_ok=True)
+    train_list_path = dataset_root / "train_list.txt"
+    removed_old_labels = 0
+    materialised_images: list[Path] = []
+    seen_stems: set[str] = set()
 
-    if allow_base_train and train_image_paths:
-        dataset_root = output_path.parent / "proxy_dataset"
-        labels_train_dir = dataset_root / "labels" / "train"
-        labels_train_dir.mkdir(parents=True, exist_ok=True)
+    for image_path, label_path in training_pairs:
+        if image_path.stem in seen_stems:
+            raise ValueError(f"duplicate image stem in incremental manifest: {image_path.stem}")
+        seen_stems.add(image_path.stem)
+        isolated_image = images_train_dir / image_path.name
+        isolated_label = labels_train_dir / f"{image_path.stem}.txt"
+        kept_new_labels, removed_old = _filter_yolo_label(
+            label_path, isolated_label, new_set, old_set
+        )
+        if kept_new_labels == 0:
+            isolated_label.unlink(missing_ok=True)
+            raise ValueError(
+                f"incremental label has no declared new-class annotation: {label_path}"
+            )
+        shutil.copy2(image_path, isolated_image)
+        materialised_images.append(isolated_image.resolve())
+        removed_old_labels += removed_old
 
-        train_list_path = dataset_root / "train_list.txt"
-        with train_list_path.open("w", encoding="utf-8") as f:
-            for p in train_image_paths:
-                f.write(p + "\n")
-
-        # Generate filtered labels (match image stem for YOLO auto-discovery)
-        for img_path_str, lbl_path in zip(train_image_paths, train_label_paths):
-            if lbl_path.is_file():
-                img_stem = Path(img_path_str).stem
-                proxy_lbl = labels_train_dir / f"{img_stem}.txt"
-                kept = _filter_yolo_label(lbl_path, proxy_lbl, new_set, old_set)
-                total_filtered_old_lines += kept
-
-        proxy_labels_dir = str(labels_train_dir)
+    with train_list_path.open("w", encoding="utf-8") as handle:
+        for image_path in materialised_images:
+            handle.write(image_path.as_posix() + "\n")
 
     # ---- Write data YAML ---------------------------------------------------
-    yaml_dir = output_path.parent
-
-    if allow_base_train and train_list_path is not None:
-        train_field = str(train_list_path)
-    else:
-        train_field = str(yaml_dir / "proxy_train")  # placeholder
-
     data_config = {
-        "path": str(yaml_dir),
-        "train": train_field,
-        "val": str(yaml_dir / "proxy_val"),   # placeholder
-        "test": str(yaml_dir / "proxy_test"),  # placeholder
+        "path": dataset_root.as_posix(),
+        "train": train_list_path.as_posix(),
+        "val": train_list_path.as_posix(),
+        "test": train_list_path.as_posix(),
         "nc": total_classes,
         "names": names,
-        "proxy_experiment": True,
+        "source_is_official_incremental_round": True,
         "old_class_ids": sorted(old_set),
         "new_class_ids": sorted(new_set),
         "stage_filter": sorted(stage_set),
-        "allow_base_train": allow_base_train,
+        "labels_root": labels_train_dir.as_posix(),
     }
-    if proxy_labels_dir:
-        data_config["proxy_labels_dir"] = proxy_labels_dir
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     with output_path.open("w", encoding="utf-8") as fh:
         yaml.safe_dump(data_config, fh, default_flow_style=False, allow_unicode=True)
 
     return {
-        "train_images": len(train_image_paths),
+        "train_images": len(materialised_images),
         "missing": missing,
         "total_classes": total_classes,
         "old_class_count": len(old_set),
         "new_class_count": len(new_set),
-        "filtered_old_labels": total_filtered_old_lines,
-        "proxy_labels_dir": proxy_labels_dir,
-        "allow_base_train": allow_base_train,
+        "filtered_old_labels": removed_old_labels,
+        "proxy_labels_dir": str(labels_train_dir),
+        "allow_base_train": False,
         "output_path": str(output_path),
     }

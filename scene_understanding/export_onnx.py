@@ -1,64 +1,71 @@
+"""Export a trained scene classifier to an ONNX handoff artifact."""
+
+from __future__ import annotations
+
 import argparse
-import os
+from pathlib import Path
+
 import torch
-import torch.nn as nn
-from torchvision.models import resnet18
 
-def main():
-    parser = argparse.ArgumentParser(description="导出场景分类模型为 ONNX")
-    parser.add_argument("--model_dir", required=True, help="模型目录（如 artifacts/models/scene/scene_v1）")
-    parser.add_argument("--output", required=True, help="输出 ONNX 文件路径（如 scene_v1.onnx）")
-    args = parser.parse_args()
+from scene_understanding.model import build_scene_model, load_scene_weights
 
-    model_path = os.path.join(args.model_dir, "model.pth")
-    print(f"加载模型: {model_path}")
 
-    # 1. 重建模型结构（使用统一的模型构造函数）
-    from scene_understanding.model import build_scene_model
+def export_scene_onnx(
+    checkpoint_path: str | Path,
+    output_path: str | Path,
+    *,
+    dynamic_batch: bool = False,
+    opset_version: int = 17,
+) -> Path:
+    """Export a static batch-one model unless a caller explicitly requests dynamic batch."""
+    checkpoint = Path(checkpoint_path)
+    output = Path(output_path)
+    if not checkpoint.is_file():
+        raise FileNotFoundError(f"Scene checkpoint does not exist: {checkpoint}")
+    output.parent.mkdir(parents=True, exist_ok=True)
+
     model = build_scene_model(num_classes=4, input_channels=1)
-
-    # 2. 加载权重
-    model.load_state_dict(torch.load(model_path, map_location=torch.device('cpu')))
+    model.load_state_dict(load_scene_weights(checkpoint, device="cpu"))
     model.eval()
-    print("模型加载成功")
-
-    # 3. 创建示例输入（与训练时一致：单通道、224x224）
-    dummy_input = torch.randn(1, 1, 224, 224)
-
-    # 4. 导出 ONNX
+    dynamic_axes = (
+        {"input": {0: "batch"}, "output": {0: "batch"}}
+        if dynamic_batch
+        else None
+    )
+    sample = torch.zeros((1, 1, 224, 224), dtype=torch.float32)
     torch.onnx.export(
         model,
-        dummy_input,
-        args.output,
+        sample,
+        str(output),
         export_params=True,
-        opset_version=11,
+        opset_version=opset_version,
         do_constant_folding=True,
-        input_names=['input'],
-        output_names=['output'],
-        dynamic_axes={
-            'input': {0: 'batch_size'},
-            'output': {0: 'batch_size'}
-        }
+        input_names=["input"],
+        output_names=["output"],
+        dynamic_axes=dynamic_axes,
     )
+    return output
 
-    print(f"ONNX 导出成功: {args.output}")
-    print(f"输入名: input, 形状: (batch, 1, 224, 224)")
-    print(f"输出名: output, 形状: (batch, 4)")
 
-    # 5. 快速验证
-    try:
-        import onnx
-        import onnxruntime as ort
-        model_onnx = onnx.load(args.output)
-        onnx.checker.check_model(model_onnx)
-        print("ONNX 验证通过")
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Export a scene model to ONNX.")
+    parser.add_argument("--model-dir", required=True, help="Directory containing model.pth")
+    parser.add_argument("--output", required=True, help="Output .onnx path")
+    parser.add_argument("--opset", type=int, default=17, help="ONNX opset version")
+    parser.add_argument(
+        "--dynamic-batch",
+        action="store_true",
+        help="Opt in to dynamic batch; static batch one is the deployment default.",
+    )
+    args = parser.parse_args()
+    result = export_scene_onnx(
+        Path(args.model_dir) / "model.pth",
+        args.output,
+        dynamic_batch=args.dynamic_batch,
+        opset_version=args.opset,
+    )
+    print(result)
 
-        session = ort.InferenceSession(args.output)
-        inputs = {session.get_inputs()[0].name: dummy_input.numpy()}
-        outputs = session.run(None, inputs)
-        print(f"ONNX Runtime 推理成功，输出形状: {outputs[0].shape}")
-    except ImportError:
-        print("提示: 未安装 onnx/onnxruntime，跳过验证。")
 
 if __name__ == "__main__":
     main()

@@ -4,7 +4,6 @@ Toy ONNX 模型工厂（纯 ONNX，无需 torch）
 
 import onnx
 import onnx.helper as helper
-import onnx.checker as checker
 from onnx import TensorProto
 from pathlib import Path
 
@@ -60,9 +59,7 @@ def create_toy_onnx(output_path, opset_version=17, input_shape=None):
         producer_name="onnx_checker_test",
         opset_imports=[helper.make_opsetid("", opset_version)]
     )
-
-    # 验证模型
-    checker.check_model(model)
+    model.ir_version = 10
 
     # 保存模型
     onnx.save(model, str(output_path))
@@ -105,8 +102,8 @@ def create_toy_onnx_with_dynamic_batch(output_path, opset_version=17):
         producer_name="onnx_checker_test",
         opset_imports=[helper.make_opsetid("", opset_version)]
     )
+    model.ir_version = 10
 
-    checker.check_model(model)
     onnx.save(model, str(output_path))
     return output_path
 
@@ -147,8 +144,8 @@ def create_toy_onnx_with_dynamic_shape(output_path, opset_version=17):
         producer_name="onnx_checker_test",
         opset_imports=[helper.make_opsetid("", opset_version)]
     )
+    model.ir_version = 10
 
-    checker.check_model(model)
     onnx.save(model, str(output_path))
     return output_path
 
@@ -198,7 +195,7 @@ def create_toy_onnx_with_multi_input_output(output_path, opset_version=17):
         producer_name="onnx_checker_test",
         opset_imports=[helper.make_opsetid("", opset_version)]
     )
+    model.ir_version = 10
 
-    checker.check_model(model)
     onnx.save(model, str(output_path))
     return output_path

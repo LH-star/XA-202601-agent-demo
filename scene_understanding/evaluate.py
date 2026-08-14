@@ -14,6 +14,7 @@ def main():
     parser = argparse.ArgumentParser(description="评估四类场景分类模型")
     parser.add_argument("--manifest", required=True, help="场景清单文件路径（如 docs/scene_manifest.csv）")
     parser.add_argument("--model", required=True, help="模型目录路径（如 artifacts/models/scene/scene_v1）")
+    parser.add_argument("--output", required=True, help="评估 JSON 输出路径")
     args = parser.parse_args()
 
     print(f"数据清单: {args.manifest}")
@@ -45,11 +46,11 @@ def main():
     test_loader = DataLoader(test_dataset, batch_size=32, shuffle=False)
 
     # 加载模型
-    from scene_understanding.model import build_scene_model
+    from scene_understanding.model import build_scene_model, load_scene_weights
     model = build_scene_model(num_classes=4, input_channels=1)
 
     model_path = os.path.join(args.model, "model.pth")
-    model.load_state_dict(torch.load(model_path, map_location=torch.device('cpu')))
+    model.load_state_dict(load_scene_weights(model_path, device="cpu"))
     model.eval()
 
     # 推理
@@ -120,11 +121,14 @@ def main():
         "classes": ["air", "sea", "urban", "forest"]
     }
 
-    os.makedirs("docs/metrics", exist_ok=True)
-    with open("docs/metrics/scene_v1.json", "w") as f:
-        json.dump(results, f, indent=2)
+    output_path = args.output
+    output_dir = os.path.dirname(output_path)
+    if output_dir:
+        os.makedirs(output_dir, exist_ok=True)
+    with open(output_path, "w", encoding="utf-8") as f:
+        json.dump(results, f, indent=2, ensure_ascii=False, allow_nan=False)
 
-    print("\n评估结果已保存到 docs/metrics/scene_v1.json")
+    print(f"\n评估结果已保存到 {output_path}")
 
 if __name__ == "__main__":
     main()
