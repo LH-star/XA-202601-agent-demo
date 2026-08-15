@@ -368,7 +368,7 @@ def test_tools_readme_documents_public_cli_and_transaction_workflows():
         "bootstrap_local_data": ("--source",),
         "build_incremental_manifest": ("--input", "--output"),
         "build_scene_manifest": ("--input", "--output", "--process-version"),
-        "check_training_environment": ("--require-training",),
+        "check_training_environment": (),
         "make_processed_yolo_dataset": ("--input", "--output", "--mode"),
         "prepare_yolo_dataset": ("--source", "--output", "--split-manifest"),
         "run_demo": ("--image", "--classes"),
@@ -712,7 +712,7 @@ def test_issue_execution_scopes_labels_and_module_dependencies_are_explicit():
             "-r ../requirements.txt",
             "torch",
             "ultralytics",
-            "opencv-python>=4.8,<6",
+                "opencv-python>=4.8,<6",
         ],
         "incremental/requirements.txt": [
             "-r ../detection/requirements.txt",
@@ -758,12 +758,12 @@ def test_readmes_describe_training_gate_and_current_model_boundaries():
     root = (ROOT / "README.md").read_text(encoding="utf-8")
     tools = (ROOT / "tools" / "README.md").read_text(encoding="utf-8")
 
-    assert "tools.check_training_environment --require-training" in root
+    assert "tools.check_training_environment" in root
     assert "当前只按元数据/文件名解析" not in root
     assert "正式增量数据" in root
     assert "ONNX Runtime CPU" in root
     assert "check_training_environment" in tools
-    assert "--require-training" in tools
+    assert "--report-only" in tools
 
 
 def test_repository_provides_required_github_task_issue_form():

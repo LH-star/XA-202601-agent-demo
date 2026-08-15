@@ -56,7 +56,7 @@ Git pull 不会分发受限图片，也不会包含被忽略的 `artifacts/`。�
 & ".\.venv\Scripts\python.exe" -m pytest -q
 
 # 目标检测训练环境门禁；缺少依赖时输出 JSON 并以退出码 2 结束
-& ".\.venv\Scripts\python.exe" -m tools.check_training_environment --require-training
+& ".\.venv\Scripts\python.exe" -m tools.check_training_environment
 
 # 固定 base_split_v1；替换为本机受限原始数据目录
 & ".\.venv\Scripts\python.exe" -m tools.bootstrap_local_data `

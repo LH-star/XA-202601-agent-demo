@@ -22,7 +22,7 @@
 python -m pip install -r detection/requirements.txt
 ```
 
-该入口先安装公共依赖，再安装检测训练和适配所需的 PyTorch、Ultralytics 与其兼容的 OpenCV。不要在同一环境额外安装 `opencv-python-headless`，否则会出现两个 `cv2` 提供者。PyTorch 的 CPU/CUDA/Ascend 构建必须与实际机器匹配；正式训练 PR 还要记录 Python、PyTorch、Ultralytics 和加速环境的精确版本。
+该入口先安装公共依赖，再安装检测训练和适配所需的 PyTorch、Ultralytics 与其兼容的 OpenCV。不要在同一环境额外安装 `opencv-python-headless`，否则会出现两个 `cv2` 提供者；若门禁报告冲突，先执行 `python -m pip uninstall opencv-python-headless`，再重新执行 `python -m pip install -r detection/requirements.txt`。PyTorch 的 CPU/CUDA/Ascend 构建必须与实际机器匹配；正式训练 PR 还要记录 Python、PyTorch、Ultralytics 和加速环境的精确版本。
 
 任务领取、接口交付和验收命令统一见 [同学 4：目标检测交付卡](../docs/issue_backlog.md#同学-4目标检测交付卡)。任务状态只在 backlog 更新，本 README 只说明模块边界和使用方式。
 
