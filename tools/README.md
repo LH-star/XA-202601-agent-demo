@@ -16,7 +16,7 @@
 | `bootstrap_local_data` | `python -m tools.bootstrap_local_data --source D:/datasets/xa_raw` | `python tools/bootstrap_local_data.py --source D:/datasets/xa_raw` |
 | `build_incremental_manifest` | `python -m tools.build_incremental_manifest --input artifacts/yolo_dataset --output docs/incremental_split_manifest.csv` | `python tools/build_incremental_manifest.py --input artifacts/yolo_dataset --output docs/incremental_split_manifest.csv` |
 | `build_scene_manifest` | `python -m tools.build_scene_manifest --input artifacts/yolo_dataset --output docs/scene_manifest.csv --process-version raw` | `python tools/build_scene_manifest.py --input artifacts/yolo_dataset --output docs/scene_manifest.csv --process-version raw` |
-| `check_training_environment` | `python -m tools.check_training_environment --require-training` | `python tools/check_training_environment.py --require-training` |
+| `check_training_environment` | `python -m tools.check_training_environment` | `python tools/check_training_environment.py` |
 | `make_processed_yolo_dataset` | `python -m tools.make_processed_yolo_dataset --input artifacts/yolo_dataset --output artifacts/yolo_processed_raw --mode raw` | `python tools/make_processed_yolo_dataset.py --input artifacts/yolo_dataset --output artifacts/yolo_processed_raw --mode raw` |
 | `prepare_yolo_dataset` | `python -m tools.prepare_yolo_dataset --source D:/datasets/xa_raw --output artifacts/yolo_dataset --split-manifest docs/base_split_manifest.csv` | `python tools/prepare_yolo_dataset.py --source D:/datasets/xa_raw --output artifacts/yolo_dataset --split-manifest docs/base_split_manifest.csv` |
 | `run_demo` | `python -m tools.run_demo --image D:/datasets/xa_raw/ir_r1_base_air_000001.png --classes D:/datasets/xa_raw/classes.txt` | `python tools/run_demo.py --image D:/datasets/xa_raw/ir_r1_base_air_000001.png --classes D:/datasets/xa_raw/classes.txt` |
@@ -29,10 +29,10 @@
 在运行 `detection.train` 或 `incremental.train_incremental` 的真 YOLO 路径前，先执行：
 
 ```powershell
-& .\.venv\Scripts\python.exe -m tools.check_training_environment --require-training
+& .\.venv\Scripts\python.exe -m tools.check_training_environment
 ```
 
-该工具只探测 `torch`、`ultralytics`、OpenCV 和 CUDA 可用性，并输出单个 JSON 对象。退出码 `0` 表示训练依赖可导入；退出码 `2` 表示缺少依赖，输出会列出 `missing`。CUDA 为 `false` 不使门禁失败，但正式训练耗时必须记录为 CPU 环境。门禁通过不等于已有检测权重、完成 mAP50 评估或具备 310B 部署结果。
+该工具探测 `torch`、`ultralytics`、OpenCV、OpenCV provider 冲突和 CUDA 可用性，并输出单个 JSON 对象。退出码 `0` 表示训练依赖可导入且 `cv2` provider 唯一；退出码 `2` 表示缺少依赖、依赖导入不完整或 OpenCV provider 冲突，输出会列出 `missing`。CUDA 为 `false` 不使门禁失败，但正式训练耗时必须记录为 CPU 环境。门禁通过不等于已有检测权重、完成 mAP50 评估或具备 310B 部署结果。仅需诊断时显式传入 `--report-only`，它不会因环境问题返回非零退出码。
 
 ## 错误接口
 

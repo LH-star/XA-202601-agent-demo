@@ -47,6 +47,24 @@ def test_public_tool_help_works_from_repository_root(tool: str, style: str):
     assert "usage:" in completed.stdout.lower()
 
 
+@pytest.mark.parametrize("style", ["module", "script"])
+def test_training_environment_cli_emits_one_parseable_json_line(style: str):
+    completed = subprocess.run(
+        tool_command("check_training_environment", style),
+        cwd=ROOT,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    assert completed.stderr == ""
+    assert len(completed.stdout.splitlines()) == 1
+    payload = json.loads(completed.stdout)
+    assert payload["ok"] is True
+    assert set(payload["modules"]) == {"torch", "ultralytics", "opencv"}
+
+
 def assert_typed_cli_error(completed: subprocess.CompletedProcess[str]) -> dict[str, object]:
     assert completed.returncode == 2, completed.stderr
     assert completed.stderr == ""
