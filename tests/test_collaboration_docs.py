@@ -1447,7 +1447,7 @@ def test_model_integration_guide_defines_preprocessing_handoff():
         handoff["input"]["shape"][-1],
         handoff["input"]["shape"][-2],
     ]
-    assert documented_size == [640, 512]
+    assert documented_size == [640, 640]
     assert {
         tuple(model["input_size"]) for model in detection_models.values()
     } == {tuple(documented_size)}
@@ -1457,6 +1457,7 @@ def test_model_integration_guide_defines_preprocessing_handoff():
     assert isinstance(handoff["preprocess"]["color_space"], str)
     assert isinstance(handoff["preprocess"]["normalize"], str)
     assert handoff["postprocess"]["nms"] == "host"
+    assert "原始帧尺寸" in section
     assert "resize_mode" not in handoff_blocks[0]
     assert "tensor_layout" not in handoff_blocks[0]
     assert "唯一字段模板" in section

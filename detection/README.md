@@ -129,9 +129,36 @@ class EmptyDetector:
 ## 如何单独运行
 
 ```powershell
-# 使用固定 split 训练 raw 基准；权重和 runs 不提交 Git。
-yolo detect train data=artifacts/yolo_dataset/dataset.yaml model=yolov8n.pt imgsz=640 epochs=10 batch=4 workers=0 name=baseline_raw_10epoch
+# 1. 确认当前机器的训练依赖和 cv2 provider 唯一；失败时不得开始训练。
+python -m tools.check_training_environment
+
+# 2. 先以受限原始数据本机物化 base_split_v1，再生成 sensor-only views。
+python -m tools.bootstrap_local_data --source "D:\path\to\datasets_r1_base_train"
+python -m tools.build_sensor_yolo_views --input artifacts/yolo_dataset --manifest docs/base_split_manifest.csv --output artifacts/yolo_dataset/views
+
+# 3. 训练 raw 主基准。IR 和 SAR 的数据、权重、runs、指标完全分开；产物不提交 Git。
+python -m detection.train --config detection/configs/det_ir_v1.yaml
+python -m detection.train --config detection/configs/det_sar_v1.yaml
+
+# 4. 只在固定 sensor-specific test split 上评估已保存的权重。
+python -m detection.evaluate --config detection/configs/det_ir_v1.yaml
+python -m detection.evaluate --config detection/configs/det_sar_v1.yaml
+
+# 5. 导出 ONNX，并生成正式交付所需的 SHA256、model_spec 与固定参考输入/输出。
+python -m detection.export_onnx --config detection/configs/det_ir_v1.yaml
+python -m detection.export_onnx --config detection/configs/det_sar_v1.yaml
+
+# 6. 部署端先在 CPU 上验收同一份 ONNX 和固定参考张量；未拿到 310B 时不运行 ATC/ACL。
+python -m deployment.check_onnx `
+  --model artifacts/models/detection/det_ir_v1/model.onnx `
+  --spec artifacts/models/detection/det_ir_v1/model_spec.yaml `
+  --artifact-kind formal `
+  --report artifacts/models/deployment/det_ir_v1/onnx_check_report.json
 ```
+
+两份配置是唯一的训练参数来源：`det_ir_v1.yaml` 固定读取 IR `380 / 77 / 83` 视图，`det_sar_v1.yaml` 固定读取 SAR `160 / 27 / 23` 视图，均使用 `base_split_v1`、raw、seed `20260705` 和十个 epoch。两种模态的原图尺寸为 `640x512`，YOLO 的实际模型输入固定为 `640x640`，通过 letterbox 填充后推理，最终 `DetectionResult` 的框仍恢复为原图 `xyxy_pixels`。命令拒绝空缺的 sensor view、非 raw 版本和非 `base_split_v1`，避免从错误数据版本产出“正式”权重。训练输出的 `model.pt`、`metrics.json`、`metrics_test.json`、`model.onnx`、`model_spec.yaml`、`reference_input.npy` 和 `reference_output.npy` 位于各自的 `artifacts/models/detection/<model_id>/`；所有 JSON 禁止 NaN/Infinity。
+
+`model_spec.yaml` 以实际 ONNX Runtime session 的输入名、输出名、shape 和 dtype 为准，而不是手写假定；两个 `.npy` 文件来自同一份冻结 test 图像，`formal` 检查会拒绝缺失或不一致的参考文件。它们是本地受限交付物，不提交 Git。`reference_source` 只记录该 test 图像的仓库相对位置，不替代测试集 manifest，也不代表模型在该单张图上的比赛指标。
 
 ## 模型预处理交接规范
 
