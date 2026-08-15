@@ -26,19 +26,110 @@ python -m pip install -r scene_understanding/requirements.txt
 
 ## 当前状态
 
-`reference`：已有元数据/文件名解析的参考实现；正式场景分类模型、训练入口与独立评估尚待实现。
+场景分类模型（v1）候选版本已提交，仍在验收中。
+本模块当前为候选实现，待 Issue #21 全部验收通过后，方可作为正式场景识别模型使用。
 
-当前 `BaselineSceneAnalyzer` 仅用于 Contracts v1 接口联调，**不是正式像素场景模型**。
-Issue #21 的正式四场景模型完成固定 test split 评估、模型登记和契约测试后，
-由同学 1 通过 `PipelineComponents.scene_analyzer` 替换当前 reference。
+### 模型信息
+
+- **模型架构**: ResNet18（单通道适配）
+- **输入尺寸**: 224×224（灰度图）
+- **输出类别**: air / sea / urban / forest（4类）
+- **数据版本**: base_split_v1
+- **随机种子**: 20260705
+- **训练轮数**: 30
+
+### 性能指标（固定 test=106）
+
+| 指标 | 值 |
+|------|-----|
+| 准确率 | **73.58%** |
+| Macro-F1 | **74.20%** |
+
+**混淆矩阵**:
+
+| 真实\预测 | air | sea | urban | forest |
+|-----------|-----|-----|-------|--------|
+| air | **20** | **9** | 0 | 0 |
+| sea | **2** | **23** | 0 | 0 |
+| urban | **1** | 0 | **17** | **7** |
+| forest | 0 | **9** | 0 | **18** |
+
+**sensor×scene 分组指标**:
+
+| 分组 | support | accuracy |
+|------|---------|----------|
+| IR_air | 29 | 68.97% |
+| IR_forest | 18 | 50.00% |
+| IR_sea | 18 | 88.89% |
+| IR_urban | 18 | 83.33% |
+| SAR_forest | 9 | 100.00% |
+| SAR_sea | 7 | 100.00% |
+| SAR_urban | 7 | 28.57% |
+
+### 复现命令
+
+```powershell
+# 训练（正式）
+python -m scene_understanding.train `
+  --manifest docs/scene_manifest.csv `
+  --config scene_understanding/configs/scene_v1.yaml `
+  --output artifacts/models/scene/scene_v1 `
+  --seed 20260705
+
+# 训练（smoke，2轮）
+python -m scene_understanding.train `
+  --manifest docs/scene_manifest.csv `
+  --config scene_understanding/configs/scene_v1.yaml `
+  --output artifacts/models/scene/scene_v1_smoke `
+  --seed 20260705 `
+  --epochs 2
+
+# 评估
+python -m scene_understanding.evaluate `
+  --manifest docs/scene_manifest.csv `
+  --model artifacts/models/scene/scene_v1 `
+  --output artifacts/models/scene/scene_v1/eval_result.json
+
+# 导出 ONNX
+python -m scene_understanding.export_onnx `
+  --model-dir artifacts/models/scene/scene_v1 `
+  --output artifacts/models/scene/scene_v1/scene_v1.onnx
+
+# 运行测试
+python -m pytest tests/test_scene_model.py tests/test_pipeline_factory.py -v
+```
+
+### 防泄漏验证
+
+已通过防泄漏测试：修改文件名和 `scene_label` metadata 后，模型预测结果保持不变，证明推理仅依赖图像像素。
+
+### 模型注册
+
+- **model_id**: scene_v1
+- **version**: v1.0
+- **SHA256**: **714b067000094d5ede92c26d96a182d13885a387fcf75ef6504ee8270e9dc58a**
+- **注册表**: configs/model_registry.yaml
+- **权重路径**: artifacts/models/scene/scene_v1/model.pth
+- **ONNX 路径**: artifacts/models/scene/scene_v1/scene_v1.onnx
+- **评估指标**: docs/metrics/scene_v1.json
+
+### 权重获取方式
+
+权重文件不提交 Git。请从 GitHub Release 下载：
+- **下载地址**：https://github.com/LH-star/XA-202601-agent-demo/releases/tag/scene_v1.0
+- **文件名**：model.pth
+- **SHA256**：714b067000094d5ede92c26d96a182d13885a387fcf75ef6504ee8270e9dc58a
+- **版本**：scene_v1
+- **数据版本**：base_split_v1
 
 ### 当前代码与实际作用
 
 - `baseline.py` 中的 `BaselineSceneAnalyzer` 从文件名解析 `IR/SAR` 和 `air/sea/urban/forest`。
 - 它使用 `FrameMeta` 和文件名解析 `IR/SAR`、`air/sea/urban/forest`，并返回 v1 `SceneResult`。
 - 该实现用于 Contracts v1 参考链路和烟雾测试，不是训练得到的场景模型，不能用于报告分类准确率、Macro-F1 或真实泛化能力。
+- 正式 `PixelSceneAnalyzer` 使用训练好的 ResNet18 模型，从图像像素产生场景预测，已通过防文件名和防 metadata 泄漏测试。
 
-当前结论：参考 `SceneAnalyzer` 已接入 V1 Pipeline；正式训练场景模型尚未实现。
+当前结论：参考 `SceneAnalyzer` 已接入 V1 Pipeline；候选 `PixelSceneAnalyzer` 已提交，待 Issue #21 验收通过后替换该 reference。
 
 正式实现必须实现 `common.interfaces.SceneAnalyzer`，接收 `ImageInput` 并返回 `SceneResult`。模型代码留在本目录，权重放在 `artifacts/models/scene/<model_id>/`，由同学 1 通过 `PipelineComponents.scene_analyzer` 注册；详见 [正式模型接入指南](../docs/model_integration_guide.md)。
 
@@ -50,14 +141,6 @@ Issue #21 的正式四场景模型完成固定 test split 评估、模型登记�
 - 正式模型必须读取图像内容，并通过同一 `SceneAnalyzer` Protocol 接入。
 
 **退役条件：**正式场景模型完成固定 test split 评估、登记模型版本、通过契约测试并由 `PipelineComponents.scene_analyzer` 接入后，默认 Pipeline 才能停止使用该 reference。仍需保留的烟雾测试逻辑应迁入测试夹具或明确的 reference 区。
-
-### 负责人接下来要完成的事项
-
-- 基于 `docs/scene_manifest.csv` 训练四类场景模型，并按固定 test split 报告指标与混淆矩阵。
-- 实现 `common/interfaces.py` 中的 v1 `SceneAnalyzer.analyze(ImageInput, trace_id)`。
-- 输出 v1 `SceneResult`，保持 `frame_id`、`trace_id`、sensor 和 warning 语义一致。
-- 与同学 6 约定模型导出输入、shape、dtype 和版本记录，但不在本模块实现部署 backend。
-- 先完成 IR-only、SAR-only 场景基线；只有确认配对关系后再评估双分支注意力融合，并保留单模态对照实验。
 
 ## 输入类型（v1）
 
@@ -76,11 +159,14 @@ class SceneAnalyzer(Protocol):
 
 ## 最小实现模板
 
+> ⚠️ **注意**：以下模板仅供接口联调参考，**不能复制到正式 `PixelSceneAnalyzer` 中使用**。正式模型必须从图像像素产生预测，不能读取 `item.meta.scene_label`。
+
 ```python
 from common.contracts import SceneResult
 
 class MySceneAnalyzer:
     def analyze(self, item, trace_id):
+        # ⚠️ 仅供联调使用，正式模型不能这样写！
         return SceneResult(
             frame_id=item.meta.frame_id, trace_id=trace_id,
             scene_label=item.meta.scene_label, sensor_type=item.meta.sensor_type,
@@ -92,13 +178,9 @@ class MySceneAnalyzer:
 {"contract_version":"1.0","frame_id":"ir_air_000001","trace_id":"trace_001","scene_label":"air","sensor_type":"IR","scene_confidence":0.0,"model_version":"scene_stub_v1","warnings":[]}
 ```
 
-## 如何单独运行
-
-当前尚无正式 CLI，负责人完成模块后必须补充。
-
 ## 测试
 
-当前 baseline 由 `tests/test_demo_pipeline.py` 覆盖；正式实现必须新增 `SceneAnalyzer` 的契约测试与 scene test split 指标测试。
+当前 baseline 由 `tests/test_demo_pipeline.py` 覆盖；正式实现已新增 `tests/test_scene_model.py` 和 `tests/test_pipeline_factory.py`，覆盖防泄漏测试、Dataset 像素推理、Adapter 注入测试。
 
 ## 禁止事项
 

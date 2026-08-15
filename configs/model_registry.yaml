@@ -20,3 +20,20 @@
     output_shape: [1, 8, 8400]
     dtype: float32
     dynamic_batch: false
+registry_version: "1.0"
+models:
+  - model_id: scene_v1
+    version: "1.0.0"
+    owner: student_3
+    module: scene
+    backend: pytorch
+    artifact_path: artifacts/models/scene/scene_v1/model.pth
+    dataset_version: base_split_v1
+    reproduce_command: >-
+      python -m scene_understanding.evaluate
+      --manifest docs/scene_manifest.csv
+      --model artifacts/models/scene/scene_v1
+    sha256: 714b067000094d5ede92c26d96a182d13885a387fcf75ef6504ee8270e9dc58a
+    input_size: [224, 224]
+    config_path: scene_understanding/configs/scene_v1.yaml
+    metrics_path: docs/metrics/scene_v1.json
