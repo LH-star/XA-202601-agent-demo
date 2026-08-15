@@ -2,6 +2,23 @@
 
 本文档把六人分工拆成可独立领取、可验收、可通过 PR 合入 `develop` 的任务。它是项目的**任务规划基线**，保存任务编号、依赖、边界和验收口径；[GitHub Issues](https://github.com/LH-star/XA-202601-agent-demo/issues) 保存实时状态、负责人、每日进度、阻塞和验收结果。每个任务对应一个短生命周期分支和一个 PR。字段、Protocol 和迁移规则只以 [模块契约](module_contracts.md) 为准，模型资源与装配方式只以 [正式模型接入指南](model_integration_guide.md) 为准；本清单引用接口，不另建一套 Contract。
 
+## 当前单人开发模式
+
+当前项目由一名开发者按关键路径独立推进。历史六人岗位编号保留，用于追溯模块边界、比赛责任和既有 GitHub Issue；它们不再表示需要等待其他成员交付。实时状态仍可在 GitHub Issues 记录，但本清单以以下顺序作为唯一开发优先级：
+
+| 顺序 | 交付阶段 | 依赖与完成门槛 |
+| --- | --- | --- |
+| 1 | 环境与数据门禁 | `base_split_v1`、IR/SAR sensor view、训练依赖和全量测试稳定 |
+| 2 | IR/SAR 正式检测基座 | `det_ir_v1`、`det_sar_v1` 的固定 test mAP50、SHA256、PT/ONNX 交付 |
+| 3 | scene_v1 正式接入 | 像素场景模型复验、adapter、ONNX 和模型注册完成 |
+| 4 | `decision_v1` | 仅用 train/val 检测收益构建监督，规则策略保留为 fallback |
+| 5 | 正式 Pipeline | 三个不同功能模型通过 `PipelineComponents` 装配，IR/SAR 实图和 fallback 可运行 |
+| 6 | 官方类别增量 | 等待官方 `incremental_round_N` 数据；不得使用 base 图像或标签训练 |
+| 7 | ONNX/OM/ACL 与 310B | 先完成 ONNX Runtime CPU 对齐；板卡与 CANN 可用后补真实 OM、ACL、FPS |
+| 8 | 冻结交付 | 复现实验、发布验收、报告和演示视频完成后才进入提交窗口 |
+
+reference、proxy、CPU 和硬件实测结果必须分开登记。未到位的官方增量数据、GPU 或 310B 环境只能标记为 `blocked`，不得以演示或模拟结果替代比赛指标。
+
 ## GitHub Issue 执行规则
 
 1. 总负责人从本清单选择依赖已满足的任务发布到 GitHub；依赖阻塞任务保留在路线图，不提前分配。

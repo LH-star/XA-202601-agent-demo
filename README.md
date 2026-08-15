@@ -1,6 +1,6 @@
 # XA-202601 时变场景快速学习智能体
 
-XA-202601 是六人协作的 Python 单仓库项目，目标是在 IR/SAR 图像上形成可审计、可替换、可部署准备的智能体闭环。岗位分工以队内《XA-202601 时变场景快速学习智能体项目小组分工》为组织依据，以本仓库 Contracts v1 和真实数据审计结果为技术边界。
+XA-202601 是按六个技术岗位设计的 Python 单仓库项目，目标是在 IR/SAR 图像上形成可审计、可替换、可部署准备的智能体闭环。当前进入单人开发模式：历史岗位边界保留为模块责任边界，后续工作按数据、检测、场景、决策、集成、增量和部署的依赖顺序推进，以本仓库 Contracts v1 和真实数据审计结果为技术边界。
 
 ## 在线与离线双链路
 
@@ -55,6 +55,9 @@ Git pull 不会分发受限图片，也不会包含被忽略的 `artifacts/`。�
 # 公共契约、数据工具和集成测试
 & ".\.venv\Scripts\python.exe" -m pytest -q
 
+# 目标检测训练环境门禁；缺少依赖时输出 JSON 并以退出码 2 结束
+& ".\.venv\Scripts\python.exe" -m tools.check_training_environment --require-training
+
 # 固定 base_split_v1；替换为本机受限原始数据目录
 & ".\.venv\Scripts\python.exe" -m tools.bootstrap_local_data `
   --source "D:\path\to\datasets_r1_base_train"
@@ -64,7 +67,7 @@ Git pull 不会分发受限图片，也不会包含被忽略的 `artifacts/`。�
   --image "D:\path\to\one_ir_or_sar_image.png"
 ```
 
-第三条命令成功只证明数据对象、场景/质量/决策 reference、路由、检测 reference、候选选择、计时和最终 JSON 可以按统一接口串通；它不证明正式场景精度、检测 mAP、增量 New-mAP/KRR 或 Ascend FPS。各岗位的正式验收命令和交付物见 [模块接口契约](docs/module_contracts.md) 与 [任务清单](docs/issue_backlog.md)。
+训练环境门禁成功只证明本机可导入训练依赖，不证明已训练出正式检测器。最后一条 reference Pipeline 命令成功只证明数据对象、场景/质量/决策 reference、路由、检测 reference、候选选择、计时和最终 JSON 可以按统一接口串通；它不证明正式检测 mAP、增量 New-mAP/KRR 或 Ascend FPS。各岗位的正式验收命令和交付物见 [模块接口契约](docs/module_contracts.md) 与 [任务清单](docs/issue_backlog.md)。
 
 已经激活 `.venv` 时，对应的通用入口是 `python -m tools.run_pipeline_v1 --image "D:\path\to\one_ir_or_sar_image.png"`。
 
@@ -81,14 +84,14 @@ Git pull 不会分发受限图片，也不会包含被忽略的 `artifacts/`。�
 | --- | --- | --- | --- |
 | `common/` | 公共 Contract、Protocol、异常和安全序列化 | **正式基础**：Contracts v1 已稳定并有契约、Schema、序列化测试 | 同学 1 |
 | `data_pipeline/` | 数据审计、固定划分、YOLO 导出、增强候选和 Dataset | **正式基础**：数据工程 v1、canonical split 和可移植 bootstrap 已完成 | 同学 2 |
-| `scene_understanding/` | 场景识别与传感器信息输出 | **reference**：当前只按元数据/文件名解析；正式四类场景模型待实现 | 同学 3 |
+| `scene_understanding/` | 场景识别与传感器信息输出 | **候选模型 + reference**：已有像素 `scene_v1`、固定 test 指标和 adapter；尚未替换默认 reference Pipeline | 同学 3 |
 | `decision/` | 图像质量评估和检测策略生成 | **reference**：统计质量与规则决策已接入；正式模型和消融待实现 | 同学 3 |
 | `detection/` | IR/SAR 检测、后处理、坐标恢复和 ONNX 交接 | **混合**：YOLO adapter/后处理是正式基础，亮区检测器是 reference，正式 IR/SAR 权重待交付 | 同学 4 |
-| `incremental/` | 在线候选选择和离线增量训练/评估 | **reference/待实现**：在线元数据 Selector 可用；无旧基础样本类别增量、KD/LwF/EWC、Evaluator 待实现 | 同学 5 |
+| `incremental/` | 在线候选选择和离线增量训练/评估 | **实现骨架 + proxy**：Selector、无旧基础样本类别增量门禁、KD/LwF 和 Evaluator 已有；正式增量数据与基础检测器未到位 | 同学 5 |
 | `pipeline/` | 跨模块编排、路由、fallback、计时和最终 JSON | **正式基础 + reference 装配**：V1 编排已完成，等待真实模型替换默认组件 | 同学 1 |
-| `deployment/` | ONNX/OM、CANN/ACL、昇腾推理和性能评测 | **待实现**：当前只有契约和验收规划，无真实 Ascend 结果 | 同学 6 |
-| `tools/` | 数据命令和 reference Pipeline/Demo CLI | **可用**：按工具用途由同学 1、2 分别维护 | 同学 1、2 |
-| `configs/` | 模型资源、后端和数据版本登记 | **正式基础**：已有 registry 样例，正式模型交付后补真实条目 | 同学 1 与模型负责人 |
+| `deployment/` | ONNX/OM、CANN/ACL、昇腾推理和性能评测 | **ONNX Runtime CPU 基础 + 硬件阻塞**：检查、对齐和 benchmark 工具已实现；无 OM、ACL 或 310B 实测 | 同学 6 |
+| `tools/` | 数据命令、训练环境门禁和 reference Pipeline/Demo CLI | **可用**：按工具用途由同学 1、2 分别维护 | 同学 1、2 |
+| `configs/` | 模型资源、后端和数据版本登记 | **正式基础**：已有 `scene_v1` 资源登记；检测、决策和部署资源待补齐 | 同学 1 与模型负责人 |
 | `schemas/` | Contracts v1 JSON Schema | **正式基础**：已定义并测试 | 同学 1 |
 | `tests/` | 契约、数据、模块和端到端回归测试 | **正式基础**：当前全量测试通过 | 全体，集成由同学 1 维护 |
 | `datasets_r1_base_train/` | 受限原始数据源 | **只读资产**：不提交、不修改 | 同学 2 管理使用规则 |
@@ -103,10 +106,10 @@ PR2 已完成参考运行时迁移：可处理单张真实图像并输出标准 
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 同学 1：系统架构与集成 | `common/`、`pipeline/` | CLI、数据读取层、同学 3–6 的实现 | `Preprocessor`、Scene/Quality/Decision、Router/Detector、Selector | `ImageInput`、`PipelineComponents` | `PipelineResult`、标准 JSON、fallback 与耗时 | **正式基础 + reference 装配** | `python -m pytest -q tests/test_contracts_v1.py tests/test_pipeline_v1.py` |
 | 同学 2：多模态数据工程 | `data_pipeline/`、数据类 `tools/` | 受限原始 IR/SAR、YOLO 标签、classes | 同学 3 场景、同学 4 检测、同学 5 增量 | 原始图像、标签、`classes.txt`、canonical split 配置 | `base_split_v1`、manifest、Dataset、`dataset.yaml` | **正式基础** | `python -m tools.bootstrap_local_data --source "D:\path\to\datasets_r1_base_train"` |
-| 同学 3：场景认知与决策 | `scene_understanding/`、`decision/` | 在线 Pipeline | `DetectorRouter`（仅通过 `detector_id` 请求） | `ImageInput`、`SceneResult`、`QualityResult` | `SceneResult`、`QualityResult`、`StrategyResult` | **reference，正式模型待交付** | `python -m pytest -q tests/test_interfaces.py tests/test_pipeline_v1.py -k "scene or quality or strategy"` |
+| 同学 3：场景认知与决策 | `scene_understanding/`、`decision/` | 在线 Pipeline | `DetectorRouter`（仅通过 `detector_id` 请求） | `ImageInput`、`SceneResult`、`QualityResult` | `SceneResult`、`QualityResult`、`StrategyResult` | **scene 候选模型 + 决策 reference** | `python -m pytest -q tests/test_scene_model.py tests/test_interfaces.py` |
 | 同学 4：目标检测 | `detection/` | `DetectorRouter`、在线 Pipeline | `IncrementalSelector`、同学 6 导出/部署 | `ImageInput`、`DetectionRequest` | `DetectionResult`、模型资源、ONNX | **适配层正式基础 + 检测器 reference** | `python -m pytest -q tests/test_yolo_backend.py` |
-| 同学 5：增量学习 | `incremental/` | 在线 Pipeline；离线模型晋级流程 | 模型注册与同学 1 集成 | `ImageInput`、`DetectionResult`、基础/候选模型版本 | `IncrementalSelectionResult`、`IncrementalEvaluationResult` | **Selector reference，正式 Evaluator 待实现** | `python -m pytest -q tests/test_pipeline_v1.py -k incremental` |
-| 同学 6：部署与性能 | `deployment/` | 已登记的场景、决策、检测和增量候选 ONNX/OM、测试输入 | 同学 1 集成与比赛报告 | 模型资源、输入输出规范、设备环境 | 模块 Contract、`DeploymentTimingResult`、`DeploymentBenchmarkResult` | **待实现，无真实 Ascend 实测** | `python -m pytest -q tests/test_json_schemas.py -k deployment` |
+| 同学 5：增量学习 | `incremental/` | 在线 Pipeline；离线模型晋级流程 | 模型注册与同学 1 集成 | `ImageInput`、`DetectionResult`、基础/候选模型版本 | `IncrementalSelectionResult`、`IncrementalEvaluationResult` | **proxy 实现，正式数据阻塞** | `python -m pytest -q tests/test_incremental_training.py tests/test_incremental_evaluator.py` |
+| 同学 6：部署与性能 | `deployment/` | 已登记的场景、决策、检测和增量候选 ONNX/OM、测试输入 | 同学 1 集成与比赛报告 | 模型资源、输入输出规范、设备环境 | 模块 Contract、`DeploymentTimingResult`、`DeploymentBenchmarkResult` | **ONNX CPU 基础，无真实 Ascend 实测** | `python -m pytest -q tests/test_deployment_backend.py tests/test_deployment_benchmark.py` |
 
 评分责任不因接口分层而改变：同学 4 对检测 mAP50 负责，同学 5 对 New-mAP50/KRR 负责，同学 6 对真实板端 FPS 负责；同学 1 负责统一集成但不代替其他岗位训练模型。
 

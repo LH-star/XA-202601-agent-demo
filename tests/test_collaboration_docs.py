@@ -368,6 +368,7 @@ def test_tools_readme_documents_public_cli_and_transaction_workflows():
         "bootstrap_local_data": ("--source",),
         "build_incremental_manifest": ("--input", "--output"),
         "build_scene_manifest": ("--input", "--output", "--process-version"),
+        "check_training_environment": ("--require-training",),
         "make_processed_yolo_dataset": ("--input", "--output", "--mode"),
         "prepare_yolo_dataset": ("--source", "--output", "--split-manifest"),
         "run_demo": ("--image", "--classes"),
@@ -454,6 +455,24 @@ def test_backlog_is_the_planning_source_and_github_issues_track_live_execution()
 
     for term in ["必须实现的接口", "资源与报告", "验收命令", "PR 必交", "同学 1 集成"]:
         assert backlog.count(term) >= 4
+
+
+def test_backlog_records_the_current_single_developer_critical_path():
+    backlog = (ROOT / "docs" / "issue_backlog.md").read_text(encoding="utf-8")
+
+    required_terms = [
+        "## 当前单人开发模式",
+        "历史六人岗位编号保留",
+        "环境与数据门禁",
+        "IR/SAR 正式检测基座",
+        "scene_v1 正式接入",
+        "decision_v1",
+        "正式 Pipeline",
+        "官方类别增量",
+        "310B",
+    ]
+    missing_terms = [term for term in required_terms if term not in backlog]
+    assert not missing_terms, f"docs/issue_backlog.md missing single-developer path: {missing_terms}"
 
 
 def test_backlog_defines_executable_issue_workflow_and_current_queue():
@@ -693,7 +712,7 @@ def test_issue_execution_scopes_labels_and_module_dependencies_are_explicit():
             "-r ../requirements.txt",
             "torch",
             "ultralytics",
-            "opencv-python-headless",
+            "opencv-python>=4.8,<6",
         ],
         "incremental/requirements.txt": [
             "-r ../detection/requirements.txt",
@@ -710,6 +729,11 @@ def test_issue_execution_scopes_labels_and_module_dependencies_are_explicit():
         content = path.read_text(encoding="utf-8")
         for term in terms:
             assert term in content, f"{name} missing dependency: {term}"
+
+    detection_requirements = (ROOT / "detection" / "requirements.txt").read_text(
+        encoding="utf-8"
+    )
+    assert "opencv-python-headless" not in detection_requirements
 
     readme_commands = {
         "scene_understanding/README.md": (
@@ -728,6 +752,18 @@ def test_issue_execution_scopes_labels_and_module_dependencies_are_explicit():
     for name, command in readme_commands.items():
         content = (ROOT / name).read_text(encoding="utf-8")
         assert command in content, f"{name} missing install command"
+
+
+def test_readmes_describe_training_gate_and_current_model_boundaries():
+    root = (ROOT / "README.md").read_text(encoding="utf-8")
+    tools = (ROOT / "tools" / "README.md").read_text(encoding="utf-8")
+
+    assert "tools.check_training_environment --require-training" in root
+    assert "当前只按元数据/文件名解析" not in root
+    assert "正式增量数据" in root
+    assert "ONNX Runtime CPU" in root
+    assert "check_training_environment" in tools
+    assert "--require-training" in tools
 
 
 def test_repository_provides_required_github_task_issue_form():

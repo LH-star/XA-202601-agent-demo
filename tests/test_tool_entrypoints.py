@@ -13,6 +13,7 @@ TOOLS = [
     "bootstrap_local_data",
     "build_incremental_manifest",
     "build_scene_manifest",
+    "check_training_environment",
     "make_processed_yolo_dataset",
     "prepare_yolo_dataset",
     "run_demo",

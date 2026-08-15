@@ -2,13 +2,13 @@
 
 ## 当前状态
 
-`tools/` 提供数据审计、数据集生成、manifest 生成，以及 reference Pipeline 和 Demo 的公共 CLI。它们用于把数据工程和参考闭环变成可重复执行、可由测试验收的命令。
+`tools/` 提供数据审计、数据集生成、manifest 生成、训练环境门禁，以及 reference Pipeline 和 Demo 的公共 CLI。它们用于把数据工程和参考闭环变成可重复执行、可由测试验收的命令。
 
 公共命令可用，不等于正式模型已训练或部署。当前 `run_pipeline_v1` 与 `run_demo` 运行的是 Contracts v1 reference 基线；这里不声称正式场景模型、检测模型、增量模型或 Ascend 部署已经完成。
 
 ## 两种调用方式
 
-下面 8 个公共工具都支持两种调用方式：从仓库根目录使用模块式 `python -m tools.<name>`，或使用脚本式 `python tools/<name>.py`。两者应调用同一个入口行为；路径示例可按本机受限数据位置替换。
+下面 9 个公共工具都支持两种调用方式：从仓库根目录使用模块式 `python -m tools.<name>`，或使用脚本式 `python tools/<name>.py`。两者应调用同一个入口行为；路径示例可按本机受限数据位置替换。
 
 | 工具 | 模块式 | 脚本式 |
 | --- | --- | --- |
@@ -16,12 +16,23 @@
 | `bootstrap_local_data` | `python -m tools.bootstrap_local_data --source D:/datasets/xa_raw` | `python tools/bootstrap_local_data.py --source D:/datasets/xa_raw` |
 | `build_incremental_manifest` | `python -m tools.build_incremental_manifest --input artifacts/yolo_dataset --output docs/incremental_split_manifest.csv` | `python tools/build_incremental_manifest.py --input artifacts/yolo_dataset --output docs/incremental_split_manifest.csv` |
 | `build_scene_manifest` | `python -m tools.build_scene_manifest --input artifacts/yolo_dataset --output docs/scene_manifest.csv --process-version raw` | `python tools/build_scene_manifest.py --input artifacts/yolo_dataset --output docs/scene_manifest.csv --process-version raw` |
+| `check_training_environment` | `python -m tools.check_training_environment --require-training` | `python tools/check_training_environment.py --require-training` |
 | `make_processed_yolo_dataset` | `python -m tools.make_processed_yolo_dataset --input artifacts/yolo_dataset --output artifacts/yolo_processed_raw --mode raw` | `python tools/make_processed_yolo_dataset.py --input artifacts/yolo_dataset --output artifacts/yolo_processed_raw --mode raw` |
 | `prepare_yolo_dataset` | `python -m tools.prepare_yolo_dataset --source D:/datasets/xa_raw --output artifacts/yolo_dataset --split-manifest docs/base_split_manifest.csv` | `python tools/prepare_yolo_dataset.py --source D:/datasets/xa_raw --output artifacts/yolo_dataset --split-manifest docs/base_split_manifest.csv` |
 | `run_demo` | `python -m tools.run_demo --image D:/datasets/xa_raw/ir_r1_base_air_000001.png --classes D:/datasets/xa_raw/classes.txt` | `python tools/run_demo.py --image D:/datasets/xa_raw/ir_r1_base_air_000001.png --classes D:/datasets/xa_raw/classes.txt` |
 | `run_pipeline_v1` | `python -m tools.run_pipeline_v1 --image D:/datasets/xa_raw/ir_r1_base_air_000001.png --output-json artifacts/pipeline_result.json` | `python tools/run_pipeline_v1.py --image D:/datasets/xa_raw/ir_r1_base_air_000001.png --output-json artifacts/pipeline_result.json` |
 
 先查看参数也可使用同样的两种调用方式，例如 `python -m tools.audit_dataset --help` 与 `python tools/audit_dataset.py --help`。
+
+## 训练环境门禁
+
+在运行 `detection.train` 或 `incremental.train_incremental` 的真 YOLO 路径前，先执行：
+
+```powershell
+& .\.venv\Scripts\python.exe -m tools.check_training_environment --require-training
+```
+
+该工具只探测 `torch`、`ultralytics`、OpenCV 和 CUDA 可用性，并输出单个 JSON 对象。退出码 `0` 表示训练依赖可导入；退出码 `2` 表示缺少依赖，输出会列出 `missing`。CUDA 为 `false` 不使门禁失败，但正式训练耗时必须记录为 CPU 环境。门禁通过不等于已有检测权重、完成 mAP50 评估或具备 310B 部署结果。
 
 ## 错误接口
 
