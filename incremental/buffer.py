@@ -4,9 +4,11 @@ The selector operates **online** — it decides per‑frame whether a sample
 should be a candidate for future incremental training.  It does **not**
 train, update model weights, or copy restricted image data to Git.
 
-Candidates are tracked with enough metadata to reconstruct a reproducible
-offline replay: data version, source stage (derived from the frameʼs split),
-frame id, and selection reason.
+Candidates are tracked with metadata: data version, source stage (derived
+from the frameʼs split), frame id, and selection reason.  This metadata is
+used to identify hard or uncertain samples for possible future inclusion
+in incremental rounds — it is **not** a replay buffer and does not store,
+copy, or reconstruct old base images or labels.
 
 Selection is a deterministic threshold decision — lower confidence scores
 fall below the threshold and trigger candidacy.  There is no randomised
@@ -38,7 +40,7 @@ _SPLIT_TO_STAGE: dict[Split, str] = {
 
 # Splits whose samples must never enter the training candidate pool.
 # This set exists to prevent test‑/validation‑set leakage into future
-# Replay or KD training.
+# incremental KD training rounds.
 _EVAL_ONLY_SPLITS: frozenset[Split] = frozenset({Split.VAL, Split.TEST})
 
 

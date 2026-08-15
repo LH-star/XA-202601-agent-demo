@@ -1,0 +1,70 @@
+{
+  "accuracy": 0.7358490566037735,
+  "macro_f1": 0.7420079920079921,
+  "confusion_matrix": [
+    [
+      20,
+      9,
+      0,
+      0
+    ],
+    [
+      2,
+      23,
+      0,
+      0
+    ],
+    [
+      1,
+      0,
+      17,
+      7
+    ],
+    [
+      0,
+      9,
+      0,
+      18
+    ]
+  ],
+  "sensor_scene_metrics": {
+    "IR_air": {
+      "support": 29,
+      "accuracy": 0.6896551724137931
+    },
+    "IR_forest": {
+      "support": 18,
+      "accuracy": 0.5
+    },
+    "IR_sea": {
+      "support": 18,
+      "accuracy": 0.8888888888888888
+    },
+    "IR_urban": {
+      "support": 18,
+      "accuracy": 0.8333333333333334
+    },
+    "SAR_forest": {
+      "support": 9,
+      "accuracy": 1.0
+    },
+    "SAR_sea": {
+      "support": 7,
+      "accuracy": 1.0
+    },
+    "SAR_urban": {
+      "support": 7,
+      "accuracy": 0.2857142857142857
+    }
+  },
+  "model_version": "scene_v1",
+  "data_version": "base_split_v1",
+  "sha256": "714b067000094d5ede92c26d96a182d13885a387fcf75ef6504ee8270e9dc58a",
+  "test_samples": 106,
+  "classes": [
+    "air",
+    "sea",
+    "urban",
+    "forest"
+  ]
+}

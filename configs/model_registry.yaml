@@ -1,4 +1,4 @@
-﻿registry_version: "1.0"
+registry_version: "1.0"
 models:
   - model_id: det_ir_v1
     version: v1.0
@@ -13,3 +13,20 @@ models:
       yolo detect train data=artifacts/yolo_dataset/views/ir/dataset.yaml model=yolov8n.pt imgsz=640 epochs=100 batch=4 workers=0 device=cpu seed=20260705 name=det_ir_v1
     metrics_path: docs/metrics/det_ir_v1.json
     input_size: [640, 512]
+registry_version: "1.0"
+models:
+  - model_id: scene_v1
+    version: "1.0.0"
+    owner: student_3
+    module: scene
+    backend: pytorch
+    artifact_path: artifacts/models/scene/scene_v1/model.pth
+    dataset_version: base_split_v1
+    reproduce_command: >-
+      python -m scene_understanding.evaluate
+      --manifest docs/scene_manifest.csv
+      --model artifacts/models/scene/scene_v1
+    sha256: 714b067000094d5ede92c26d96a182d13885a387fcf75ef6504ee8270e9dc58a
+    input_size: [224, 224]
+    config_path: scene_understanding/configs/scene_v1.yaml
+    metrics_path: docs/metrics/scene_v1.json
