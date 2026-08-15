@@ -526,6 +526,9 @@ def train_detector(
 ) -> TrainResult:
     """Train one detector from its frozen sensor-only view and preserve best.pt."""
     _validate_sensor_view(config)
+    run_directory = config.run_project / config.run_name
+    if run_directory.exists():
+        raise DetectionExperimentError(f"run directory already exists: {run_directory}")
     model = yolo_factory(config.base_model)
     result = model.train(
         data=str(config.data_path),

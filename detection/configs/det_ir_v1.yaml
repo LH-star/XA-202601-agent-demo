@@ -18,7 +18,7 @@ workers: 0
 seed: 20260705
 device: cpu
 run_project: artifacts/runs/detection
-run_name: det_ir_v1_raw
+run_name: det_ir_v1_raw_s20260705
 artifact_dir: artifacts/models/detection/det_ir_v1
 onnx_opset: 13
 onnx_simplify: false

@@ -158,6 +158,20 @@ def test_train_detector_copies_best_weight_and_writes_metrics(tmp_path: Path) ->
     assert report["metrics"]["map50"] == pytest.approx(0.66)
 
 
+def test_train_detector_refuses_to_silently_suffix_an_existing_run_name(tmp_path: Path) -> None:
+    config = load_experiment_config(ROOT / "detection" / "configs" / "det_ir_v1.yaml")
+    data_path = write_sensor_view(tmp_path, "IR", config.expected_split_counts)
+    config = config.with_paths(
+        data_path=data_path,
+        output_root=tmp_path / "output",
+        run_project=tmp_path / "runs",
+    )
+    (config.run_project / config.run_name).mkdir(parents=True)
+
+    with pytest.raises(DetectionExperimentError, match="run directory already exists"):
+        train_detector(config, yolo_factory=lambda _model: pytest.fail("YOLO must not start"))
+
+
 def test_export_detector_onnx_requires_expected_output(tmp_path: Path) -> None:
     config = load_experiment_config(ROOT / "detection" / "configs" / "det_sar_v1.yaml")
     weight_path = tmp_path / "model.pt"
