@@ -56,6 +56,10 @@ def _sha256(path: Path) -> str:
 
 
 def _decision_provenance(config: DecisionExperimentConfig) -> dict[str, object]:
+    if not config.scene_model_path.is_file():
+        raise DecisionExperimentError(
+            f"formal scene weight does not exist: {config.scene_model_path}"
+        )
     return {
         "config_sha256": _sha256(config.source_path),
         "scene_manifest_sha256": _sha256(config.scene_manifest_path),
