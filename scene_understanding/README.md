@@ -1,230 +1,115 @@
 # 场景认知模型（Scene Agent）
 
-## 负责人
+## 责任与边界
 
-同学 3，场景认知模型负责人（Scene Agent）；负责赛事场景理解能力和经验证的多模态创新路线。
+本目录负责从单张 IR 或 SAR 图像像素识别 `air`、`sea`、`urban`、`forest`，并通过 `SceneAnalyzer` 返回 Contracts v1 `SceneResult`。传感器类型沿用可信的 `FrameMeta.sensor_type`，不从文件名猜测；没有依据时保持 `UNKNOWN`。
 
-## 模块职责
+代码写在 `scene_understanding/`，模型资源放在 `artifacts/models/scene/<model_id>/`，统一登记在 `configs/model_registry.yaml`。任务范围和接口验收见[同学 3：场景认知与决策交付卡](../docs/issue_backlog.md#同学-3场景认知与决策交付卡)。本模块不负责学习式任务决策、目标检测、ONNX→OM 转换或 310B 实测。
 
-识别 `air`、`sea`、`urban`、`forest` 场景，并确认/输出 `IR`、`SAR` 传感器信息；配套 `decision/` 生成供检测模块消费的场景指令。负责场景模型训练、推理、精度实验、效果图和 ONNX 交接。当前没有真实天气、遮挡、干扰监督标签，也没有明确配对证据，因此这些内容只能作为后续数据证据充分时的扩展实验。
+晴天、雾天、雨天、遮挡和干扰没有真实监督标签，不能作为 `scene_label` 或分类指标的一部分；IR/SAR 没有明确配对证据，不做同步融合或同步增强。
 
-## 代码放置位置
+## 当前状态
 
-`scene_understanding/`；训练数据入口为同学 2 维护的 `docs/scene_manifest.csv` 与 `data_pipeline/`。
+`scene_v1` 当前为 `formal_local_cpu_validated`：本机已从冻结 `base_split_v1` 训练 ResNet18 单通道模型，使用固定 test=106 完成一次评估，并完成 PyTorch→ONNX Runtime CPU 参考对齐。
 
-## 安装依赖
+| 项目 | 结果 |
+| --- | --- |
+| 数据与划分 | `docs/scene_manifest.csv`，train/val/test=`540/104/106` |
+| 模型输入 | 灰度 `1×224×224`，原图 `640×512` |
+| 训练 | 30 epochs，seed `20260705`，仅用 train 训练、val 选最佳权重 |
+| test Accuracy | `78.30%` |
+| test Macro-F1 | `77.85%` |
+| 权重 SHA256 | `93e06415ddbb7f24b3d942135d66f01b2d0d6a3e0110f228bc1f95a9e961ba38` |
+| ONNX | opset 17，静态输入 `[1, 1, 224, 224]`，PyTorch reference 对齐通过 |
 
-在仓库根目录激活虚拟环境后执行：
+按 `sensor×scene` 的 test 准确率、混淆矩阵、环境版本、manifest/config 哈希和 ONNX CPU 对齐记录在 [scene_v1.json](../docs/metrics/scene_v1.json)。其中 CPU ONNX Runtime benchmark 仅是开发验证，**不是**昇腾 310B 的延迟或 FPS。
+
+尚未完成：学习式 `decision_v1`、默认 Pipeline 的正式 Scene 注入、ONNX→OM、ACL 和 310B 实测。默认 Pipeline 当前仍使用 reference 场景分析器，不能因为本机权重已生成而误认为端到端正式链路已经完成。
+
+## 安装与正式命令
+
+在仓库根目录激活项目虚拟环境后执行一次：
 
 ```powershell
 python -m pip install -r scene_understanding/requirements.txt
 ```
 
-该入口先安装公共依赖，再安装场景训练所需的 PyTorch、TorchVision 和 scikit-learn。PyTorch 的 CPU/CUDA/Ascend 构建必须与实际机器匹配；正式训练 PR 还要记录 Python、PyTorch 和加速环境的精确版本。
-
-任务领取、接口交付和验收命令统一见 [同学 3：场景认知与决策交付卡](../docs/issue_backlog.md#同学-3场景认知与决策交付卡)。任务状态只在 backlog 更新，本 README 只说明模块边界和使用方式。
-
-## 当前状态
-
-场景分类模型（v1）候选版本已提交，仍在验收中。
-本模块当前为候选实现，待 Issue #21 全部验收通过后，方可作为正式场景识别模型使用。
-
-### 模型信息
-
-- **模型架构**: ResNet18（单通道适配）
-- **输入尺寸**: 224×224（灰度图）
-- **输出类别**: air / sea / urban / forest（4类）
-- **数据版本**: base_split_v1
-- **随机种子**: 20260705
-- **训练轮数**: 30
-
-### 性能指标（固定 test=106）
-
-| 指标 | 值 |
-|------|-----|
-| 准确率 | **73.58%** |
-| Macro-F1 | **74.20%** |
-
-**混淆矩阵**:
-
-| 真实\预测 | air | sea | urban | forest |
-|-----------|-----|-----|-------|--------|
-| air | **20** | **9** | 0 | 0 |
-| sea | **2** | **23** | 0 | 0 |
-| urban | **1** | 0 | **17** | **7** |
-| forest | 0 | **9** | 0 | **18** |
-
-**sensor×scene 分组指标**:
-
-| 分组 | support | accuracy |
-|------|---------|----------|
-| IR_air | 29 | 68.97% |
-| IR_forest | 18 | 50.00% |
-| IR_sea | 18 | 88.89% |
-| IR_urban | 18 | 83.33% |
-| SAR_forest | 9 | 100.00% |
-| SAR_sea | 7 | 100.00% |
-| SAR_urban | 7 | 28.57% |
-
-### 复现命令
+以下命令都使用配置中冻结的 manifest、seed、类别顺序和 canonical 输出目录。`--overwrite-artifacts` 是显式重新生成本地工件的开关，避免静默创建旁路目录。
 
 ```powershell
-# 训练（正式）
-python -m scene_understanding.train `
-  --manifest docs/scene_manifest.csv `
-  --config scene_understanding/configs/scene_v1.yaml `
-  --output artifacts/models/scene/scene_v1 `
-  --seed 20260705
+# 训练：仅 train=540 训练，val=104 选择最佳权重
+& ".\.venv\Scripts\python.exe" -m scene_understanding.train `
+  --config scene_understanding/configs/scene_v1.yaml
 
-# 训练（smoke，2轮）
-python -m scene_understanding.train `
-  --manifest docs/scene_manifest.csv `
-  --config scene_understanding/configs/scene_v1.yaml `
-  --output artifacts/models/scene/scene_v1_smoke `
-  --seed 20260705 `
-  --epochs 2
+# 固定 test=106：生成 artifacts/models/scene/scene_v1/metrics_test.json
+& ".\.venv\Scripts\python.exe" -m scene_understanding.evaluate `
+  --config scene_understanding/configs/scene_v1.yaml
 
-# 评估
-python -m scene_understanding.evaluate `
-  --manifest docs/scene_manifest.csv `
-  --model artifacts/models/scene/scene_v1 `
-  --output artifacts/models/scene/scene_v1/eval_result.json
+# 导出静态 ONNX、model_spec.yaml 与 PyTorch reference tensors
+& ".\.venv\Scripts\python.exe" -m scene_understanding.export_onnx `
+  --config scene_understanding/configs/scene_v1.yaml
 
-# 导出 ONNX
-python -m scene_understanding.export_onnx `
-  --model-dir artifacts/models/scene/scene_v1 `
-  --output artifacts/models/scene/scene_v1/scene_v1.onnx
+# ONNX Runtime CPU：校验 SHA、opset、I/O、reference 和 benchmark
+& ".\.venv\Scripts\python.exe" -m deployment.check_onnx `
+  --model artifacts/models/scene/scene_v1/scene_v1.onnx `
+  --spec artifacts/models/scene/scene_v1/model_spec.yaml `
+  --report artifacts/models/deployment/scene_v1/onnx_check.json `
+  --artifact-kind formal
 
-# 运行测试
-python -m pytest tests/test_scene_model.py tests/test_pipeline_factory.py -v
+# 代码与接口回归
+& ".\.venv\Scripts\python.exe" -m pytest -q `
+  tests/test_scene_experiment.py tests/test_scene_model.py tests/test_pipeline_factory.py
 ```
 
-### 防泄漏验证
+## 输入、输出与接入
 
-已通过防泄漏测试：修改文件名和 `scene_label` metadata 后，模型预测结果保持不变，证明推理仅依赖图像像素。
+正式实现类是 `scene_understanding.adapter.PixelSceneAnalyzer`：
 
-### 模型注册
+```python
+from scene_understanding.adapter import PixelSceneAnalyzer
 
-- **model_id**: scene_v1
-- **version**: v1.0
-- **SHA256**: **714b067000094d5ede92c26d96a182d13885a387fcf75ef6504ee8270e9dc58a**
-- **注册表**: configs/model_registry.yaml
-- **权重路径**: artifacts/models/scene/scene_v1/model.pth
-- **ONNX 路径**: artifacts/models/scene/scene_v1/scene_v1.onnx
-- **评估指标**: docs/metrics/scene_v1.json
+scene_analyzer = PixelSceneAnalyzer(
+    "artifacts/models/scene/scene_v1/model.pth",
+    device="cpu",
+)
+```
 
-### 权重获取方式
-
-权重文件不提交 Git。请从 GitHub Release 下载：
-- **下载地址**：https://github.com/LH-star/XA-202601-agent-demo/releases/tag/scene_v1.0
-- **文件名**：model.pth
-- **SHA256**：714b067000094d5ede92c26d96a182d13885a387fcf75ef6504ee8270e9dc58a
-- **版本**：scene_v1
-- **数据版本**：base_split_v1
-
-### 当前代码与实际作用
-
-- `baseline.py` 中的 `BaselineSceneAnalyzer` 从文件名解析 `IR/SAR` 和 `air/sea/urban/forest`。
-- 它使用 `FrameMeta` 和文件名解析 `IR/SAR`、`air/sea/urban/forest`，并返回 v1 `SceneResult`。
-- 该实现用于 Contracts v1 参考链路和烟雾测试，不是训练得到的场景模型，不能用于报告分类准确率、Macro-F1 或真实泛化能力。
-- 正式 `PixelSceneAnalyzer` 使用训练好的 ResNet18 模型，从图像像素产生场景预测，已通过防文件名和防 metadata 泄漏测试。
-
-当前结论：参考 `SceneAnalyzer` 已接入 V1 Pipeline；候选 `PixelSceneAnalyzer` 已提交，待 Issue #21 验收通过后替换该 reference。
-
-正式实现必须实现 `common.interfaces.SceneAnalyzer`，接收 `ImageInput` 并返回 `SceneResult`。模型代码留在本目录，权重放在 `artifacts/models/scene/<model_id>/`，由同学 1 通过 `PipelineComponents.scene_analyzer` 注册；详见 [正式模型接入指南](../docs/model_integration_guide.md)。
-
-## MVP/reference 边界
-
-- `BaselineSceneAnalyzer` 是 reference：它读取元数据和文件名，不是训练得到的分类器。
-- 当前 reference Pipeline 正在使用它，因此在正式 SceneAnalyzer 接入前不能直接删除。
-- 它不得用于计算 Accuracy、Macro-F1、混淆矩阵或证明模型泛化能力。
-- 正式模型必须读取图像内容，并通过同一 `SceneAnalyzer` Protocol 接入。
-
-**退役条件：**正式场景模型完成固定 test split 评估、登记模型版本、通过契约测试并由 `PipelineComponents.scene_analyzer` 接入后，默认 Pipeline 才能停止使用该 reference。仍需保留的烟雾测试逻辑应迁入测试夹具或明确的 reference 区。
-
-## 输入类型（v1）
-
-`ImageInput` 与运行级 `trace_id`。
-
-## 输出类型（v1）
-
-`SceneResult`。
-
-## 必须实现的 Protocol
+它实现下列稳定 Protocol，直接由同学 1 在 `PipelineComponents.scene_analyzer` 注入：
 
 ```python
 class SceneAnalyzer(Protocol):
     def analyze(self, item: ImageInput, trace_id: str) -> SceneResult: ...
 ```
 
-## 最小实现模板
-
-> ⚠️ **注意**：以下模板仅供接口联调参考，**不能复制到正式 `PixelSceneAnalyzer` 中使用**。正式模型必须从图像像素产生预测，不能读取 `item.meta.scene_label`。
-
-```python
-from common.contracts import SceneResult
-
-class MySceneAnalyzer:
-    def analyze(self, item, trace_id):
-        # ⚠️ 仅供联调使用，正式模型不能这样写！
-        return SceneResult(
-            frame_id=item.meta.frame_id, trace_id=trace_id,
-            scene_label=item.meta.scene_label, sensor_type=item.meta.sensor_type,
-            scene_confidence=0.0, model_version="scene_stub_v1",
-        )
-```
+输入是 `ImageInput` 的像素与不可变 `FrameMeta`；输出保证沿用同一 `frame_id`、调用方的 `trace_id`、元数据 `sensor_type` 和像素预测的四类场景之一。模型预处理统一由 `preprocessing.py` 提供：灰度化、resize、`ToTensor`（含 `/255`）以及 mean/std=`0.5` 归一化。`FrameMeta.scene_label`、文件名、目录和 manifest 标签不参与预测。
 
 ```json
-{"contract_version":"1.0","frame_id":"ir_air_000001","trace_id":"trace_001","scene_label":"air","sensor_type":"IR","scene_confidence":0.0,"model_version":"scene_stub_v1","warnings":[]}
+{
+  "contract_version": "1.0",
+  "frame_id": "frame_000001",
+  "trace_id": "trace_001",
+  "scene_label": "sea",
+  "sensor_type": "SAR",
+  "scene_confidence": 0.91,
+  "model_version": "scene_v1",
+  "warnings": []
+}
 ```
 
-## 测试
+资源交付时不要提交权重、ONNX 或 reference `.npy`。提交训练配置、代码、测试、`docs/metrics/scene_v1.json`、SHA256 和可访问的团队内部资源位置；拿到权重后必须先校验 SHA256。模型资源与公共参数约定见[模型接入指南](../docs/model_integration_guide.md)。
 
-当前 baseline 由 `tests/test_demo_pipeline.py` 覆盖；正式实现已新增 `tests/test_scene_model.py` 和 `tests/test_pipeline_factory.py`，覆盖防泄漏测试、Dataset 像素推理、Adapter 注入测试。
+## MVP/reference 边界
+
+- `baseline.py` 的 `BaselineSceneAnalyzer` 从 metadata/文件名解析场景，只能用于 Contracts v1 reference Pipeline、烟雾测试与 fallback，不能用于 Accuracy、Macro-F1 或泛化能力结论。
+- `PixelSceneAnalyzer` 是像素模型，已通过防 metadata/文件名泄漏测试，并有本地固定 test、权重哈希和 ONNX CPU 对齐记录。
+- 本地 CPU 交付不等于默认 Pipeline 已替换，也不等于 Ascend 310B 已部署或验收。
+
+**退役条件：**当正式 `PixelSceneAnalyzer` 由 `PipelineComponents.scene_analyzer` 注入默认 Pipeline，通过实图端到端回归，并由部署模块完成 ONNX/OM/ACL/310B 的对应验收后，默认运行路径才可停止使用 `BaselineSceneAnalyzer`。reference 代码仍保留在明确的测试或 fallback 路径中。
 
 ## 禁止事项
 
-- 不重新定义 `ImageInput`、`SceneResult` 或自建同名 JSON；过渡期按 [Contracts v1](../docs/module_contracts.md) 导入。
-- 不修改 `data_pipeline/` 的原始数据、classes 或 split。
-- 不输出天气、雾、雨、遮挡、干扰作为真实 scene_label。
-- 不提交训练数据、权重或 `runs/`。
-
-## PR 验收标准
-
-- 实现精确 Protocol，`frame_id` 与 `trace_id` 保持一致；
-- 输出只使用允许的场景、传感器和 warning code；
-- 提供可复现训练/推理配置、指标与按 sensor×scene 的报告；
-- 更新本 README 并通过新增测试。
-
-## 最小 PipelineComponents 注入示例
-
-以下示例展示如何使用当前 reference 组件构造 Pipeline：
-
-```python
-from decision.quality_baseline import BasicQualityEstimator
-from decision.rule_based import RuleBasedPlanner
-from detection.baseline import BaselineDetector
-from incremental.buffer import IncrementalBuffer
-from pipeline.controller import load_v1_image_input
-from pipeline.factory import PipelineComponents, build_pipeline
-from pipeline.preprocessing import IdentityPreprocessor
-from scene_understanding.baseline import BaselineSceneAnalyzer
-
-detectors = {
-    "baseline": BaselineDetector(4, detector_id="baseline"),
-    "det_ir": BaselineDetector(4, detector_id="det_ir"),
-    "det_sar": BaselineDetector(4, detector_id="det_sar"),
-}
-
-pipeline = build_pipeline(PipelineComponents(
-    preprocessor=IdentityPreprocessor(),
-    scene_analyzer=BaselineSceneAnalyzer(),
-    quality_estimator=BasicQualityEstimator(),
-    decision_engine=RuleBasedPlanner(),
-    detectors=detectors,
-    incremental_selector=IncrementalBuffer(),
-))
-
-item = load_v1_image_input(r"D:\path\to\image.png")
-result = pipeline.run(item, trace_id="demo")
-print(result.scene)
+- 不重新定义 `ImageInput`、`SceneResult` 或同名 JSON；只从 `common.contracts` 和 `common.interfaces` 导入公共类型。
+- 不用 test 调参、选 checkpoint 或生成策略监督。
+- 不修改数据 split、原始图片、标签或 `classes.txt`。
+- 不把文件名、目录、metadata 或天气描述当成真实场景监督。
+- 不把 ONNX Runtime CPU 结果标为 OM、ACL 或 310B 实测。

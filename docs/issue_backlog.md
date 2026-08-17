@@ -93,7 +93,7 @@ classes: soldier / small_aircraft / warship / tank
 | [#16](https://github.com/LH-star/XA-202601-agent-demo/issues/16) | `W2-S2-02` | 同学 2 | canonical IR/SAR YOLO sensor views | 开放，优先解除 #17/#18 数据入口阻塞 | `feat/data-sensor-views` |
 | [#17](https://github.com/LH-star/XA-202601-agent-demo/issues/17) | `W2-S4-01` | 同学 4 | 训练 `det_ir` baseline | 本地正式交付已完成，等待 PR/Issue 状态同步 | `feat/detection-ir-baseline` |
 | [#18](https://github.com/LH-star/XA-202601-agent-demo/issues/18) | `W2-S4-02` | 同学 4 | 训练 `det_sar` baseline | 本地正式交付已完成，等待 PR/Issue 状态同步 | `feat/detection-sar-baseline` |
-| [#21](https://github.com/LH-star/XA-202601-agent-demo/issues/21) | `W2-S3-01` | 同学 3 | 四场景像素分类模型 | 已重开，可按固定 test 开始正式实现 | `feat/scene-classifier-v1` |
+| [#21](https://github.com/LH-star/XA-202601-agent-demo/issues/21) | `W2-S3-01` | 同学 3 | 四场景像素分类模型 | 已重开；本地正式训练、固定 test、PT/ONNX 与 CPU 对齐已完成，默认 Pipeline 注入留给 W3-S1-01 | `feat/scene-classifier-v1` |
 | [#22](https://github.com/LH-star/XA-202601-agent-demo/issues/22) | `W2-S5-01` | 同学 5 | 无旧基础样本类别增量 baseline | 重开，先开发通用算法；正式指标等待 8 月数据 | `feat/incremental-no-old-data-v1` |
 | [#23](https://github.com/LH-star/XA-202601-agent-demo/issues/23) | `W2-S6-01` | 同学 6 | ONNX 检查与 CPU 推理验证 | 重开，先用 toy/正式 ONNX 并行开发 | `feat/deployment-onnx-check` |
 | [#33](https://github.com/LH-star/XA-202601-agent-demo/issues/33) | `W3-S2-01` | 同学 2 | 分模态增强候选与排除清单 | 暂缓，GitHub Issue 已关闭，不阻塞 raw baseline | `feat/data-independent-augmentation` |
@@ -239,12 +239,12 @@ classes: soldier / small_aircraft / warship / tank
 
 ### [#21 W2-S3-01：训练并交付四场景图像分类 baseline](https://github.com/LH-star/XA-202601-agent-demo/issues/21)
 
-- **排期决定：**已重开；此前因排期暂缓而关闭不代表完成，现在按固定 test 正式实施。
+- **排期决定：**已重开；此前因排期暂缓而关闭不代表完成。当前本地正式训练、固定 test、权重 SHA256、PT/ONNX 与 CPU 对齐已完成；正式 Pipeline 注入不属于本 Issue，留给 `W3-S1-01`。
 - **负责人：**同学 3；难度高；预计 4–7 个工作日。
 - **依赖：**#13、`docs/scene_manifest.csv`、`base_split_v1`。
 - **已有基础：**`MultiModalManifestDataset(mode="classification", transform=...)`、reference scene baseline 和 `PipelineComponents`。
 - **代码落点：**`scene_understanding/model.py`、`train.py`、`evaluate.py`、`adapter.py`、`configs/scene_v1.yaml`、`tests/test_scene_model.py`、`docs/metrics/scene_v1.json`。
-- **必须交付：**固定 test=106 的 Accuracy、Macro-F1、混淆矩阵、sensor×scene 指标；权重/version/SHA256；像素 SceneAnalyzer；Pipeline 注入；防 metadata/文件名泄漏测试。
+- **必须交付：**固定 test=106 的 Accuracy、Macro-F1、混淆矩阵、sensor×scene 指标；权重/version/SHA256；像素 SceneAnalyzer；防 metadata/文件名泄漏测试。正式 Pipeline 注入由 `W3-S1-01` 使用本资源完成。
 - **隐藏测试约束：**最终文件名会屏蔽标识；正式预测不得依赖文件名、目录、manifest 标签或 `FrameMeta.scene_label`。`sensor_type` 只能来自明确的采集元数据或像素识别结果，来源不可用时返回 `UNKNOWN`。
 - **预处理：**Dataset 默认返回 RGB PIL image，正式训练必须通过可选 `transform` 明确 ToTensor、归一化和 resize。
 - **后续场景描述：**本任务先交付可信的四类像素分类与质量输入；`W3-S3-03` 再把结构化场景、置信度和质量属性生成可审计的场景描述，不在本任务创造天气标签。
@@ -579,7 +579,7 @@ docs/onnx-export-spec
 | `W2-S1-02` | 同学 1 | 对齐比赛评分契约与三模型验收 | 比赛方案、Contracts v1 | KRR 修复、场景描述方案、三模型门禁和待确认清单 | KRR>1 合法、零分母失败、契约/Schema/测试一致 | 契约门禁已完成；待 PR 合并 |
 | `W2-S2-01` | 同学 2 | 冻结防泄漏 canonical split 和本地 bootstrap | W1-S2-01 | `base_split_v1`、相对路径 manifest、dataset.yaml、SHA256 | 任意成员本地生成 train/val/test=540/104/106，group 无交叉 | 已完成 |
 | `W2-S2-02` | 同学 2 | 构建 canonical IR/SAR YOLO 训练视图 | W2-S2-01 | sensor-only YAML/TXT 生成工具与测试 | IR=380/77/83、SAR=160/27/23，重复运行一致 | 开放，优先实施 |
-| `W2-S3-01` | 同学 3 | 训练四类场景分类 baseline | W1-S3-01、W2-S2-01 | 模型、config、混淆矩阵、Macro-F1 | 独立 test split 评估，按 sensor×scene 报告 | 已重开 |
+| `W2-S3-01` | 同学 3 | 训练四类场景分类 baseline | W1-S3-01、W2-S2-01 | 模型、config、混淆矩阵、Macro-F1 | 独立 test split 评估，按 sensor×scene 报告 | 已重开；本地正式权重与 ONNX 已完成，等待 PR/Issue 状态同步 |
 | `W2-S4-01` | 同学 4 | 训练 `det_ir` baseline | W2-S2-01、#16 IR view | det_ir 权重、config、IR mAP 表 | IR test=83 指标、SHA256、PT/ONNX 和复现命令完整 | 本地已完成 |
 | `W2-S4-02` | 同学 4 | 训练 `det_sar` baseline | W2-S2-01、#16 SAR view | det_sar 权重、config、SAR mAP 表 | SAR test=23 指标、SHA256、PT/ONNX 和复现命令完整 | 本地已完成 |
 | `W2-S5-01` | 同学 5 | 无旧基础样本类别增量 baseline | W1-S5-01、W2-S1-02、基础检测器 | 输出头扩展、KD/LwF、训练入口、版本记录 | 不读取 base 图像/标签；输出 old mAP50 before/after、KRR、New-mAP50 | 已重开，正式指标待数据 |

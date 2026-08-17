@@ -85,14 +85,14 @@ Git pull 不会分发受限图片，也不会包含被忽略的 `artifacts/`。�
 | --- | --- | --- | --- |
 | `common/` | 公共 Contract、Protocol、异常和安全序列化 | **正式基础**：Contracts v1 已稳定并有契约、Schema、序列化测试 | 同学 1 |
 | `data_pipeline/` | 数据审计、固定划分、YOLO 导出、增强候选和 Dataset | **正式基础**：数据工程 v1、canonical split 和可移植 bootstrap 已完成 | 同学 2 |
-| `scene_understanding/` | 场景识别与传感器信息输出 | **候选模型 + reference**：已有像素 `scene_v1`、固定 test 指标和 adapter；尚未替换默认 reference Pipeline | 同学 3 |
+| `scene_understanding/` | 场景识别与传感器信息输出 | **本地正式模型 + reference**：`scene_v1` 已有冻结 test、PT/ONNX、SHA256 与 CPU ONNX Runtime 对齐；尚未替换默认 reference Pipeline | 同学 3 |
 | `decision/` | 图像质量评估和检测策略生成 | **reference**：统计质量与规则决策已接入；正式模型和消融待实现 | 同学 3 |
 | `detection/` | IR/SAR 检测、后处理、坐标恢复和 ONNX 交接 | **本地正式检测已交付**：`det_ir_v1`、`det_sar_v1` 已有冻结 test、PT/ONNX、SHA256 与 CPU ONNX Runtime 对齐；亮区检测器仍仅供 reference Pipeline 联调 | 同学 4 |
 | `incremental/` | 在线候选选择和离线增量训练/评估 | **实现骨架 + proxy**：Selector、无旧基础样本类别增量门禁、KD/LwF 和 Evaluator 已有；正式增量数据与基础检测器未到位 | 同学 5 |
 | `pipeline/` | 跨模块编排、路由、fallback、计时和最终 JSON | **正式基础 + reference 装配**：V1 编排已完成，等待真实模型替换默认组件 | 同学 1 |
 | `deployment/` | ONNX/OM、CANN/ACL、昇腾推理和性能评测 | **ONNX Runtime CPU 基础 + 硬件阻塞**：检查、对齐和 benchmark 工具已实现；无 OM、ACL 或 310B 实测 | 同学 6 |
 | `tools/` | 数据命令、训练环境门禁和 reference Pipeline/Demo CLI | **可用**：按工具用途由同学 1、2 分别维护 | 同学 1、2 |
-| `configs/` | 模型资源、后端和数据版本登记 | **部分正式**：`scene_v1` 与两份检测器资源已登记；Decision、正式 Pipeline 与 Ascend 部署资源待补齐 | 同学 1 与模型负责人 |
+| `configs/` | 模型资源、后端和数据版本登记 | **部分正式**：`scene_v1` 与两份检测器资源已登记并有本地可复核指标；Decision、正式 Pipeline 与 Ascend 部署资源待补齐 | 同学 1 与模型负责人 |
 | `schemas/` | Contracts v1 JSON Schema | **正式基础**：已定义并测试 | 同学 1 |
 | `tests/` | 契约、数据、模块和端到端回归测试 | **正式基础**：当前全量测试通过 | 全体，集成由同学 1 维护 |
 | `datasets_r1_base_train/` | 受限原始数据源 | **只读资产**：不提交、不修改 | 同学 2 管理使用规则 |
@@ -107,7 +107,7 @@ PR2 已完成参考运行时迁移：可处理单张真实图像并输出标准 
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 同学 1：系统架构与集成 | `common/`、`pipeline/` | CLI、数据读取层、同学 3–6 的实现 | `Preprocessor`、Scene/Quality/Decision、Router/Detector、Selector | `ImageInput`、`PipelineComponents` | `PipelineResult`、标准 JSON、fallback 与耗时 | **正式基础 + reference 装配** | `python -m pytest -q tests/test_contracts_v1.py tests/test_pipeline_v1.py` |
 | 同学 2：多模态数据工程 | `data_pipeline/`、数据类 `tools/` | 受限原始 IR/SAR、YOLO 标签、classes | 同学 3 场景、同学 4 检测、同学 5 增量 | 原始图像、标签、`classes.txt`、canonical split 配置 | `base_split_v1`、manifest、Dataset、`dataset.yaml` | **正式基础** | `python -m tools.bootstrap_local_data --source "D:\path\to\datasets_r1_base_train"` |
-| 同学 3：场景认知与决策 | `scene_understanding/`、`decision/` | 在线 Pipeline | `DetectorRouter`（仅通过 `detector_id` 请求） | `ImageInput`、`SceneResult`、`QualityResult` | `SceneResult`、`QualityResult`、`StrategyResult` | **scene 候选模型 + 决策 reference** | `python -m pytest -q tests/test_scene_model.py tests/test_interfaces.py` |
+| 同学 3：场景认知与决策 | `scene_understanding/`、`decision/` | 在线 Pipeline | `DetectorRouter`（仅通过 `detector_id` 请求） | `ImageInput`、`SceneResult`、`QualityResult` | `SceneResult`、`QualityResult`、`StrategyResult` | **scene 本地正式模型 + 决策 reference** | `python -m pytest -q tests/test_scene_experiment.py tests/test_scene_model.py tests/test_interfaces.py` |
 | 同学 4：目标检测 | `detection/` | `DetectorRouter`、在线 Pipeline | `IncrementalSelector`、同学 6 导出/部署 | `ImageInput`、`DetectionRequest` | `DetectionResult`、模型资源、ONNX | **IR/SAR 本地正式模型已交付；正式 Pipeline 注入待同学 1 完成** | `python -m pytest -q tests/test_detection_experiment.py tests/test_yolo_backend.py` |
 | 同学 5：增量学习 | `incremental/` | 在线 Pipeline；离线模型晋级流程 | 模型注册与同学 1 集成 | `ImageInput`、`DetectionResult`、基础/候选模型版本 | `IncrementalSelectionResult`、`IncrementalEvaluationResult` | **proxy 实现，正式数据阻塞** | `python -m pytest -q tests/test_incremental_training.py tests/test_incremental_evaluator.py` |
 | 同学 6：部署与性能 | `deployment/` | 已登记的场景、决策、检测和增量候选 ONNX/OM、测试输入 | 同学 1 集成与比赛报告 | 模型资源、输入输出规范、设备环境 | 模块 Contract、`DeploymentTimingResult`、`DeploymentBenchmarkResult` | **ONNX CPU 基础，无真实 Ascend 实测** | `python -m pytest -q tests/test_deployment_backend.py tests/test_deployment_benchmark.py` |
@@ -129,7 +129,7 @@ registry 资源 ID `det_ir_v1` 与稳定 Router ID `det_ir` 属于不同命名�
 
 按职责查看迁移细节：[公共 Contract 与序列化](common/README.md)、[数据读取与标签](data_pipeline/README.md)、[Pipeline identity、warnings 与 registry](pipeline/README.md)、[检测器构造与版本](detection/README.md)、[CLI 与事务流程](tools/README.md)。
 
-这些迁移说明不代表正式场景模型、学习式决策、增量学习、完整正式 Pipeline 或 Ascend 部署成果已交付。`det_ir_v1` 与 `det_sar_v1` 是已完成本地训练、固定 test 和 CPU ONNX Runtime 对齐的检测器；能力边界以各模块 README 和 [任务清单](docs/issue_backlog.md) 为准，实时执行状态以 [GitHub Issues](https://github.com/LH-star/XA-202601-agent-demo/issues) 为准。
+这些迁移说明不代表学习式决策、增量学习、完整正式 Pipeline 或 Ascend 部署成果已交付。`scene_v1`、`det_ir_v1` 与 `det_sar_v1` 是已完成本地训练、固定 test 和 CPU ONNX Runtime 对齐的模型；能力边界以各模块 README 和 [任务清单](docs/issue_backlog.md) 为准，实时执行状态以 [GitHub Issues](https://github.com/LH-star/XA-202601-agent-demo/issues) 为准。
 
 ## 代码写在哪里
 

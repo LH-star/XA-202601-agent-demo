@@ -9,9 +9,8 @@ models:
     dataset_version: base_split_v1
     reproduce_command: >-
       python -m scene_understanding.evaluate
-      --manifest docs/scene_manifest.csv
-      --model artifacts/models/scene/scene_v1
-    sha256: 714b067000094d5ede92c26d96a182d13885a387fcf75ef6504ee8270e9dc58a
+      --config scene_understanding/configs/scene_v1.yaml
+    sha256: 93e06415ddbb7f24b3d942135d66f01b2d0d6a3e0110f228bc1f95a9e961ba38
     input_size: [224, 224]
     config_path: scene_understanding/configs/scene_v1.yaml
     metrics_path: docs/metrics/scene_v1.json

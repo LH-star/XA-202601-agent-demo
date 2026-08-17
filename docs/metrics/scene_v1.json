@@ -1,70 +1,64 @@
 {
-  "accuracy": 0.7358490566037735,
-  "macro_f1": 0.7420079920079921,
+  "model_id": "scene_v1",
+  "model_version": "1.0.0",
+  "status": "formal_local_cpu_validated",
+  "split": "test",
+  "test_samples": 106,
+  "dataset_version": "base_split_v1",
+  "native_image_size": [640, 512],
+  "model_input_size": [224, 224],
+  "seed": 20260705,
+  "classes": ["air", "sea", "urban", "forest"],
+  "metrics": {
+    "accuracy": 0.7830188679245284,
+    "macro_f1": 0.7784725158562368
+  },
   "confusion_matrix": [
-    [
-      20,
-      9,
-      0,
-      0
-    ],
-    [
-      2,
-      23,
-      0,
-      0
-    ],
-    [
-      1,
-      0,
-      17,
-      7
-    ],
-    [
-      0,
-      9,
-      0,
-      18
-    ]
+    [14, 15, 0, 0],
+    [0, 24, 1, 0],
+    [0, 0, 21, 4],
+    [0, 0, 3, 24]
   ],
   "sensor_scene_metrics": {
-    "IR_air": {
-      "support": 29,
-      "accuracy": 0.6896551724137931
-    },
-    "IR_forest": {
-      "support": 18,
-      "accuracy": 0.5
-    },
-    "IR_sea": {
-      "support": 18,
-      "accuracy": 0.8888888888888888
-    },
-    "IR_urban": {
-      "support": 18,
-      "accuracy": 0.8333333333333334
-    },
-    "SAR_forest": {
-      "support": 9,
-      "accuracy": 1.0
-    },
-    "SAR_sea": {
-      "support": 7,
-      "accuracy": 1.0
-    },
-    "SAR_urban": {
-      "support": 7,
-      "accuracy": 0.2857142857142857
+    "IR_air": {"support": 29, "accuracy": 0.4827586206896552},
+    "IR_forest": {"support": 18, "accuracy": 0.8333333333333334},
+    "IR_sea": {"support": 18, "accuracy": 1.0},
+    "IR_urban": {"support": 18, "accuracy": 0.8888888888888888},
+    "SAR_forest": {"support": 9, "accuracy": 1.0},
+    "SAR_sea": {"support": 7, "accuracy": 0.8571428571428571},
+    "SAR_urban": {"support": 7, "accuracy": 0.7142857142857143}
+  },
+  "weight_sha256": "93e06415ddbb7f24b3d942135d66f01b2d0d6a3e0110f228bc1f95a9e961ba38",
+  "provenance": {
+    "config_sha256": "5356105c3e9befa78667fd5dd4e5d073deac24b9cfa4cc03cdadb48895f5f517",
+    "scene_manifest_sha256": "00f6863b7b135ed927c9fd4d049402b20988a216e43ee50070bf700a15832fdb",
+    "base_split_manifest_sha256": "39cd5bb6d352c187ab8c8b2b615e25a584496d71b032f6c2c0df96549ee2515b",
+    "environment": {
+      "python": "3.11.9",
+      "torch": "2.5.1+cpu",
+      "torchvision": "0.20.1+cpu"
     }
   },
-  "model_version": "scene_v1",
-  "data_version": "base_split_v1",
-  "sha256": "714b067000094d5ede92c26d96a182d13885a387fcf75ef6504ee8270e9dc58a",
-  "test_samples": 106,
-  "classes": [
-    "air",
-    "sea",
-    "urban",
-    "forest"
+  "onnx_cpu_alignment": {
+    "status": "pass",
+    "opset": 17,
+    "onnx_sha256": "77086ce3ee23b954dc37bb91484475be322d26b7d8c7b9705e6383d9fcf015a0",
+    "reference_backend": "pytorch",
+    "onnxruntime": "1.19.2",
+    "atol": 1e-05,
+    "rtol": 0.001,
+    "max_abs_error": 9.5367431640625e-07,
+    "max_rel_error": 1.761441552616816e-07,
+    "benchmark": {"warmup": 10, "repeat": 100, "avg_ms": 6.954, "p95_ms": 7.569, "fps": 143.81}
+  },
+  "reproduce_commands": [
+    "python -m scene_understanding.train --config scene_understanding/configs/scene_v1.yaml",
+    "python -m scene_understanding.evaluate --config scene_understanding/configs/scene_v1.yaml",
+    "python -m scene_understanding.export_onnx --config scene_understanding/configs/scene_v1.yaml"
+  ],
+  "limitations": [
+    "CPU ONNX Runtime alignment and benchmark are not an Ascend 310B measurement.",
+    "The default Pipeline still uses the reference scene analyzer until the formal factory injection task is completed.",
+    "Weights, ONNX files, and reference tensors remain local artifacts and are not tracked by Git."
   ]
 }

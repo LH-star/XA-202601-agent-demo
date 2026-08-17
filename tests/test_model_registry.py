@@ -358,3 +358,26 @@ def test_production_registry_tracks_formal_detector_resources():
         assert report["split"] == "test"
         assert report["weight_sha256"] == resource.sha256
         assert math.isfinite(report["metrics"]["map50"])
+
+
+def test_production_registry_tracks_the_formal_scene_resource():
+    registry = load_model_registry(ROOT / "configs" / "model_registry.yaml")
+    resource = registry.get("scene_v1")
+
+    assert resource.owner == "student_3"
+    assert resource.module == "scene"
+    assert resource.backend == "pytorch"
+    assert resource.artifact_path == Path("artifacts/models/scene/scene_v1/model.pth")
+    assert resource.input_size == (224, 224)
+    assert resource.dataset_version == "base_split_v1"
+    assert resource.config_path == Path("scene_understanding/configs/scene_v1.yaml")
+    assert resource.metrics_path == Path("docs/metrics/scene_v1.json")
+    assert resource.sha256 is not None
+
+    report = json.loads((ROOT / resource.metrics_path).read_text(encoding="utf-8"))
+    assert report["model_id"] == "scene_v1"
+    assert report["split"] == "test"
+    assert report["weight_sha256"] == resource.sha256
+    assert math.isfinite(report["metrics"]["accuracy"])
+    assert math.isfinite(report["metrics"]["macro_f1"])
+    assert report["onnx_cpu_alignment"]["reference_backend"] == "pytorch"

@@ -449,7 +449,7 @@ strategy = decision_engine.plan(scene, quality)
 
 ### 当前状态与正式替换
 
-`BaselineSceneAnalyzer`、`BasicQualityEstimator` 和 `RuleBasedPlanner` 是 reference：分别依赖元数据/文件名、图像统计和规则，不代表正式四类分类精度或学习式决策。正式实现完成固定 test 评估、资源登记和集成测试后替换 factory 装配中的对应组件。
+`BaselineSceneAnalyzer`、`BasicQualityEstimator` 和 `RuleBasedPlanner` 是 reference：分别依赖元数据/文件名、图像统计和规则，不代表正式四类分类精度或学习式决策。`scene_v1` 已完成固定 test、资源登记和 CPU ONNX Runtime 对齐，但尚未替换 factory 默认装配；学习式决策仍未实现。正式组件通过 `PipelineComponents` 注入并经过实图端到端回归后，才替换对应 reference。
 
 晴天、雾天、雨天、遮挡和干扰没有真实监督依据，不得写成 scene 标签或模型已完成能力。
 
