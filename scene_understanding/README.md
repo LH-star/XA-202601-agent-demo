@@ -24,7 +24,9 @@
 
 按 `sensor×scene` 的 test 准确率、混淆矩阵、环境版本、manifest/config 哈希和 ONNX CPU 对齐记录在 [scene_v1.json](../docs/metrics/scene_v1.json)。其中 CPU ONNX Runtime benchmark 仅是开发验证，**不是**昇腾 310B 的延迟或 FPS。
 
-尚未完成：学习式 `decision_v1`、默认 Pipeline 的正式 Scene 注入、ONNX→OM、ACL 和 310B 实测。默认 Pipeline 当前仍使用 reference 场景分析器，不能因为本机权重已生成而误认为端到端正式链路已经完成。
+已完成：`pipeline.formal` 在校验 registry SHA256 后会实际注入 `scene_v1`；`--runtime pytorch`、`hybrid_onnx` 和 `onnx` 三条正式本地链路均可调用该像素模型。默认的无权重 reference Pipeline 仍使用 `BaselineSceneAnalyzer`，不能因为本机权重已生成而误认为该 Demo 路径已经替换。
+
+尚未完成：面向 val 的场景模型候选改进、ONNX→OM、ACL 和 310B 实测。`decision_v1` 已存在并可由 formal Pipeline 调用，但它在冻结 test 的策略消融中未优于规则策略，当前保持规则策略为性能基准，不能宣称学习式决策已经晋级。
 
 ## 安装与正式命令
 

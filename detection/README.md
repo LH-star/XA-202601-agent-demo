@@ -28,14 +28,15 @@ python -m pip install -r detection/requirements.txt
 
 ## 当前状态
 
-`formal_local_cpu_validated`：这替代了此前的 `partial` 状态。参考检测器、YOLO adapter、后处理和 V1 Router 接口已完成；`det_ir_v1`、`det_sar_v1` 已完成独立训练、冻结 test、PT/ONNX 交付和 CPU ONNX Runtime 对齐。它们尚未装配为三模型正式 Pipeline，也没有 310B OM/ACL/FPS 结论。
+`formal_local_cpu_validated`：参考检测器、YOLO adapter、后处理和 V1 Router 接口已完成；`det_ir_v1`、`det_sar_v1` 已完成独立训练、冻结 test、PT/ONNX 交付和 CPU ONNX Runtime 对齐。`OnnxYoloDetector` 已在正式 Pipeline 中完成原始输出解码、host NMS 和原图坐标恢复；PyTorch 与 ONNX 的最终 `DetectionResult` 已在固定 IR/SAR 帧上对齐。没有 310B OM/ACL/FPS 结论。
 
 ### 当前代码与实际作用
 
 - `baseline.py`：按图像亮度阈值寻找高亮区域，最多生成一个测试框，只用于链路烟雾测试。
 - `postprocess.py`：按阈值过滤 v1 `DetectionResult`，不改变原图坐标。
-- `yolo_backend.py`：可加载 Ultralytics YOLO 权重，消费 v1 `DetectionRequest` 并转换 boxes、scores、labels。
-- 当前三个文件均使用稳定 `common.contracts` 公共入口；`YoloDetector.detect()` 不接收完整 `StrategyResult`。
+- `yolo_backend.py`：可加载 Ultralytics YOLO 权重，固定 `rect=False` 的 640x640 letterbox，消费 v1 `DetectionRequest` 并转换 boxes、scores、labels。
+- `onnx_backend.py`：执行固定 `[1, 8, 8400]` YOLOv8 ONNX 输出的解码、按类 host NMS 和 `xyxy_pixels` 原图坐标恢复。
+- 上述正式 adapter 均使用稳定 `common.contracts` 公共入口；`Detector.detect()` 不接收完整 `StrategyResult`。
 
 当前检测结果只使用固定 `base_split_v1` 的 sensor-only test：
 

@@ -398,6 +398,18 @@ def test_production_registry_tracks_the_formal_scene_resource():
             "artifacts/models/decision/decision_v1/decision_v1.onnx",
             "decision_v1",
         ),
+        (
+            "det_ir_v1_onnx",
+            "detection",
+            "artifacts/models/detection/det_ir_v1/model.onnx",
+            "det_ir_v1",
+        ),
+        (
+            "det_sar_v1_onnx",
+            "detection",
+            "artifacts/models/detection/det_sar_v1/model.onnx",
+            "det_sar_v1",
+        ),
     ],
 )
 def test_production_registry_tracks_hybrid_onnx_resources(

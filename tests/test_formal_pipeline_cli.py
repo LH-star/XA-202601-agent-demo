@@ -78,3 +78,28 @@ def test_formal_pipeline_cli_passes_an_explicit_hybrid_onnx_runtime(
     assert builder_calls == [
         {"registry_path": None, "device": "cpu", "runtime": "hybrid_onnx"}
     ]
+
+
+def test_formal_pipeline_cli_passes_an_explicit_full_onnx_runtime(
+    tmp_path: Path,
+    capsys,
+) -> None:
+    from pipeline.controller import build_v1_demo_pipeline
+    from tools.run_formal_pipeline import main
+
+    image_path = tmp_path / "sar_r1_base_sea_000001.png"
+    Image.fromarray(np.zeros((512, 640), dtype=np.uint8)).save(image_path)
+    builder_calls: list[dict[str, object]] = []
+
+    def pipeline_builder(**kwargs):
+        builder_calls.append(kwargs)
+        return build_v1_demo_pipeline(class_count=4)
+
+    code = main(
+        ["--image", str(image_path), "--sensor", "SAR", "--runtime", "onnx"],
+        pipeline_builder=pipeline_builder,
+    )
+
+    assert code == 0
+    assert json.loads(capsys.readouterr().out)["timing"]["backend"] == "cpu"
+    assert builder_calls == [{"registry_path": None, "device": "cpu", "runtime": "onnx"}]

@@ -83,3 +83,31 @@ models:
     input_size: [640, 640]
     config_path: detection/configs/det_sar_v1.yaml
     metrics_path: docs/metrics/det_sar_v1.json
+
+  - model_id: det_ir_v1_onnx
+    version: "1.0.0"
+    owner: student_6
+    module: detection
+    backend: onnxruntime_cpu
+    artifact_path: artifacts/models/detection/det_ir_v1/model.onnx
+    dataset_version: base_split_v1
+    reproduce_command: >-
+      python -m detection.export_onnx --config detection/configs/det_ir_v1.yaml
+    sha256: 450dcb24c47f7006bf7157efd178d14849be1505213950f3fb30aef22e45fd8f
+    input_size: [640, 640]
+    config_path: detection/configs/det_ir_v1.yaml
+    metrics_path: docs/metrics/det_ir_v1.json
+
+  - model_id: det_sar_v1_onnx
+    version: "1.0.0"
+    owner: student_6
+    module: detection
+    backend: onnxruntime_cpu
+    artifact_path: artifacts/models/detection/det_sar_v1/model.onnx
+    dataset_version: base_split_v1
+    reproduce_command: >-
+      python -m detection.export_onnx --config detection/configs/det_sar_v1.yaml
+    sha256: 82654a356c650d0de06261be95386ca0e26b8bb45ac08d20ddfd75c4db443a38
+    input_size: [640, 640]
+    config_path: detection/configs/det_sar_v1.yaml
+    metrics_path: docs/metrics/det_sar_v1.json

@@ -32,6 +32,12 @@ _HYBRID_ONNX_RESOURCES = {
     "det_ir_v1": "detection",
     "det_sar_v1": "detection",
 }
+_ONNX_RESOURCES = {
+    "scene_v1_onnx": "scene",
+    "decision_v1_onnx": "decision",
+    "det_ir_v1_onnx": "detection",
+    "det_sar_v1_onnx": "detection",
+}
 
 
 def _sha256(path: Path) -> str:
@@ -111,6 +117,7 @@ def build_formal_pipeline(
     scene_onnx_analyzer_factory: Callable[..., SceneAnalyzer] | None = None,
     decision_onnx_engine_factory: Callable[..., DecisionEngine] | None = None,
     detector_factory: Callable[..., Detector] | None = None,
+    onnx_detector_factory: Callable[..., Detector] | None = None,
 ) -> V1Pipeline:
     """Build the local formal path only after all registered artifacts verify.
 
@@ -121,14 +128,18 @@ def build_formal_pipeline(
         raise ConfigError("device must be a non-empty string")
     if isinstance(class_count, bool) or not isinstance(class_count, int) or class_count <= 0:
         raise ConfigError("class_count must be a positive integer")
-    if runtime not in {"pytorch", "hybrid_onnx"}:
-        raise ConfigError("runtime must be pytorch or hybrid_onnx")
+    if runtime not in {"pytorch", "hybrid_onnx", "onnx"}:
+        raise ConfigError("runtime must be pytorch, hybrid_onnx, or onnx")
 
     registry = load_model_registry(
         REPOSITORY_ROOT / "configs" / "model_registry.yaml" if registry_path is None else registry_path
     )
     root = Path(artifact_root).resolve()
-    required_resources = _FORMAL_RESOURCES if runtime == "pytorch" else _HYBRID_ONNX_RESOURCES
+    required_resources = {
+        "pytorch": _FORMAL_RESOURCES,
+        "hybrid_onnx": _HYBRID_ONNX_RESOURCES,
+        "onnx": _ONNX_RESOURCES,
+    }[runtime]
     resources = {
         model_id: _verified_artifact(registry, model_id, module, root)
         for model_id, module in required_resources.items()
@@ -139,8 +150,8 @@ def build_formal_pipeline(
     decision_resource, decision_weight = resources[
         "decision_v1" if runtime == "pytorch" else "decision_v1_onnx"
     ]
-    ir_resource, ir_weight = resources["det_ir_v1"]
-    sar_resource, sar_weight = resources["det_sar_v1"]
+    ir_resource, ir_weight = resources["det_ir_v1" if runtime != "onnx" else "det_ir_v1_onnx"]
+    sar_resource, sar_weight = resources["det_sar_v1" if runtime != "onnx" else "det_sar_v1_onnx"]
 
     if runtime == "pytorch":
         if scene_analyzer_factory is None:
@@ -160,10 +171,14 @@ def build_formal_pipeline(
             from decision.onnx_adapter import OnnxDecisionEngine
 
             decision_onnx_engine_factory = OnnxDecisionEngine
-    if detector_factory is None:
+    if runtime != "onnx" and detector_factory is None:
         from detection.yolo_backend import YoloDetector
 
         detector_factory = YoloDetector
+    if runtime == "onnx" and onnx_detector_factory is None:
+        from detection.onnx_backend import OnnxYoloDetector
+
+        onnx_detector_factory = OnnxYoloDetector
 
     if runtime == "pytorch":
         assert scene_analyzer_factory is not None
@@ -189,23 +204,44 @@ def build_formal_pipeline(
             decision_weight,
             model_version=_model_identity(decision_resource, logical_model_id="decision_v1"),
         )
-    detectors = {
-        "baseline": BaselineDetector(class_count, detector_id="baseline"),
-        "det_ir": detector_factory(
-            ir_weight,
-            detector_id="det_ir",
-            model_version=_model_identity(ir_resource),
-            device=device,
-            model_input_size=_detector_input_size(ir_resource),
-        ),
-        "det_sar": detector_factory(
-            sar_weight,
-            detector_id="det_sar",
-            model_version=_model_identity(sar_resource),
-            device=device,
-            model_input_size=_detector_input_size(sar_resource),
-        ),
-    }
+    if runtime == "onnx":
+        assert onnx_detector_factory is not None
+        detectors = {
+            "baseline": BaselineDetector(class_count, detector_id="baseline"),
+            "det_ir": onnx_detector_factory(
+                ir_weight,
+                detector_id="det_ir",
+                model_version=_model_identity(ir_resource, logical_model_id="det_ir_v1"),
+                model_input_size=_detector_input_size(ir_resource),
+                class_count=class_count,
+            ),
+            "det_sar": onnx_detector_factory(
+                sar_weight,
+                detector_id="det_sar",
+                model_version=_model_identity(sar_resource, logical_model_id="det_sar_v1"),
+                model_input_size=_detector_input_size(sar_resource),
+                class_count=class_count,
+            ),
+        }
+    else:
+        assert detector_factory is not None
+        detectors = {
+            "baseline": BaselineDetector(class_count, detector_id="baseline"),
+            "det_ir": detector_factory(
+                ir_weight,
+                detector_id="det_ir",
+                model_version=_model_identity(ir_resource),
+                device=device,
+                model_input_size=_detector_input_size(ir_resource),
+            ),
+            "det_sar": detector_factory(
+                sar_weight,
+                detector_id="det_sar",
+                model_version=_model_identity(sar_resource),
+                device=device,
+                model_input_size=_detector_input_size(sar_resource),
+            ),
+        }
     return build_pipeline(
         PipelineComponents(
             preprocessor=IdentityPreprocessor(),
@@ -215,6 +251,10 @@ def build_formal_pipeline(
             detectors=detectors,
             incremental_selector=IncrementalBuffer(),
             default_detector_id="baseline",
-            backend="cpu_pytorch" if runtime == "pytorch" else "cpu_hybrid_onnx_pytorch",
+            backend={
+                "pytorch": "cpu_pytorch",
+                "hybrid_onnx": "cpu_hybrid_onnx_pytorch",
+                "onnx": "cpu_onnxruntime",
+            }[runtime],
         )
     )

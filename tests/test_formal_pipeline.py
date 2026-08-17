@@ -33,6 +33,7 @@ def _write_formal_registry(
     tmp_path: Path,
     *,
     include_onnx_scene_and_decision: bool = False,
+    include_onnx_detectors: bool = False,
 ) -> tuple[Path, Path]:
     artifact_root = tmp_path / "artifacts_root"
     models: list[dict[str, object]] = []
@@ -81,6 +82,28 @@ def _write_formal_registry(
                     "reproduce_command": "python -m module.export_onnx",
                     "sha256": _sha256(path),
                     "input_size": [224, 224] if module == "scene" else None,
+                }
+            )
+    if include_onnx_detectors:
+        for model_id, relative_path in (
+            ("det_ir_v1_onnx", "artifacts/models/detection/det_ir_v1/model.onnx"),
+            ("det_sar_v1_onnx", "artifacts/models/detection/det_sar_v1/model.onnx"),
+        ):
+            path = artifact_root / relative_path
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(model_id.encode("ascii"))
+            models.append(
+                {
+                    "model_id": model_id,
+                    "version": "1.0.0",
+                    "owner": "student_6",
+                    "module": "detection",
+                    "backend": "onnxruntime_cpu",
+                    "artifact_path": relative_path,
+                    "dataset_version": "base_split_v1",
+                    "reproduce_command": "python -m detection.export_onnx",
+                    "sha256": _sha256(path),
+                    "input_size": [640, 640],
                 }
             )
     registry_path = tmp_path / "model_registry.yaml"
@@ -273,3 +296,46 @@ def test_formal_pipeline_can_run_an_explicit_onnx_pytorch_hybrid(tmp_path: Path)
     assert result.strategy.strategy_version == "decision_v1@1.0.0"
     assert seen["scene_onnx"][1] == "scene_v1@1.0.0"
     assert seen["decision_onnx"][1] == "decision_v1@1.0.0"
+
+
+def test_formal_pipeline_can_run_all_formal_models_on_onnx_runtime(tmp_path: Path) -> None:
+    from pipeline.formal import build_formal_pipeline
+
+    registry_path, artifact_root = _write_formal_registry(
+        tmp_path,
+        include_onnx_scene_and_decision=True,
+        include_onnx_detectors=True,
+    )
+    seen: dict[str, object] = {}
+
+    def scene_onnx_factory(weights: Path, *, model_version: str) -> _SceneDouble:
+        return _SceneDouble(model_version)
+
+    def decision_onnx_factory(weights: Path, *, model_version: str) -> _DecisionDouble:
+        return _DecisionDouble(model_version)
+
+    def detector_onnx_factory(
+        weights: Path,
+        *,
+        detector_id: str,
+        model_version: str,
+        model_input_size: int,
+        class_count: int,
+    ) -> _DetectorDouble:
+        seen[detector_id] = (weights, model_version, model_input_size, class_count)
+        return _DetectorDouble(detector_id, model_version)
+
+    pipeline = build_formal_pipeline(
+        registry_path=registry_path,
+        artifact_root=artifact_root,
+        runtime="onnx",
+        scene_onnx_analyzer_factory=scene_onnx_factory,
+        decision_onnx_engine_factory=decision_onnx_factory,
+        onnx_detector_factory=detector_onnx_factory,
+    )
+    result = pipeline.run(_item(), trace_id="onnx-trace")
+
+    assert result.timing.backend == "cpu_onnxruntime"
+    assert result.detections.model_version == "det_ir_v1@1.0.0"
+    assert seen["det_ir"][1:] == ("det_ir_v1@1.0.0", 640, 4)
+    assert seen["det_sar"][1:] == ("det_sar_v1@1.0.0", 640, 4)

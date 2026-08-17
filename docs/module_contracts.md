@@ -8,7 +8,7 @@ Contracts v1 的实施分三步：
 
 1. PR1 新增 `common/contracts_v1.py`、`common/interfaces.py`、序列化规则、11 个 JSON Schema 和契约测试。
 2. PR2 已将 Pipeline、baseline、YOLO adapter、候选选择和 Demo 迁移到 v1；`common/contracts.py` 已删除 legacy dataclass 并稳定重新导出 Contracts v1。
-3. PR3 规划包括正式模型注册、CPU/设备 backend、CI 和自动门禁。当前模型注册和 Scene/Decision 的 CPU ONNX hybrid backend 已实现；Detector ONNX backend、Ascend backend 与 GitHub Actions 尚未实现，不得把规划写成完成状态。
+3. PR3 规划包括正式模型注册、CPU/设备 backend、CI 和自动门禁。当前模型注册和 Scene/Decision/Detector 的 CPU ONNX backend 已实现；Ascend backend 与 GitHub Actions 尚未实现，不得把规划写成完成状态。
 
 业务代码在 PR2 之后只能使用：
 
@@ -449,7 +449,7 @@ strategy = decision_engine.plan(scene, quality)
 
 ### 当前状态与正式替换
 
-`BaselineSceneAnalyzer`、`BasicQualityEstimator` 和 `RuleBasedPlanner` 是 reference：分别依赖元数据/文件名、图像统计和规则，不代表正式四类分类精度或学习式决策。`scene_v1` 已完成固定 test、资源登记和 CPU ONNX Runtime 对齐；`decision_v1` 已完成 train/val 的已知 IR/SAR 模态路由、资源登记和 CPU ONNX Runtime 对齐。二者除 PyTorch formal 入口外，也可由 `pipeline.formal.build_formal_pipeline(runtime="hybrid_onnx")` 通过 typed CPU ONNX adapter 实际调用；IR/SAR Detector 在该模式仍为 PyTorch。`strategy_ablation_v1` 已在同一 test 与同一检测权重下完成，`decision_v1` 低于 `rule_decision_v1`，所以不晋级且不在 test 上调参。无权重 Demo 的默认装配仍保留 reference。正式终态还需 train/val 收益监督的策略 v2、正式增量 Selector、Detector ONNX backend 和 Ascend backend。
+`BaselineSceneAnalyzer`、`BasicQualityEstimator` 和 `RuleBasedPlanner` 是 reference：分别依赖元数据/文件名、图像统计和规则，不代表正式四类分类精度或学习式决策。`scene_v1` 已完成固定 test、资源登记和 CPU ONNX Runtime 对齐；`decision_v1` 已完成 train/val 的已知 IR/SAR 模态路由、资源登记和 CPU ONNX Runtime 对齐。`pipeline.formal.build_formal_pipeline(runtime="onnx")` 已通过 typed CPU ONNX adapter 实际调用 Scene、Decision 与 IR/SAR Detector；`hybrid_onnx` 保留为兼容路径。`strategy_ablation_v1` 已在同一 test 与同一检测权重下完成，`decision_v1` 低于 `rule_decision_v1`，所以不晋级且不在 test 上调参。无权重 Demo 的默认装配仍保留 reference。正式终态还需 train/val 收益监督的策略 v2、正式增量 Selector 和 Ascend backend。
 
 晴天、雾天、雨天、遮挡和干扰没有真实监督依据，不得写成 scene 标签或模型已完成能力。
 
@@ -703,7 +703,7 @@ assert isinstance(result, DetectionResult)
 
 ### 当前状态与正式替换
 
-当前已有 ONNX 检查、CPU benchmark、通用 Runtime 和 Scene/Decision typed adapter；`hybrid_onnx` formal Pipeline 已把这两个 ONNX 模型接入，同时明确 IR/SAR Detector 仍为 PyTorch。没有真实 Ascend 实测；任何 FPS 或延迟必须标注 backend、设备、warmup 和 measured runs。Detector ONNX 后处理、OM/ACL 和 310B 结果仍待交付，最终必须覆盖所有正式模型，并通过对应 SceneAnalyzer、DecisionEngine 或 Detector adapter 接入。
+当前已有 ONNX 检查、CPU benchmark、通用 Runtime 和 Scene/Decision/Detector typed adapter；`onnx` formal Pipeline 已把三类 ONNX 模型接入，Detector 使用 host NMS 并恢复原图坐标。没有真实 Ascend 实测；任何 FPS 或延迟必须标注 backend、设备、warmup 和 measured runs。OM/ACL 和 310B 结果仍待交付，最终必须覆盖所有正式模型，并通过对应 SceneAnalyzer、DecisionEngine 或 Detector adapter 接入。
 
 ### 验收命令
 
