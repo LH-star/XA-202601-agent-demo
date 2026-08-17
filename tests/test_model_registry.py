@@ -1,5 +1,7 @@
 from pathlib import Path
 from typing import Any
+import json
+import math
 
 import pytest
 import yaml
@@ -328,3 +330,31 @@ def test_model_registry_rejects_invalid_input_size(tmp_path: Path):
 
     with pytest.raises(ConfigError, match="input_size"):
         load_model_registry(path)
+
+
+def test_production_registry_tracks_formal_detector_resources():
+    registry = load_model_registry(ROOT / "configs" / "model_registry.yaml")
+
+    for model_id, detector_id in (("det_ir_v1", "det_ir"), ("det_sar_v1", "det_sar")):
+        resource = registry.get(model_id)
+
+        assert resource.owner == "student_4"
+        assert resource.module == "detection"
+        assert resource.backend == "pytorch"
+        assert resource.artifact_path == Path(
+            f"artifacts/models/detection/{model_id}/model.pt"
+        )
+        assert resource.input_size == (640, 640)
+        assert resource.dataset_version == "base_split_v1"
+        assert resource.config_path == Path(f"detection/configs/{model_id}.yaml")
+        assert resource.metrics_path == Path(f"docs/metrics/{model_id}.json")
+        assert resource.sha256 is not None
+        assert detector_id in resource.reproduce_command
+
+        metrics_path = ROOT / resource.metrics_path
+        report = json.loads(metrics_path.read_text(encoding="utf-8"))
+        assert report["model_id"] == model_id
+        assert report["detector_id"] == detector_id
+        assert report["split"] == "test"
+        assert report["weight_sha256"] == resource.sha256
+        assert math.isfinite(report["metrics"]["map50"])

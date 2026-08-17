@@ -15,3 +15,31 @@ models:
     input_size: [224, 224]
     config_path: scene_understanding/configs/scene_v1.yaml
     metrics_path: docs/metrics/scene_v1.json
+
+  - model_id: det_ir_v1
+    version: "1.0.0"
+    owner: student_4
+    module: detection
+    backend: pytorch
+    artifact_path: artifacts/models/detection/det_ir_v1/model.pt
+    dataset_version: base_split_v1
+    reproduce_command: >-
+      python -m detection.evaluate --config detection/configs/det_ir_v1.yaml
+    sha256: 5d2ac8e5876c127eb1d3d4e87ed6360d9ea5ba4e254cf7839f8d0f352c7eb8e1
+    input_size: [640, 640]
+    config_path: detection/configs/det_ir_v1.yaml
+    metrics_path: docs/metrics/det_ir_v1.json
+
+  - model_id: det_sar_v1
+    version: "1.0.0"
+    owner: student_4
+    module: detection
+    backend: pytorch
+    artifact_path: artifacts/models/detection/det_sar_v1/model.pt
+    dataset_version: base_split_v1
+    reproduce_command: >-
+      python -m detection.evaluate --config detection/configs/det_sar_v1.yaml
+    sha256: cb000c7757f49175890fe263b8f0628fca3c324306ad9c205eac366309eeb568
+    input_size: [640, 640]
+    config_path: detection/configs/det_sar_v1.yaml
+    metrics_path: docs/metrics/det_sar_v1.json

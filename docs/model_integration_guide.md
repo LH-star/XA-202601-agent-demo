@@ -152,7 +152,7 @@ postprocess:
 
 ### 检测模型的正式交付包
 
-`detection.export_onnx` 在模型所属的 `artifacts/models/detection/<model_id>/` 下生成 `model.onnx`、`model_spec.yaml`、`reference_input.npy` 和 `reference_output.npy`。`model_spec.yaml` 从实际 ONNX Runtime session 读取单一输入/输出的名称、固定 shape 和 dtype，包含 ONNX SHA256、`base_split_v1`、训练配置路径、预处理/后处理语义和可复现导出命令。两个参考数组来自同一份冻结 test 图像：第一个是 letterbox、RGB、`/255`、NCHW 后的模型输入，第二个是该输入的 ONNX Runtime 输出。
+`detection.export_onnx` 在模型所属的 `artifacts/models/detection/<model_id>/` 下生成 `model.onnx`、`model_spec.yaml`、`reference_input.npy` 和 `reference_output.npy`。`model_spec.yaml` 从实际 ONNX Runtime session 读取单一输入/输出的名称、固定 shape 和 dtype，包含 ONNX SHA256、PyTorch 权重 SHA256、`base_split_v1`、训练配置路径、配置/manifest 哈希、环境版本、预处理/后处理语义和可复现导出命令。两个参考数组来自同一份冻结 test 图像：第一个是 letterbox、RGB、`/255`、NCHW 后的模型输入，第二个是同一输入经 PyTorch 模型得到的输出；导出阶段会先在固定容差内比较 PyTorch 与 ONNX Runtime，随后部署检查器再以该 PyTorch 输出验证 ONNX Runtime。
 
 同学 6 使用 `python -m deployment.check_onnx --artifact-kind formal` 验收该包；检查器必须通过 SHA256、opset、输入输出规格和固定参考输出比较，才可以进入 ATC/ACL 阶段。权重、ONNX、参考数组及检查报告均为本地 artifacts，Git 中只保留配置和代码，绝不以 smoke 权重或虚构检查报告代替正式交付。
 

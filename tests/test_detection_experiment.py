@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import csv
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -10,11 +12,14 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+import torch
 import yaml
 from PIL import Image
 
 from detection.experiment import (
     DetectionExperimentError,
+    _validate_frozen_sensor_view,
+    _runtime_environment,
     collect_detection_metrics,
     evaluate_detector,
     export_detector_onnx,
@@ -24,6 +29,63 @@ from detection.experiment import (
 
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def test_runtime_environment_uses_plain_json_yaml_strings() -> None:
+    environment = _runtime_environment()
+
+    assert all(type(value) is str and value for value in environment.values())
+
+
+def write_frozen_sensor_view(tmp_path: Path) -> tuple[Path, Path, dict[int, str], Path]:
+    root = tmp_path / "yolo_dataset"
+    view = root / "views" / "ir"
+    names = {0: "soldier", 1: "small_aircraft"}
+    records: list[dict[str, str]] = []
+    for split, filename in (("train", "ir_train.png"), ("val", "ir_val.png"), ("test", "ir_test.png")):
+        image = root / "images" / split / filename
+        label = root / "labels" / split / f"{Path(filename).stem}.txt"
+        image.parent.mkdir(parents=True, exist_ok=True)
+        label.parent.mkdir(parents=True, exist_ok=True)
+        Image.fromarray(np.full((512, 640, 3), 80, dtype=np.uint8), mode="RGB").save(image)
+        label.write_text("0 0.5 0.5 0.2 0.2\n", encoding="utf-8")
+        records.append(
+            {
+                "filename": filename,
+                "split": split,
+                "group": "0",
+                "sensor_type": "IR",
+                "scene_label": "air",
+                "image_sha256": _sha256(image),
+                "label_sha256": _sha256(label),
+            }
+        )
+
+    manifest = tmp_path / "base_split_manifest.csv"
+    with manifest.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(records[0]))
+        writer.writeheader()
+        writer.writerows(records)
+
+    view.mkdir(parents=True)
+    for record in records:
+        (view / f"{record['split']}.txt").write_text(
+            f"./../../images/{record['split']}/{record['filename']}\n",
+            encoding="utf-8",
+        )
+    dataset = view / "dataset.yaml"
+    dataset.write_text(
+        yaml.safe_dump(
+            {"train": "train.txt", "val": "val.txt", "test": "test.txt", "names": names},
+            sort_keys=False,
+        ),
+        encoding="utf-8",
+    )
+    return dataset, manifest, names, root
 
 
 def write_sensor_view(tmp_path: Path, sensor: str, counts: dict[str, int]) -> Path:
@@ -102,6 +164,47 @@ def test_config_rejects_noncanonical_formal_detector_data(
         load_experiment_config(invalid)
 
 
+@pytest.mark.parametrize(
+    ("original", "replacement", "message"),
+    [
+        ("native_image_size: [640, 512]", "native_image_size: [641, 512]", "native_image_size"),
+        ("model_input_size: 640", "model_input_size: 512", "model_input_size"),
+        (
+            "data_path: artifacts/yolo_dataset/views/ir/dataset.yaml",
+            "data_path: artifacts/other/dataset.yaml",
+            "data_path",
+        ),
+    ],
+)
+def test_config_rejects_unfrozen_formal_geometry_or_data_path(
+    tmp_path: Path, original: str, replacement: str, message: str
+) -> None:
+    source = (ROOT / "detection" / "configs" / "det_ir_v1.yaml").read_text(encoding="utf-8")
+    invalid = tmp_path / "invalid.yaml"
+    invalid.write_text(source.replace(original, replacement), encoding="utf-8")
+
+    with pytest.raises(DetectionExperimentError, match=message):
+        load_experiment_config(invalid)
+
+
+def test_frozen_sensor_view_rejects_same_count_wrong_test_member(tmp_path: Path) -> None:
+    dataset, manifest, names, _root = write_frozen_sensor_view(tmp_path)
+    (dataset.parent / "test.txt").write_text(
+        "./../../images/test/not_in_manifest.png\n", encoding="utf-8"
+    )
+
+    with pytest.raises(DetectionExperimentError, match="test list does not match frozen manifest"):
+        _validate_frozen_sensor_view(dataset, "IR", manifest, names)
+
+
+def test_frozen_sensor_view_rejects_rewritten_image_bytes(tmp_path: Path) -> None:
+    dataset, manifest, names, root = write_frozen_sensor_view(tmp_path)
+    (root / "images" / "test" / "ir_test.png").write_bytes(b"tampered")
+
+    with pytest.raises(DetectionExperimentError, match="image hash mismatch"):
+        _validate_frozen_sensor_view(dataset, "IR", manifest, names)
+
+
 def test_collect_detection_metrics_serializes_mandatory_map50() -> None:
     metrics = SimpleNamespace(
         box=SimpleNamespace(mp=0.8, mr=0.7, map50=0.6, map=0.4),
@@ -132,7 +235,7 @@ def test_train_detector_copies_best_weight_and_writes_metrics(tmp_path: Path) ->
 
     class FakeYolo:
         def __init__(self, _model: str) -> None:
-            pass
+            self.model = torch.nn.Identity()
 
         def train(self, **kwargs: object) -> SimpleNamespace:
             assert kwargs["imgsz"] == 640
@@ -156,6 +259,17 @@ def test_train_detector_copies_best_weight_and_writes_metrics(tmp_path: Path) ->
     report = json.loads(result.metrics_path.read_text(encoding="utf-8"))
     assert report["model_id"] == "det_ir_v1"
     assert report["metrics"]["map50"] == pytest.approx(0.66)
+    assert report["weight_sha256"] == hashlib.sha256(b"formal-weight").hexdigest()
+    assert report["provenance"]["config_sha256"] == _sha256(config.source_path)
+    assert report["provenance"]["base_split_manifest_sha256"] == _sha256(
+        ROOT / "docs" / "base_split_manifest.csv"
+    )
+    assert set(report["provenance"]["environment"]) == {
+        "python",
+        "torch",
+        "ultralytics",
+        "opencv",
+    }
 
 
 def test_train_detector_refuses_to_silently_suffix_an_existing_run_name(tmp_path: Path) -> None:
@@ -170,6 +284,38 @@ def test_train_detector_refuses_to_silently_suffix_an_existing_run_name(tmp_path
 
     with pytest.raises(DetectionExperimentError, match="run directory already exists"):
         train_detector(config, yolo_factory=lambda _model: pytest.fail("YOLO must not start"))
+
+
+def test_train_detector_rejects_unexpected_ultralytics_save_directory(tmp_path: Path) -> None:
+    config = load_experiment_config(ROOT / "detection" / "configs" / "det_ir_v1.yaml")
+    data_path = write_sensor_view(tmp_path, "IR", config.expected_split_counts)
+    config = config.with_paths(
+        data_path=data_path,
+        output_root=tmp_path / "output",
+        run_project=tmp_path / "runs",
+    )
+
+    class FakeYolo:
+        def __init__(self, _model: str) -> None:
+            self.model = torch.nn.Identity()
+
+        def train(self, **kwargs: object) -> SimpleNamespace:
+            save_dir = Path(str(kwargs["project"])) / f"{kwargs['name']}2"
+            weight = save_dir / "weights" / "best.pt"
+            weight.parent.mkdir(parents=True)
+            weight.write_bytes(b"formal-weight")
+            return SimpleNamespace(
+                save_dir=save_dir,
+                results_dict={
+                    "metrics/precision(B)": 0.8,
+                    "metrics/recall(B)": 0.7,
+                    "metrics/mAP50(B)": 0.66,
+                    "metrics/mAP50-95(B)": 0.4,
+                },
+            )
+
+    with pytest.raises(DetectionExperimentError, match="unexpected training save directory"):
+        train_detector(config, yolo_factory=FakeYolo)
 
 
 def test_export_detector_onnx_requires_expected_output(tmp_path: Path) -> None:
@@ -196,17 +342,26 @@ def test_evaluate_detector_writes_fixed_test_metrics(tmp_path: Path) -> None:
     weight_path = output_root / "model.pt"
     weight_path.parent.mkdir()
     weight_path.write_bytes(b"weight")
-    config = config.with_paths(data_path=data_path, output_root=output_root)
+    config = config.with_paths(
+        data_path=data_path,
+        output_root=output_root,
+        run_project=tmp_path / "runs",
+    )
 
     class FakeYolo:
         def __init__(self, _weight: str) -> None:
-            pass
+            self.model = torch.nn.Identity()
 
         def val(self, **kwargs: object) -> SimpleNamespace:
             assert kwargs["split"] == "test"
             assert kwargs["imgsz"] == 640
+            assert kwargs["project"] == str(config.run_project)
+            assert kwargs["name"] == f"{config.run_name}_test"
+            assert kwargs["exist_ok"] is False
             return SimpleNamespace(
-                box=SimpleNamespace(mp=0.75, mr=0.65, map50=0.55, map=0.35), speed={}
+                save_dir=Path(str(kwargs["project"])) / str(kwargs["name"]),
+                box=SimpleNamespace(mp=0.75, mr=0.65, map50=0.55, map=0.35),
+                speed={},
             )
 
     report_path = evaluate_detector(config, yolo_factory=FakeYolo)
@@ -214,6 +369,36 @@ def test_evaluate_detector_writes_fixed_test_metrics(tmp_path: Path) -> None:
     report = json.loads(report_path.read_text(encoding="utf-8"))
     assert report["split"] == "test"
     assert report["metrics"]["map50"] == pytest.approx(0.55)
+    assert report["weight_sha256"] == hashlib.sha256(b"weight").hexdigest()
+    assert report["provenance"]["config_sha256"] == _sha256(config.source_path)
+
+
+def test_evaluate_detector_rejects_unexpected_ultralytics_save_directory(tmp_path: Path) -> None:
+    config = load_experiment_config(ROOT / "detection" / "configs" / "det_sar_v1.yaml")
+    data_path = write_sensor_view(tmp_path, "SAR", config.expected_split_counts)
+    output_root = tmp_path / "output"
+    weight_path = output_root / "model.pt"
+    weight_path.parent.mkdir()
+    weight_path.write_bytes(b"weight")
+    config = config.with_paths(
+        data_path=data_path,
+        output_root=output_root,
+        run_project=tmp_path / "runs",
+    )
+
+    class FakeYolo:
+        def __init__(self, _weight: str) -> None:
+            self.model = torch.nn.Identity()
+
+        def val(self, **kwargs: object) -> SimpleNamespace:
+            return SimpleNamespace(
+                save_dir=Path(str(kwargs["project"])) / f"{kwargs['name']}2",
+                box=SimpleNamespace(mp=0.75, mr=0.65, map50=0.55, map=0.35),
+                speed={},
+            )
+
+    with pytest.raises(DetectionExperimentError, match="unexpected evaluation save directory"):
+        evaluate_detector(config, yolo_factory=FakeYolo)
 
 
 def test_export_detector_onnx_copies_returned_model(tmp_path: Path) -> None:
@@ -227,7 +412,7 @@ def test_export_detector_onnx_copies_returned_model(tmp_path: Path) -> None:
 
     class FakeYolo:
         def __init__(self, _weight: str) -> None:
-            pass
+            self.model = torch.nn.Identity()
 
         def export(self, **kwargs: object) -> str:
             assert kwargs["format"] == "onnx"
@@ -250,7 +435,7 @@ def test_export_detector_onnx_accepts_export_written_at_target_path(tmp_path: Pa
 
     class FakeYolo:
         def __init__(self, _weight: str) -> None:
-            pass
+            self.model = torch.nn.Identity()
 
         def export(self, **_kwargs: object) -> str:
             config.onnx_path.parent.mkdir()
@@ -273,7 +458,7 @@ def test_export_writes_formal_onnx_handoff_spec_and_fixed_reference(tmp_path: Pa
 
     class FakeYolo:
         def __init__(self, _weight: str) -> None:
-            pass
+            self.model = torch.nn.Identity()
 
         def export(self, **_kwargs: object) -> str:
             return str(exported)
@@ -286,8 +471,34 @@ def test_export_writes_formal_onnx_handoff_spec_and_fixed_reference(tmp_path: Pa
     assert spec["inputs"] == [{"name": "images", "shape": [1, 3, 640, 640], "dtype": "float32"}]
     assert spec["outputs"] == [{"name": "output0", "shape": [1, 3, 640, 640], "dtype": "float32"}]
     assert spec["runtime_check"]["enabled"] is True
+    assert spec["runtime_check"]["reference_backend"] == "pytorch"
+    assert spec["provenance"]["config_sha256"] == _sha256(config.source_path)
     assert np.load(result.reference_input_path, allow_pickle=False).shape == (1, 3, 640, 640)
     assert np.load(result.reference_output_path, allow_pickle=False).shape == (1, 3, 640, 640)
+
+
+def test_export_detector_onnx_rejects_pytorch_onnx_output_mismatch(tmp_path: Path) -> None:
+    config = load_experiment_config(ROOT / "detection" / "configs" / "det_ir_v1.yaml")
+    data_path = write_sensor_view(tmp_path, "IR", config.expected_split_counts)
+    weight_path = tmp_path / "model.pt"
+    weight_path.write_bytes(b"weight")
+    config = config.with_paths(data_path=data_path, output_root=tmp_path / "output")
+    exported = tmp_path / "exported.onnx"
+    write_identity_onnx(exported)
+
+    class DoubleModel(torch.nn.Module):
+        def forward(self, value: torch.Tensor) -> torch.Tensor:
+            return value * 2
+
+    class FakeYolo:
+        def __init__(self, _weight: str) -> None:
+            self.model = DoubleModel()
+
+        def export(self, **_kwargs: object) -> str:
+            return str(exported)
+
+    with pytest.raises(DetectionExperimentError, match="PyTorch and ONNX outputs differ"):
+        export_detector_onnx(config, weight_path=weight_path, yolo_factory=FakeYolo)
 
 
 @pytest.mark.parametrize("module", ["detection.train", "detection.evaluate", "detection.export_onnx"])

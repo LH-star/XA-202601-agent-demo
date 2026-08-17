@@ -535,7 +535,7 @@ def run_detector(
 
 ### 当前状态与正式替换
 
-`YoloDetector` adapter 和 `postprocess.py` 是正式基础；`baseline.py` 的亮区检测器只是 smoke reference。当前 reference Pipeline 用同类算法模拟 `baseline`、`det_ir`、`det_sar`，不代表三套正式权重已完成。正式模型通过固定 test 指标、坐标恢复测试、资源登记和 Router 集成后替换。
+`YoloDetector` adapter 和 `postprocess.py` 是正式基础；`baseline.py` 的亮区检测器只是 smoke reference。`det_ir_v1` 与 `det_sar_v1` 已完成固定 sensor-only test、权重 SHA256、PT/ONNX 交付和 CPU ONNX Runtime 对齐，资源登记于 `configs/model_registry.yaml`，指标见 `docs/metrics/`。当前 reference Pipeline 仍用亮区算法模拟 `baseline`、`det_ir`、`det_sar`；在正式 factory 完成 SHA 校验、Scene/Decision 实现和 Router/fallback 集成前，不得将其说成完整正式 Pipeline。
 
 ### 验收命令
 

@@ -28,7 +28,7 @@ python -m pip install -r detection/requirements.txt
 
 ## 当前状态
 
-`partial`：参考检测器、YOLO adapter、后处理和 V1 Router 接口已完成；独立正式 IR/SAR 检测器和完整评估交付待完成。
+`formal_local_cpu_validated`：这替代了此前的 `partial` 状态。参考检测器、YOLO adapter、后处理和 V1 Router 接口已完成；`det_ir_v1`、`det_sar_v1` 已完成独立训练、冻结 test、PT/ONNX 交付和 CPU ONNX Runtime 对齐。它们尚未装配为三模型正式 Pipeline，也没有 310B OM/ACL/FPS 结论。
 
 ### 当前代码与实际作用
 
@@ -37,7 +37,14 @@ python -m pip install -r detection/requirements.txt
 - `yolo_backend.py`：可加载 Ultralytics YOLO 权重，消费 v1 `DetectionRequest` 并转换 boxes、scores、labels。
 - 当前三个文件均使用稳定 `common.contracts` 公共入口；`YoloDetector.detect()` 不接收完整 `StrategyResult`。
 
-当前结论：参考 `Detector` 与 YOLO V1 adapter 已可联调，但独立 `det_ir`、`det_sar` 正式训练与指标交付尚未完成。
+当前检测结果只使用固定 `base_split_v1` 的 sensor-only test：
+
+| 模型 | sensor | test 样本 | Precision | Recall | mAP50 | mAP50-95 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `det_ir_v1` | IR | 83 | 0.8150 | 0.7816 | 0.8213 | 0.4115 |
+| `det_sar_v1` | SAR | 23 | 0.7329 | 0.7737 | 0.8164 | 0.3951 |
+
+完整指标、权重 SHA256、配置/manifest 哈希和 CPU ONNX 对齐状态见 [IR 指标](../docs/metrics/det_ir_v1.json) 与 [SAR 指标](../docs/metrics/det_sar_v1.json)。这里的 CPU 时间和 ONNX Runtime FPS 不是 Ascend 310B 端侧 FPS。
 
 ## MVP/reference 边界
 
@@ -46,7 +53,7 @@ python -m pip install -r detection/requirements.txt
 - 当前 reference Pipeline 用同一个亮区算法模拟 `baseline`、`det_ir` 和 `det_sar`，这三个 ID 不代表已有三套正式模型。
 - Detector 只接收 `DetectionRequest`；Router 位于 `pipeline/`，不属于检测模型内部。
 
-**退役条件：**`det_ir`、`det_sar` 和可靠默认检测器分别完成指标评估、模型登记、坐标恢复测试与 fallback 集成后，默认 Pipeline 才能停止使用亮区 reference。测试仍需要的空检测器或固定检测器应迁入测试夹具；YOLO adapter 和后处理不得随之删除。
+**退役条件：**`det_ir`、`det_sar` 已完成指标评估、模型登记和坐标恢复测试；仍需在正式 factory 中完成权重 SHA 校验、Router/fallback 集成、Scene/Decision 的真实接入后，默认 Pipeline 才能停止使用亮区 reference。测试仍需要的空检测器或固定检测器应迁入测试夹具；YOLO adapter 和后处理不得随之删除。
 
 ## 上一版与当前版
 
@@ -78,11 +85,11 @@ registry 条目必须提供 `version` 和 `reproduce_command`；正式资源还�
 
 **兼容性：**Detector Protocol 签名兼容；`YoloDetector` 构造调用和旧 registry 配置需要修改，模块的 `partial` 状态不变。
 
-**负责人需要操作：**同学 4 应从验证通过的 registry 传入 `resource.artifact_path` 和 `resource.version`，另显式使用稳定路由 ID `det_ir`，不能把 `resource.model_id` 当作路由 ID；同时补齐正式模型的真实资源与复现信息，并把坏标签作为数据修复问题反馈给同学 2。
+**负责人需要操作：**两份检测器已从验证通过的 registry 使用 `resource.artifact_path` 和 `resource.version` 登记，并显式映射稳定路由 ID `det_ir` / `det_sar`。后续正式 Pipeline 仍须完成权重 SHA 校验和 Router 注入，并继续保持这种资源 ID 与路由 ID 分离；若发现坏标签，仍应反馈给数据工程而不是在检测模块内静默跳过。
 
 ### 负责人接下来要完成的事项
 
-- 使用冻结 split 分别训练并评估 `det_ir`、`det_sar`，保存 config、seed、数据版本和 IR/SAR 独立指标。
+- 已使用冻结 split 分别训练并评估 `det_ir`、`det_sar`，保存 config、seed、数据版本和 IR/SAR 独立指标。
 - 比赛检测计分使用 `mAP50`；同时记录 `mAP50-95` 作为辅助诊断，但不得用它替代比赛分档口径。
 - 保持 v1 `Detector.detect(ImageInput, DetectionRequest)`，不能恢复为接收完整 `StrategyResult`。
 - 与同学 1 对齐 `DetectorRouter.resolve(detector_id)` 和 fallback 记录责任。
