@@ -22,7 +22,7 @@
 **Files:**
 - Create: tests/test_decision_reward_evidence.py
 
-- [ ] **Step 1: Write a valid promotion test**
+- [x] **Step 1: Write a valid promotion test**
 
 ~~~python
 from common.contracts import Split
@@ -60,7 +60,7 @@ def test_promotion_uses_validation_mean_and_records_partition_counts():
     assert report.validation_examples == 2
 ~~~
 
-- [ ] **Step 2: Add rejection and deterministic-tie tests**
+- [x] **Step 2: Add rejection and deterministic-tie tests**
 
 ~~~python
 import pytest
@@ -102,7 +102,7 @@ def test_promotion_rejects_duplicate_frame_ids_and_candidate_set_drift():
         evaluate_decision_promotion(train_evidence=(train,), validation_evidence=(validation, drifted))
 ~~~
 
-- [ ] **Step 3: Verify the test is red**
+- [x] **Step 3: Verify the test is red**
 
 Run:
 
@@ -112,7 +112,7 @@ Run:
 
 Expected: import failure for the absent decision.reward_evidence module.
 
-- [ ] **Step 4: Commit the red test**
+- [x] **Step 4: Commit the red test**
 
 ~~~powershell
 git add tests/test_decision_reward_evidence.py
@@ -126,7 +126,7 @@ git commit -m "test: define decision reward evidence gate"
 - Modify: decision/__init__.py
 - Test: tests/test_decision_reward_evidence.py
 
-- [ ] **Step 1: Create the full reward-evidence module**
+- [x] **Step 1: Create the full reward-evidence module**
 
 ~~~python
 from __future__ import annotations
@@ -241,7 +241,7 @@ def evaluate_decision_promotion(*, train_evidence, validation_evidence):
     )
 ~~~
 
-- [ ] **Step 2: Replace decision/__init__.py preserving existing exports**
+- [x] **Step 2: Replace decision/__init__.py preserving existing exports**
 
 ~~~python
 from decision.reward_evidence import (
@@ -263,7 +263,7 @@ __all__ = [
 ]
 ~~~
 
-- [ ] **Step 3: Verify green tests**
+- [x] **Step 3: Verify green tests**
 
 Run:
 
@@ -274,7 +274,7 @@ Run:
 
 Expected: all selected tests pass.
 
-- [ ] **Step 4: Commit implementation**
+- [x] **Step 4: Commit implementation**
 
 ~~~powershell
 git add decision/reward_evidence.py decision/__init__.py tests/test_decision_reward_evidence.py
@@ -287,19 +287,19 @@ git commit -m "feat: add decision reward evidence gate"
 - Modify: decision/README.md
 - Test: tests/test_collaboration_docs.py
 
-- [ ] **Step 1: Add the current-status bullet**
+- [x] **Step 1: Add the current-status bullet**
 
 ~~~markdown
 - decision.reward_evidence：已完成离线收益证据与晋级门禁。它只接受 train 的 cross_fitted 证据和 val 的 held_out_validation 证据；拒绝 test、训练内预测和候选集合漂移。当前没有交叉验证检测预测制品，因此它尚未训练或晋级新的 decision_v2。
 ~~~
 
-- [ ] **Step 2: Add this focused verification command**
+- [x] **Step 2: Add this focused verification command**
 
 ~~~powershell
 & ".\.venv\Scripts\python.exe" -m pytest -q tests/test_decision_reward_evidence.py tests/test_decision_model.py tests/test_strategy_ablation.py
 ~~~
 
-- [ ] **Step 3: Run documentation checks and commit**
+- [x] **Step 3: Run documentation checks and commit**
 
 ~~~powershell
 & ".\.venv\Scripts\python.exe" -m pytest -q tests/test_collaboration_docs.py tests/test_decision_reward_evidence.py
@@ -315,11 +315,11 @@ git commit -m "docs: clarify decision reward gate status"
 - Verify: tests/test_decision_reward_evidence.py
 - Verify: decision/README.md
 
-- [ ] **Step 1: Confirm scope**
+- [x] **Step 1: Confirm scope**
 
 The diff must not retrain detectors, change Contracts v1 or Pipeline, read Split.TEST, modify raw data, or stage artifacts/models.
 
-- [ ] **Step 2: Run full regression and scope checks**
+- [x] **Step 2: Run full regression and scope checks**
 
 ~~~powershell
 & ".\.venv\Scripts\python.exe" -m pytest -q -p no:cacheprovider
