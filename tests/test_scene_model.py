@@ -303,3 +303,42 @@ def test_exported_scene_onnx_loads_in_cpu_runtime(tmp_path):
     backend = ONNXRuntimeBackend(output)
     assert backend.get_inputs()[0]["shape"] == [1, 1, 224, 224]
     assert backend.inference()["status"] == "PASS"
+
+
+def test_onnx_scene_adapter_returns_a_scene_contract_from_pixels(tmp_path):
+    """The CPU ONNX adapter must preserve identity and sensor metadata."""
+    pytest.importorskip("onnxruntime")
+    from scene_understanding.export_onnx import export_scene_onnx
+    from scene_understanding.onnx_adapter import OnnxSceneAnalyzer
+
+    checkpoint = tmp_path / "model.pth"
+    output = tmp_path / "scene.onnx"
+    torch.save(build_scene_model(num_classes=4, input_channels=1).state_dict(), checkpoint)
+    export_scene_onnx(checkpoint, output)
+    item = ImageInput(
+        meta=FrameMeta(
+            frame_id="sar_sample",
+            image_path=Path("/fake/hidden_scene_name.png"),
+            label_path=None,
+            sensor_type=SensorType.SAR,
+            scene_label=SceneLabel.UNKNOWN,
+            split=Split.TEST,
+            width=32,
+            height=32,
+            sha256=None,
+            process_version="raw",
+        ),
+        image=np.full((32, 32), 128, dtype=np.uint8),
+    )
+
+    result = OnnxSceneAnalyzer(output, model_version="scene_v1@1.0.0").analyze(
+        item,
+        "onnx-trace",
+    )
+
+    assert result.frame_id == "sar_sample"
+    assert result.trace_id == "onnx-trace"
+    assert result.sensor_type is SensorType.SAR
+    assert result.model_version == "scene_v1@1.0.0"
+    assert result.scene_label in {SceneLabel.AIR, SceneLabel.SEA, SceneLabel.URBAN, SceneLabel.FOREST}
+    assert 0.0 <= result.scene_confidence <= 1.0

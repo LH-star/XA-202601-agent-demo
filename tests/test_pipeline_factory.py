@@ -260,3 +260,35 @@ def test_pixel_scene_analyzer_injection(tmp_path):
     assert result.scene.scene_label in (SceneLabel.AIR, SceneLabel.SEA, SceneLabel.URBAN, SceneLabel.FOREST)
     assert 0.0 <= result.scene.scene_confidence <= 1.0
     print(f"注入测试通过！预测场景: {result.scene.scene_label}, 置信度: {result.scene.scene_confidence:.4f}")
+
+
+def test_pixel_scene_analyzer_preserves_the_registered_model_identity(tmp_path):
+    import numpy as np
+    import torch
+
+    from common.contracts import FrameMeta, ImageInput, SceneLabel, SensorType, Split
+    from scene_understanding.adapter import PixelSceneAnalyzer
+    from scene_understanding.model import build_scene_model
+
+    model_path = tmp_path / "scene.pth"
+    torch.save(build_scene_model().state_dict(), model_path)
+    analyzer = PixelSceneAnalyzer(model_path, model_version="scene_v1@1.0.0")
+    item = ImageInput(
+        meta=FrameMeta(
+            frame_id="scene_identity",
+            image_path=tmp_path / "image.png",
+            label_path=None,
+            sensor_type=SensorType.IR,
+            scene_label=SceneLabel.UNKNOWN,
+            split=Split.TEST,
+            width=32,
+            height=32,
+            sha256=None,
+            process_version="raw",
+        ),
+        image=np.zeros((32, 32), dtype=np.uint8),
+    )
+
+    result = analyzer.analyze(item, trace_id="scene-identity")
+
+    assert result.model_version == "scene_v1@1.0.0"

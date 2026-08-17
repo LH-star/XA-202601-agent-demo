@@ -1,0 +1,40 @@
+model_id: det_sar_v1
+detector_id: det_sar
+version: 1.0.0
+sensor_type: SAR
+dataset_version: base_split_v1
+process_version: raw
+data_path: artifacts/yolo_dataset/views/sar/dataset.yaml
+expected_split_counts:
+  train: 160
+  val: 27
+  test: 23
+base_model: yolov8n.pt
+native_image_size: [640, 512]
+model_input_size: 640
+epochs: 10
+batch: 4
+workers: 0
+seed: 20260705
+device: cpu
+run_project: artifacts/runs/detection
+run_name: det_sar_v1_raw_s20260705
+artifact_dir: artifacts/models/detection/det_sar_v1
+onnx_opset: 13
+onnx_simplify: false
+preprocess:
+  resize: letterbox_to_model_input_640x640
+  interpolation: bilinear
+  padding: 114
+  color_space: RGB
+  channels: 3
+  normalize: divide_by_255
+  mean: [0.0, 0.0, 0.0]
+  std: [1.0, 1.0, 1.0]
+  layout_transform: HWC_TO_CHW
+postprocess:
+  decode: ultralytics_yolo
+  nms: host
+  sigmoid: model_defined
+  softmax: false
+  coordinate_restore: original_xyxy_pixels

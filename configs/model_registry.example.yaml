@@ -31,10 +31,10 @@ models:
     module: detection
     backend: pytorch
     artifact_path: artifacts/models/detection/det_ir_v1/model.pt
-    input_size: [640, 512]
+    input_size: [640, 640]
     dataset_version: base_split_v1
     reproduce_command: >-
-      python -m tools.run_pipeline_v1 --image artifacts/samples/detection_ir.png --class-count 4
+      python -m detection.evaluate --config detection/configs/det_ir_v1.yaml
     config_path: detection/configs/det_ir_v1.yaml
     metrics_path: docs/metrics/det_ir_v1.json
 
@@ -44,9 +44,9 @@ models:
     module: detection
     backend: pytorch
     artifact_path: artifacts/models/detection/det_sar_v1/model.pt
-    input_size: [640, 512]
+    input_size: [640, 640]
     dataset_version: base_split_v1
     reproduce_command: >-
-      python -m tools.run_pipeline_v1 --image artifacts/samples/detection_sar.png --class-count 4
+      python -m detection.evaluate --config detection/configs/det_sar_v1.yaml
     config_path: detection/configs/det_sar_v1.yaml
     metrics_path: docs/metrics/det_sar_v1.json

@@ -37,7 +37,7 @@ python -m pip install -r incremental/requirements.txt
 
 ## 当前状态
 
-> **正式训练尚未开始。** 当前仓库没有官方 `incremental_round_N` 数据；`base_train`、`base_val`、`base_test` 和 `test` 全部被训练入口拒绝。拿到官方增量包后，先由同学 2 审计并生成该轮 manifest，再填写本模块配置中的新旧类别 ID、数据版本和基础检测器权重。
+> **正式训练尚未开始。** 当前仓库没有官方 `incremental_round_N` 数据；`base_train`、`base_val`、`base_test` 和 `test` 全部被训练入口拒绝。拿到官方增量包后，先由同学 2 审计并生成该轮 manifest，再填写本模块配置中的新旧类别 ID、数据版本和基础检测器权重。未来类别名只能在配置的 `classes_path` 指向组委会随数据发布的官方 `classes.txt` 后读取；代码和 YAML 都不得手写未来类别名。
 
 > **代理阶段已交付（v1 proxy）。** 输出头扩展、KD/LwF、Evaluator、指标计算链路、代理 smoke 测试全部完成。
 > ⚠️ 代理结果只能证明算法链路可以运行，**不得登记为比赛正式 New-mAP50/KRR**。
@@ -140,6 +140,7 @@ print(buffer.snapshot())        # 可复现摘要
 
 ```bash
 # 官方增量训练（必须先完成该轮数据审计）
+# 先在配置中将 classes_path 改为官方包中的 classes.txt，替换模板 class IDs 与 checkpoint。
 python -m incremental.train_incremental \
   --config incremental/configs/no_old_data_v1.yaml \
   --base-checkpoint artifacts/models/detection/det_ir_v1/model.pt \
@@ -194,6 +195,7 @@ python -m pytest -q
 
 - 在线 `IncrementalSelector` 只选样，不训练——它是 metadata-only selector，不存储、复制或重建旧基础图像或标签。
 - 离线训练不得读取旧基础样本：`train_incremental.py` 和 `data_config.py` 内置 stage/class 守卫，拒绝 `base_train`、`base_test`、`base_val` 和未登记增量 stage 进入训练数据。
+- 基础类别名从 `configs/data_split_v1.yaml` 读取；未来类别名只能由 `incremental_data.classes_path` 加载官方 `classes.txt`，并拒绝重映射已有类别 ID 或重复类别名。
 - proxy 实验不代表正式比赛指标：所有代理配置、版本号、CLI 输出和元数据均含 `proxy` 标记，不得登记为正式 New-mAP50/KRR。
 - 官方增量数据审计完成后，才启动正式轮次训练和评估（待 8 月官方数据到达并由同学 2 审计）。
 - 离线 `IncrementalEvaluator` 根据 old/before、old/after、New-mAP50 和 KRR 做出 promote/reject 决策，不能退回 `bool consider()`。

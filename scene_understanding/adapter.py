@@ -1,13 +1,15 @@
 import torch
-import torch.nn as nn
-from torchvision import transforms
 from PIL import Image
 import numpy as np
 from common.contracts import ImageInput, SceneResult, SceneLabel, SensorType
+from scene_understanding.preprocessing import build_scene_evaluation_transform
 
 class PixelSceneAnalyzer:
-    def __init__(self, model_path, device='cpu'):
+    def __init__(self, model_path, device='cpu', model_version='scene_v1'):
+        if not isinstance(model_version, str) or not model_version.strip():
+            raise ValueError("model_version must be a non-empty string")
         self.device = device
+        self.model_version = model_version.strip()
 
         # 加载模型
         from scene_understanding.model import build_scene_model, load_scene_weights
@@ -19,12 +21,7 @@ class PixelSceneAnalyzer:
         self.model.eval()
 
         # 预处理（与训练保持一致：灰度图 -> resize -> tensor -> 归一化）
-        self.transform = transforms.Compose([
-            transforms.Grayscale(num_output_channels=1),
-            transforms.Resize((224, 224)),
-            transforms.ToTensor(),
-            transforms.Normalize(mean=[0.5], std=[0.5])
-        ])
+        self.transform = build_scene_evaluation_transform()
 
         # 标签映射
         self.idx_to_label = {0: 'air', 1: 'sea', 2: 'urban', 3: 'forest'}
@@ -59,6 +56,6 @@ class PixelSceneAnalyzer:
             scene_label=scene_label,
             sensor_type=sensor,
             scene_confidence=scene_confidence,
-            model_version="scene_v1",
+            model_version=self.model_version,
             warnings=(),
         )

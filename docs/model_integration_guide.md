@@ -35,31 +35,17 @@ print(det_ir.dataset_version, det_ir.reproduce_command)
 
 ## 正式装配位置
 
-同学 1 不要求其他成员修改 `pipeline/v1_controller.py`。各岗位交付实现类后，在独立的集成入口中构造 `PipelineComponents`：
+同学 1 不要求其他成员修改 `pipeline/v1_controller.py`。当前本地正式制品已由独立入口装配，优先直接使用：
 
 ```python
-from pipeline.factory import PipelineComponents, build_pipeline
+from pipeline.formal import build_formal_pipeline
 
-components = PipelineComponents(
-    preprocessor=MyPreprocessor(),
-    scene_analyzer=MySceneAnalyzer("artifacts/models/scene/scene_v1/model.pt"),
-    quality_estimator=MyQualityEstimator(),
-    decision_engine=MyDecisionEngine(
-        "artifacts/models/decision/decision_v1/model.pt"
-    ),
-    detectors={
-        "baseline": BaselineDetectorAdapter(...),
-        "det_ir": IrYoloDetector("artifacts/models/detection/det_ir_v1/model.pt"),
-        "det_sar": SarYoloDetector("artifacts/models/detection/det_sar_v1/model.pt"),
-    },
-    incremental_selector=MyIncrementalSelector(),
-    default_detector_id="baseline",
-    backend="cpu",
-)
-pipeline = build_pipeline(components)
+# 读取 configs/model_registry.yaml，验证四个本地权重 SHA256，
+# 再构造 PixelSceneAnalyzer、LearnedDecisionEngine 与两套 YoloDetector。
+pipeline = build_formal_pipeline(device="cpu")
 ```
 
-`detectors` 的键必须等于实现对象的 `detector_id`。决策模块只请求 detector ID；`DetectorRouter` 只解析 ID；请求和实际路由结果写入 `PipelineResult.requested_detector_id` 与 `resolved_detector_id`。
+`build_formal_pipeline()` 不改动公共编排器，仍通过 `PipelineComponents` 组装；它保留 `baseline` 作为 unknown sensor 的显式策略 fallback。`detectors` 的键必须等于实现对象的 `detector_id`。决策模块只请求 detector ID；`DetectorRouter` 只解析 ID；请求和实际路由结果写入 `PipelineResult.requested_detector_id` 与 `resolved_detector_id`。`StrategyResult.fallback_used` 是决策主动请求 baseline 的标记，`PipelineResult.fallback_used/fallback_reason` 只记录 Router/Detector 后续发生的实际降级。
 
 ## 各模块最小实现
 
@@ -108,18 +94,18 @@ Detector 不接收完整 `StrategyResult`。它只使用 `DetectionRequest` 中�
 
 模型负责人必须在 registry 的 `config_path` 指向的可提交配置中记录实际训练、评估和导出预处理。同学 6 不得根据模型文件名猜测输入规则；PyTorch、ONNX Runtime 和 Ascend OM 必须消费同一份配置语义。
 
-唯一字段模板是 [ONNX 模型交付规范](../deployment/export_onnx_spec.md) 的 `input / preprocess / postprocess`，不得另建 `resize_mode`、`tensor_layout` 等同义字段。下面示例沿用该模板。当前 v1 的固定 `DetectionRequest.input_size` 和 registry `input_size` 均为 `[width, height] = [640, 512]`；静态模型的 `input.shape` 因此为 `[batch, channel, height, width] = [1, 3, 512, 640]`。
+唯一字段模板是 [ONNX 模型交付规范](../deployment/export_onnx_spec.md) 的 `input / preprocess / postprocess`，不得另建 `resize_mode`、`tensor_layout` 等同义字段。`DetectionRequest.input_size` 与 `FrameMeta.width/height` 描述原始帧尺寸，当前为 `[width, height] = [640, 512]`；它们不是静态模型 tensor 的 shape。正式 YOLO v1 模型以 `640x640` letterbox 输入，静态 `input.shape` 为 `[batch, channel, height, width] = [1, 3, 640, 640]`。
 
 ```yaml
 input:
   name: images
-  shape: [1, 3, 512, 640]
+  shape: [1, 3, 640, 640]
   dtype: float32
   layout: NCHW
   dynamic_batch: false
 
 preprocess:
-  resize: letterbox_to_detection_request_input_size
+  resize: letterbox_to_model_input_640x640
   interpolation: bilinear
   padding: 114
   color_space: RGB
@@ -138,7 +124,7 @@ postprocess:
   reference: deployment/export_onnx_spec.md
 ```
 
-`preprocess.resize` 指定使用运行时 `DetectionRequest.input_size`；registry `input_size` 和该运行时字段的顺序都是 `[width, height]`。`input.shape` 按模型 layout 展开；NCHW 时宽高位置相反。若正式权重使用动态尺寸或不同静态尺寸，模型负责人必须同步更新 registry、模型配置、导出说明和 Pipeline 决策配置，不能只改其中一处。灰度源图转换成 RGB 三通道的责任和具体实现写在模型配置说明中，但 canonical `channels` 字段只记录模型输入通道数。
+`preprocess.resize` 指定模型实际使用的 letterbox 目标；`DetectionRequest.input_size` 仅用于标识原始帧尺寸和最终坐标恢复，不能在运行时悄悄替换模型输入 shape。registry `input_size` 记录模型 tensor 尺寸，顺序为 `[width, height]`。`input.shape` 按模型 layout 展开；NCHW 时宽高位置相反。若正式权重使用动态尺寸或不同静态尺寸，模型负责人必须同步更新 registry、模型配置、导出说明和 Pipeline 装配配置，不能只改其中一处。灰度源图转换成 RGB 三通道的责任和具体实现写在模型配置说明中，但 canonical `channels` 字段只记录模型输入通道数。
 
 交接规则：
 
@@ -149,6 +135,12 @@ postprocess:
 5. 同一组固定 test 样本分别经过 PyTorch、ONNX Runtime、Ascend；比较类别、score、bbox 和空检测行为。
 6. `raw/denoise` 是离线图像数据版本；`resize/padding/color_space/normalize` 是模型输入预处理。两层必须分别记录。
 7. 修改任一影响数值的字段后，必须重新导出模型并重新完成一致性测试，不能沿用旧 SHA256 或指标。
+
+### 检测模型的正式交付包
+
+`detection.export_onnx` 在模型所属的 `artifacts/models/detection/<model_id>/` 下生成 `model.onnx`、`model_spec.yaml`、`reference_input.npy` 和 `reference_output.npy`。`model_spec.yaml` 从实际 ONNX Runtime session 读取单一输入/输出的名称、固定 shape 和 dtype，包含 ONNX SHA256、PyTorch 权重 SHA256、`base_split_v1`、训练配置路径、配置/manifest 哈希、环境版本、预处理/后处理语义和可复现导出命令。两个参考数组来自同一份冻结 test 图像：第一个是 letterbox、RGB、`/255`、NCHW 后的模型输入，第二个是同一输入经 PyTorch 模型得到的输出；导出阶段会先在固定容差内比较 PyTorch 与 ONNX Runtime，随后部署检查器再以该 PyTorch 输出验证 ONNX Runtime。
+
+同学 6 使用 `python -m deployment.check_onnx --artifact-kind formal` 验收该包；检查器必须通过 SHA256、opset、输入输出规格和固定参考输出比较，才可以进入 ATC/ACL 阶段。权重、ONNX、参考数组及检查报告均为本地 artifacts，Git 中只保留配置和代码，绝不以 smoke 权重或虚构检查报告代替正式交付。
 
 ## 模型资源清单
 

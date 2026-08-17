@@ -1,0 +1,41 @@
+{
+  "status": "formal_local_cpu_hybrid_smoke_passed",
+  "runtime": "hybrid_onnx",
+  "backend": "cpu_hybrid_onnx_pytorch",
+  "purpose": "Verify that registered scene_v1_onnx and decision_v1_onnx artifacts execute in the formal Pipeline while det_ir_v1 remains on the validated PyTorch path.",
+  "command": "python -m tools.run_formal_pipeline --image artifacts/yolo_dataset/images/test/ir_r1_base_air_000001.png --sensor IR --runtime hybrid_onnx --output-json artifacts/runs/formal_pipeline_hybrid.json",
+  "input": {
+    "image_path": "artifacts/yolo_dataset/images/test/ir_r1_base_air_000001.png",
+    "sensor_type": "IR",
+    "filename_scene_hint": "air",
+    "scene_hint_used_as_model_input": false
+  },
+  "result": {
+    "scene_label": "sea",
+    "scene_confidence": 0.7502713203430176,
+    "requested_detector_id": "det_ir",
+    "resolved_detector_id": "det_ir",
+    "fallback_used": false,
+    "detection_box_count": 3,
+    "model_versions": [
+      "scene_v1@1.0.0",
+      "quality_baseline_v1",
+      "decision_v1@1.0.0",
+      "det_ir_v1@1.0.0",
+      "incremental_buffer_v1"
+    ]
+  },
+  "one_run_timing_ms": {
+    "scene": 9.908400010317564,
+    "quality": 2.2452999837696552,
+    "decision": 0.3994000144302845,
+    "detection": 104.22009998001158,
+    "total": 116.84349999995902
+  },
+  "limitations": [
+    "This is a one-frame functional smoke, not a latency benchmark or FPS result.",
+    "Scene/decision run with CPU ONNX Runtime; the detector remains PyTorch.",
+    "The filename scene hint is intentionally cleared before inference. This frame was predicted as sea although its filename contains air, consistent with the recorded scene_v1 test accuracy limitation.",
+    "This does not prove Detector ONNX postprocessing, OM conversion, ACL inference, Ascend 310B performance, or official incremental-learning results."
+  ]
+}

@@ -439,6 +439,18 @@ class TestConfigGuards:
         with pytest.raises(SystemExit, match="base_train"):
             _assert_no_base_train_references(config)
 
+    def test_loads_future_class_names_from_the_configured_official_file(self, tmp_path):
+        from incremental.train_incremental import _configured_class_names
+
+        classes = tmp_path / "classes.txt"
+        classes.write_text("old_a\nold_b\nnew_c\n", encoding="utf-8")
+
+        assert _configured_class_names({"classes_path": str(classes)}) == {
+            0: "old_a",
+            1: "old_b",
+            2: "new_c",
+        }
+
 
 # ---------------------------------------------------------------------------
 # data_config tests (build_proxy_data_yaml)

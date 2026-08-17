@@ -1,0 +1,49 @@
+{
+  "model_id": "decision_v1",
+  "model_version": "1.0.0",
+  "status": "formal_local_cpu_validated",
+  "split": "val",
+  "train_samples": 540,
+  "val_samples": 104,
+  "dataset_version": "base_split_v1",
+  "seed": 20260705,
+  "detector_classes": ["det_ir", "det_sar"],
+  "label_source": "known_sensor_to_modality_specific_expert",
+  "metrics": {
+    "routing_accuracy": 1.0
+  },
+  "weight_sha256": "ac89d342c0337f9fa7517bb01ecef467042536723161f6e9ba330f2790ed2510",
+  "provenance": {
+    "config_sha256": "b47b0e974321663f588049504f51b3780f35d393480ebb92565f011575f7583b",
+    "scene_manifest_sha256": "00f6863b7b135ed927c9fd4d049402b20988a216e43ee50070bf700a15832fdb",
+    "scene_weight_sha256": "93e06415ddbb7f24b3d942135d66f01b2d0d6a3e0110f228bc1f95a9e961ba38",
+    "environment": {
+      "torch": "2.5.1+cpu",
+      "python": "3.11.9"
+    }
+  },
+  "onnx_cpu_alignment": {
+    "status": "pass",
+    "opset": 17,
+    "onnx_sha256": "9fc586dc358b53280517ee5f24d8961b68f16d7c2c1afcc63f906217bb1bf8db",
+    "reference_backend": "pytorch",
+    "onnxruntime": "1.19.2",
+    "atol": 1e-05,
+    "rtol": 0.001,
+    "max_abs_error": 1.4901161193847656e-08,
+    "max_rel_error": 6.631295690340266e-08,
+    "benchmark": {"warmup": 10, "repeat": 100, "avg_ms": 0.012, "p95_ms": 0.013, "fps": 86370.7}
+  },
+  "reproduce_commands": [
+    "python -m decision.train --config decision/configs/decision_v1.yaml",
+    "python -m decision.export_onnx --config decision/configs/decision_v1.yaml"
+  ],
+  "limitations": [
+    "does not claim a detector mAP improvement",
+    "strategy_ablation_v1 measured local 101-point test mAP50 0.704986 for decision_v1 versus 0.720158 for rule_decision_v1; decision_v1 is not promoted and is not tuned on test.",
+    "decision_v1 routes known IR/SAR sensor metadata to the matching modality-specific detector.",
+    "The validation split selects this initial route policy; the test split remains reserved for formal end-to-end evaluation.",
+    "CPU ONNX Runtime alignment and micro-benchmark are not an Ascend 310B measurement or an end-to-end FPS result.",
+    "Weights, ONNX files, and reference tensors remain local artifacts and are not tracked by Git."
+  ]
+}

@@ -12,6 +12,8 @@ Pipeline 将单帧输入编排为 `SceneResult`、`QualityResult`、`StrategyRes
 
 `reference_v1`：PR2 已完成 Contracts v1 运行时迁移。参考组件可在真实本地图像上跑通完整单帧链路并输出标准 JSON；它们只用于接口联调、回归测试和演示，不能当作正式模型精度或 Ascend 实测结果。
 
+`formal_v1`：本地正式装配入口已完成。它在构造组件前验证 `configs/model_registry.yaml` 中的资源 SHA256，并已在真实 IR 与 SAR 单帧上实际执行。默认 `pytorch` 使用四个 PT 模型；显式 `hybrid_onnx` 使用 `scene_v1_onnx` 和 `decision_v1_onnx`，而 IR/SAR Detector 继续使用已验证 PT。真实 IR hybrid smoke 见 [记录](../docs/metrics/pipeline_hybrid_onnx_v1_smoke.json)。`strategy_ablation_v1` 已用同一 test 和同一权重完成 `rule_decision_v1` 与 `decision_v1` 的对比，学习策略没有提升，因此保持规则策略为性能基准并不在 test 上调参。它仍包含质量 reference 与增量 selector proxy，不宣称全 ONNX 检测器、官方增量结果或 Ascend 性能。
+
 ### 当前代码与实际作用
 
 - `v1_controller.py`：`V1Pipeline`，通过依赖注入调用已冻结 Protocol，验证身份、构造 `DetectionRequest`、记录时间与 fallback。
@@ -19,8 +21,10 @@ Pipeline 将单帧输入编排为 `SceneResult`、`QualityResult`、`StrategyRes
 - `preprocessing.py`：只支持 `raw` 的 Identity Preprocessor，保证不修改 `FrameMeta`。
 - `router.py`：精确 ID Router；找不到请求检测器时抛出可恢复错误，由 Pipeline 显式切换默认检测器并写入最终结果。
 - `factory.py`：`validate_functional_model_assembly()` 按场景理解、任务决策、目标检测三个功能角色执行装配门禁。
+- `formal.py`：读取 registry、先验证本地权重 SHA256、构造正式 Scene/Decision/IR/SAR Detector，并保留 `baseline` 作为未知传感器的显式回退。
 - `scene_description.py`：`build_scene_description()` 只从 `SceneResult` 和 `QualityResult` 生成可审计描述，天气固定为 `unknown`。
 - `tools/run_pipeline_v1.py`：V1 reference 单图 JSON 联调入口；输出契约正式，但默认组件不是正式比赛模型。
+- `tools/run_formal_pipeline.py`：本地正式单图入口；要求显式 `--sensor`，清除文件名 scene hint 后交由像素场景模型推理。
 - `tools/run_demo.py`：V1 结果的可视化演示包装器。
 
 当前参考组件包括元数据场景 baseline、图像质量统计、规则决策、亮区检测和仅记录元数据的候选选择；同学 3、4、5、6 的正式模型/硬件后端后续通过同一 Protocol 替换。
@@ -31,8 +35,9 @@ Pipeline 将单帧输入编排为 `SceneResult`、`QualityResult`、`StrategyRes
 - `build_v1_demo_pipeline()`、`IdentityPreprocessor` 及其默认装配的 Scene/Quality/Decision/Detector/Selector 是 reference 运行链。
 - reference 链只用于 CI、接口联调和 Demo；它输出合法 `PipelineResult`，但不代表模型精度或设备性能。
 - 正式模型不得修改 `V1Pipeline` 调用顺序，应通过 `PipelineComponents` 替换组件。
+- `build_formal_pipeline()` 是本地正式 Scene/Decision/Detector 装配，不替换 `build_v1_demo_pipeline()` 的 reference 默认用途。
 
-**退役条件：**只有 Scene、Quality/Decision、默认 Detector、IR/SAR Detector、IncrementalSelector 和部署 backend 均完成登记与集成验收，且正式装配入口覆盖正常、空结果和 fallback 后，才能停止默认使用 `build_v1_demo_pipeline()`。V1 编排器、Router、factory 和模型注册继续保留；reference 测试如仍有价值，应迁入测试夹具或独立 reference 区。
+**退役条件：**只有 Scene、Quality/Decision、默认 Detector、IR/SAR Detector、IncrementalSelector 和部署 backend 均完成登记与集成验收，且正式装配入口覆盖正常、空结果和 fallback 后，才能停止默认使用 `build_v1_demo_pipeline()`。当前 `formal_v1` 已满足其中 Scene/Decision/IR/SAR Detector 的本地装配门槛，但 Quality、IncrementalSelector 和部署 backend 尚未完成正式替换。V1 编排器、Router、factory 和模型注册继续保留；reference 测试如仍有价值，应迁入测试夹具或独立 reference 区。
 
 ## 上一版与当前版
 
@@ -78,6 +83,8 @@ incremental_selection
 timing
 ```
 
+`StrategyResult.fallback_used` 记录决策本身是否主动降为 `baseline`；`PipelineResult.fallback_used/fallback_reason` 只记录 Router 或 Detector 在请求之后发生的实际降级。因此 `UNKNOWN` 传感器可以出现“Strategy fallback=true、Pipeline fallback=false、requested=resolved=baseline”的合法组合。
+
 所有业务模块从 `common.contracts` 导入稳定公共类型；`common.contracts_v1` 仅保留版本定义、Schema 与契约测试使用。
 
 场景描述是独立派生输出：
@@ -108,6 +115,16 @@ print(dumps_json(result, indent=2))
 # 输出标准 Contracts v1 JSON；参考组件不代表正式模型指标。
 python -m tools.run_pipeline_v1 --image "<IR 或 SAR 图像路径>" --class-count 4 --output-json artifacts\pipeline_result.json
 
+# 先验证四个本地正式权重 SHA256，再执行 Scene -> Quality -> Decision -> Router -> Detector。
+# --sensor 是可信传感器元数据，不使用文件名中的场景词作为场景模型输入。
+python -m tools.run_formal_pipeline --image "<IR 或 SAR 图像路径>" --sensor IR --output-json artifacts\runs\formal_pipeline.json
+
+# 仅 Scene/Decision 使用 ONNX Runtime；输出 timing.backend=cpu_hybrid_onnx_pytorch。
+python -m tools.run_formal_pipeline --image "<IR 或 SAR 图像路径>" --sensor IR --runtime hybrid_onnx --output-json artifacts\runs\formal_pipeline_hybrid.json
+
+# 在冻结 test 上生成策略路由和实际检测的对比报告；不得据此再调训练参数或阈值。
+python -m tools.evaluate_strategy_ablation --dataset artifacts\yolo_dataset --output artifacts\runs\strategy_ablation_v1\strategy_ablation.csv --metrics docs\metrics\strategy_ablation_v1.json
+
 # 输出 V1 JSON 包装和检测可视化。
 python -m tools.run_demo --image "<IR 或 SAR 图像路径>" --classes "<classes.txt 路径>" --output artifacts\demo_result.png
 ```
@@ -115,16 +132,16 @@ python -m tools.run_demo --image "<IR 或 SAR 图像路径>" --classes "<classes
 ## 测试
 
 ```powershell
-python -m pytest -q tests/test_pipeline_factory.py tests/test_scene_description.py tests/test_pipeline_v1.py tests/test_pipeline_v1_cli.py tests/test_demo_pipeline.py tests/test_demo_cli.py
+python -m pytest -q tests/test_pipeline_factory.py tests/test_formal_pipeline.py tests/test_formal_pipeline_cli.py tests/test_scene_description.py tests/test_pipeline_v1.py tests/test_pipeline_v1_cli.py tests/test_demo_pipeline.py tests/test_demo_cli.py
 ```
 
-覆盖范围包括正常链路、Router fallback、Preprocessor 身份保持、真实图片参考工厂、标准 JSON 与 V1 CLI。
+覆盖范围包括正常链路、Router fallback、Preprocessor 身份保持、SHA 防护、正式组件装配、显式 sensor 载入、真实图片参考工厂、标准 JSON 与两类 CLI。
 
 ## 后续接入要求
 
-正式模型不要直接写入 `v1_controller.py`。统一使用 `pipeline.factory.PipelineComponents` 注册组件，权重和版本通过 `configs/model_registry.yaml` 登记；完整示例见 [正式模型接入指南](../docs/model_integration_guide.md)。`controller.py` 中的 `build_v1_demo_pipeline()` 仍是无权重的接口联调基线。
+正式模型不要直接写入 `v1_controller.py`。统一使用 `pipeline.factory.PipelineComponents` 注册组件，权重和版本通过 `configs/model_registry.yaml` 登记；完整示例见 [正式模型接入指南](../docs/model_integration_guide.md)。`formal.py` 是当前已实现的本地装配入口，`controller.py` 中的 `build_v1_demo_pipeline()` 仍是无权重的接口联调基线。
 
-- 同学 3 替换 `SceneAnalyzer`、`QualityEstimator`、`DecisionEngine`，不得改变 Pipeline 调用顺序。
+- 同学 3 替换 `SceneAnalyzer`、`QualityEstimator`、`DecisionEngine`，不得改变 Pipeline 调用顺序。当前 `decision_v1` 已接入 formal Pipeline，但 `strategy_ablation_v1` 未显示检测收益，故不晋级且不在 test 上调参。
 - 同学 4 替换 `Detector`，Router 只接收 `detector_id`，Detector 只接收 `DetectionRequest`。
 - 同学 5 替换 `IncrementalSelector`；离线 `IncrementalEvaluator` 不进入单帧流程。
 - 同学 6 提供真实 CPU/Ascend backend 计时与 benchmark，不得伪造设备指标。

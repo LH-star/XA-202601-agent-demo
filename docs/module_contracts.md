@@ -8,7 +8,7 @@ Contracts v1 的实施分三步：
 
 1. PR1 新增 `common/contracts_v1.py`、`common/interfaces.py`、序列化规则、11 个 JSON Schema 和契约测试。
 2. PR2 已将 Pipeline、baseline、YOLO adapter、候选选择和 Demo 迁移到 v1；`common/contracts.py` 已删除 legacy dataclass 并稳定重新导出 Contracts v1。
-3. PR3 规划包括正式模型注册、CPU/设备 backend、CI 和自动门禁。当前模型注册基础已存在；正式 backend 与 GitHub Actions 尚未实现，不得把规划写成完成状态。
+3. PR3 规划包括正式模型注册、CPU/设备 backend、CI 和自动门禁。当前模型注册和 Scene/Decision 的 CPU ONNX hybrid backend 已实现；Detector ONNX backend、Ascend backend 与 GitHub Actions 尚未实现，不得把规划写成完成状态。
 
 业务代码在 PR2 之后只能使用：
 
@@ -279,7 +279,7 @@ result = pipeline.run(item)
 
 ### 当前状态与正式替换
 
-Contracts v1、Router、factory、模型注册基础和 reference Pipeline 已完成。Issue #34 的 KRR 契约、`SceneDescriptionResult` 和 `validate_functional_model_assembly()` 契约门禁已完成；这只证明公共接口和 test-double 门禁，不代表正式模型权重已经交付。三种功能固定为场景理解、任务决策和目标检测，IR/SAR 两个 Detector 只算目标检测一种功能，不能替代任务决策。默认 Scene、Quality、Decision、Detector 与 Selector 仍包含 reference；正式实现完成资源登记和集成测试后通过 `PipelineComponents` 替换，不修改 `pipeline/v1_controller.py` 的公共编排语义。GitHub Actions 尚未实现。
+Contracts v1、Router、factory、模型注册基础和 reference Pipeline 已完成。Issue #34 的 KRR 契约、`SceneDescriptionResult` 和 `validate_functional_model_assembly()` 契约门禁已完成。三种功能固定为场景理解、任务决策和目标检测，IR/SAR 两个 Detector 只算目标检测一种功能，不能替代任务决策。`pipeline.formal.build_formal_pipeline()` 已验证 registry SHA256 并装配本地 `scene_v1`、`decision_v1`、`det_ir_v1`、`det_sar_v1`，且通过真实 IR/SAR 单帧 smoke；它不修改 `pipeline/v1_controller.py` 的公共编排语义。默认 Demo、质量和增量 selector 仍包含 reference/proxy，GitHub Actions 与 Ascend 实测尚未实现。
 
 ### 验收命令
 
@@ -449,7 +449,7 @@ strategy = decision_engine.plan(scene, quality)
 
 ### 当前状态与正式替换
 
-`BaselineSceneAnalyzer`、`BasicQualityEstimator` 和 `RuleBasedPlanner` 是 reference：分别依赖元数据/文件名、图像统计和规则，不代表正式四类分类精度或学习式决策。正式实现完成固定 test 评估、资源登记和集成测试后替换 factory 装配中的对应组件。
+`BaselineSceneAnalyzer`、`BasicQualityEstimator` 和 `RuleBasedPlanner` 是 reference：分别依赖元数据/文件名、图像统计和规则，不代表正式四类分类精度或学习式决策。`scene_v1` 已完成固定 test、资源登记和 CPU ONNX Runtime 对齐；`decision_v1` 已完成 train/val 的已知 IR/SAR 模态路由、资源登记和 CPU ONNX Runtime 对齐。二者除 PyTorch formal 入口外，也可由 `pipeline.formal.build_formal_pipeline(runtime="hybrid_onnx")` 通过 typed CPU ONNX adapter 实际调用；IR/SAR Detector 在该模式仍为 PyTorch。`strategy_ablation_v1` 已在同一 test 与同一检测权重下完成，`decision_v1` 低于 `rule_decision_v1`，所以不晋级且不在 test 上调参。无权重 Demo 的默认装配仍保留 reference。正式终态还需 train/val 收益监督的策略 v2、正式增量 Selector、Detector ONNX backend 和 Ascend backend。
 
 晴天、雾天、雨天、遮挡和干扰没有真实监督依据，不得写成 scene 标签或模型已完成能力。
 
@@ -535,7 +535,7 @@ def run_detector(
 
 ### 当前状态与正式替换
 
-`YoloDetector` adapter 和 `postprocess.py` 是正式基础；`baseline.py` 的亮区检测器只是 smoke reference。当前 reference Pipeline 用同类算法模拟 `baseline`、`det_ir`、`det_sar`，不代表三套正式权重已完成。正式模型通过固定 test 指标、坐标恢复测试、资源登记和 Router 集成后替换。
+`YoloDetector` adapter 和 `postprocess.py` 是正式基础；`baseline.py` 的亮区检测器只是 smoke reference。`det_ir_v1` 与 `det_sar_v1` 已完成固定 sensor-only test、权重 SHA256、PT/ONNX 交付和 CPU ONNX Runtime 对齐，资源登记于 `configs/model_registry.yaml`，指标见 `docs/metrics/`。`pipeline.formal.build_formal_pipeline()` 已完成 SHA 校验、Scene/Decision 装配和 Router/fallback 集成，并已实际执行两套 detector；reference Pipeline 仍用亮区算法供 CI/Demo。该 smoke 不替代全 test 评估、策略消融或 Ascend 后端验收。
 
 ### 验收命令
 
@@ -703,7 +703,7 @@ assert isinstance(result, DetectionResult)
 
 ### 当前状态与正式替换
 
-当前只有 Contract、Schema、README 和任务规划，没有真实 Ascend 实测；任何 FPS 或延迟必须标注 backend、设备、warmup 和 measured runs。CPU/ONNX Runtime、OM/ACL 和 310B 结果仍待同学 6 交付，最终必须覆盖所有正式模型，并通过对应 SceneAnalyzer、DecisionEngine 或 Detector adapter 接入。
+当前已有 ONNX 检查、CPU benchmark、通用 Runtime 和 Scene/Decision typed adapter；`hybrid_onnx` formal Pipeline 已把这两个 ONNX 模型接入，同时明确 IR/SAR Detector 仍为 PyTorch。没有真实 Ascend 实测；任何 FPS 或延迟必须标注 backend、设备、warmup 和 measured runs。Detector ONNX 后处理、OM/ACL 和 310B 结果仍待交付，最终必须覆盖所有正式模型，并通过对应 SceneAnalyzer、DecisionEngine 或 Detector adapter 接入。
 
 ### 验收命令
 

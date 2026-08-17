@@ -27,6 +27,9 @@ training:
 
 incremental_data:
   manifest: "docs/incremental_split_manifest.csv"
+  # Set to the official release classes.txt before any real round.  Do not
+  # hand-write future category names in Python or YAML.
+  classes_path: null
   class_filter: [3]
   stage_filter: ["incremental_round_1"]
 

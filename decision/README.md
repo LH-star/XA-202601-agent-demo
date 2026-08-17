@@ -1,107 +1,97 @@
-# Scene Agent 配套质量评估与任务决策
+# 任务决策模块
 
-## 负责人
+## 职责
 
-同学 3；该目录是场景认知岗位的配套决策代码，不是独立第七岗位。
+本目录由同学 3 负责，是场景认知的配套决策层，不是独立第七岗位。它消费 `SceneResult` 与 `QualityResult`，仅产生 `StrategyResult` 中的**请求检测器**与检测参数；不加载检测权重、不解析 Router、不执行检测或 NMS。
 
-## 模块职责
-
-评估 blur、contrast、noise、brightness 等非监督质量属性，并基于场景与质量给出检测器、预处理、输入尺寸和阈值等场景指令。该模块只请求策略，不运行检测器或 NMS；输出由同学 1 Pipeline 传给同学 4 Detector Agent。
-
-## 代码放置位置
-
-`decision/`；其上游 `scene_understanding/`，下游是同学 1 的 Pipeline 与同学 4 的 DetectorRouter。
-
-任务领取、接口交付和验收命令统一见 [同学 3：场景认知与决策交付卡](../docs/issue_backlog.md#同学-3场景认知与决策交付卡)。任务状态只在 backlog 更新，本 README 只说明模块边界和使用方式。
+上游是 `scene_understanding/` 和在线 Pipeline，下游是同学 1 的 `DetectorRouter` 与同学 4 的 `Detector`。详细任务边界、交付卡和验收口径见[同学 3：场景认知与决策交付卡](../docs/issue_backlog.md#同学-3场景认知与决策交付卡)。
 
 ## 当前状态
 
-- QualityEstimator: baseline 已完成，可计算模糊度、对比度、亮度、噪声等基本指标。
-- DecisionEngine: baseline 已完成，基于规则决策（参考 rule_based.py）。
-- 错误路径测试: 已通过 tests/test_quality_baseline.py 覆盖空图、单像素等边界情况。
+- `BasicQualityEstimator`：可用 reference。它计算 blur、contrast、noise、brightness 等**非监督图像属性**，不把天气、遮挡或干扰当监督标签。
+- `RuleBasedPlanner`：可用 reference 和 fallback，对已知传感器请求 `det_ir` 或 `det_sar`，对未知传感器请求 `baseline`。
+- `decision_v1`：本地正式的轻量可部署决策策略模型 v1，固定 `base_split_v1`、seed `20260705`，已完成 PT、ONNX、SHA256 和 CPU ONNX Runtime 对齐；权重与 ONNX 仍是本机 `artifacts/`，未提交 Git。
+- `pipeline.formal.build_formal_pipeline()` 已装配 `LearnedDecisionEngine`，并完成 IR/SAR 实图、Router fallback 追踪和 `strategy_ablation_v1`。无权重的 `build_v1_demo_pipeline()` 仍装配规则决策，供 CI/Demo 使用。
 
-### 当前代码与实际作用
+`decision_v1` 的当前监督是“已知 IR/SAR 传感器对应同模态检测器”的可部署路由基线。验证集路由准确率为 `1.0`，但这一指标**不等于目标检测 mAP 提升**。`strategy_ablation_v1` 已在 106 张 test、同一 Scene/Quality 结果和同一 IR/SAR 正式检测权重下比较：`rule_decision_v1` 本地 101-point mAP50 为 `0.720158`，`decision_v1` 为 `0.704986`。所以 `decision_v1` 不晋级为性能策略，不在 test 上调参；下一版只能以 train/val 检测收益生成监督后再冻结测试。
 
-- `quality_baseline.py` 中的 `BasicQualityEstimator` 生成非监督的图像质量统计，并返回 v1 `QualityResult`。
-- `rule_based.py` 中的 `RuleBasedPlanner` 接收 v1 `SceneResult` 和 `QualityResult`，生成 v1 `StrategyResult`。
-- 请求/实际检测器与 Router fallback 由 V1 Pipeline 记录；这些规则均不是正式 Decision Model。
+项目要求至少三个不同功能模型时，`decision_v1` 负责任务决策功能；IR/SAR 两个 Detector 都属于目标检测这一种功能，不能替代决策模型的独立职责。
 
-当前结论：质量统计和规则决策已接入 V1 Pipeline，正式轻量决策策略模型尚未实现。比赛要求至少三个不同功能模型，`RuleBasedPlanner` 只作为 reference、消融对照和 fallback，不能单独作为正式任务决策模型验收。
+## 接口
 
-正式实现分别实现 `common.interfaces.QualityEstimator` 与 `DecisionEngine`，输出 `QualityResult` 和 `StrategyResult`。DecisionEngine 只选择稳定的 `detector_id`，不加载检测权重；注册与资源规则见 [正式模型接入指南](../docs/model_integration_guide.md)。
+```python
+DecisionEngine.plan(scene: SceneResult, quality: QualityResult) -> StrategyResult
+```
+
+`LearnedDecisionEngine` 的稳定导入与实例化方式如下。`model_path` 必须是本机验证过 SHA256 的正式制品，集成方必须从 registry 显式获取资源，不得从文件名猜版本。
+
+```python
+from decision.adapter import LearnedDecisionEngine
+
+engine = LearnedDecisionEngine(
+    "artifacts/models/decision/decision_v1/model.pth",
+)
+strategy = engine.plan(scene_result, quality_result)
+```
+
+已知 IR/SAR 产生 `det_ir` 或 `det_sar` 请求；`UNKNOWN` 传感器返回 `baseline`，并设置 `fallback_used=True`、warning `unknown_sensor`。请求值不代表最终实际检测器，Pipeline 必须记录 `requested_detector_id`、`resolved_detector_id`、`fallback_used` 和 `fallback_reason`。
+
+最小结果形状：
+
+```json
+{"contract_version":"1.0","frame_id":"ir_air_000001","trace_id":"trace_001","detector_id":"det_ir","preprocess_ops":["raw"],"input_size":[640,512],"conf_threshold":0.25,"nms_threshold":0.45,"fusion_mode":"none","fallback_used":false,"strategy_version":"decision_v1","warnings":[]}
+```
+
+未知传感器的决策 fallback 仍是合法的 `StrategyResult`：
+
+```json
+{"contract_version":"1.0","frame_id":"unknown_000001","trace_id":"trace_001","detector_id":"baseline","preprocess_ops":["raw"],"input_size":[640,512],"conf_threshold":0.25,"nms_threshold":0.45,"fusion_mode":"none","fallback_used":true,"strategy_version":"decision_v1","warnings":["unknown_sensor"]}
+```
+
+## 模型与数据边界
+
+`decision_v1` 的 11 维输入严格来自公共 Contract：四维 scene one-hot、三维 sensor one-hot、`blur_score`、`contrast_score`、`noise_score` 与 `brightness_score`。模型不读取图像文件名、路径、YOLO 标签、检测器实现或测试集标签。
+
+训练仅读取 `docs/scene_manifest.csv` 中的 `train=540` 和 `val=104` 行。test=106 保留给正式端到端评估，不能用来生成监督、选策略或调阈值。正式资源登记在[模型注册表](../configs/model_registry.yaml)，本次指标和局限见[decision_v1 指标](../docs/metrics/decision_v1.json)。
+
+## 本地命令
+
+先按根目录 README 运行 `tools.bootstrap_local_data`，再生成同一台机器上的 `scene_v1` 权重。以下命令在仓库根目录执行。
+
+```powershell
+# 训练固定 decision_v1，并在 val 上选择权重；不会读取 test split
+& ".\.venv\Scripts\python.exe" -m decision.train `
+  --config decision/configs/decision_v1.yaml
+
+# 导出 batch=1 的 [1, 11] ONNX，并与 PyTorch 固定输入输出对照
+& ".\.venv\Scripts\python.exe" -m decision.export_onnx `
+  --config decision/configs/decision_v1.yaml
+
+# 用公共部署工具检查 ONNX、opset、输入输出、SHA256 与 CPU Runtime 对照
+& ".\.venv\Scripts\python.exe" -m deployment.check_onnx `
+  --model artifacts/models/decision/decision_v1/decision_v1.onnx `
+  --spec artifacts/models/decision/decision_v1/model_spec.yaml `
+  --report artifacts/models/deployment/decision_v1/onnx_check.json `
+  --artifact-kind formal
+
+# 决策模型、注册表和接口相关测试
+& ".\.venv\Scripts\python.exe" -m pytest -q `
+  tests/test_decision_model.py tests/test_model_registry.py
+
+# 冻结 test 的策略比较；只评估，不在 test 上调参
+& ".\.venv\Scripts\python.exe" -m tools.evaluate_strategy_ablation `
+  --dataset artifacts\yolo_dataset `
+  --output artifacts\runs\strategy_ablation_v1\strategy_ablation.csv `
+  --metrics docs\metrics\strategy_ablation_v1.json
+```
+
+上述 CPU 对齐与 micro-benchmark 不代表 310B、OM、ACL 或整链路 FPS。那些结果只能由 `deployment/` 在真实设备环境中补充。
 
 ## MVP/reference 边界
 
-- `BasicQualityEstimator` 是非监督统计 reference，不是天气识别器或学习式质量模型。
-- `RuleBasedPlanner` 是可解释规则 baseline，可用于固定策略对照和 fallback，但不能宣称为训练得到的 Decision Model。
-- 两者当前被 reference Pipeline 使用；Router fallback 仍由 Pipeline 负责记录。
-- YOLO 推理、NMS 和检测器加载不属于本模块。
+- `quality_baseline.py` 与 `rule_based.py` 是 MVP/reference，实现接口联调、可解释 fallback 和消融基线，不是学习式质量/决策模型。
+- `model.py`、`train.py`、`adapter.py`、`export_onnx.py` 与 `configs/decision_v1.yaml` 构成 `decision_v1` 本地正式模型交付。
+- `decision_v1` 只证明可复现的已知模态路由与 CPU ONNX 等价。`strategy_ablation_v1` 已表明它未带来检测收益，不能替代 `rule_decision_v1` 作为当前性能基准，更不证明硬件性能。
+- 检测权重加载、实际 detector fallback、NMS、原图坐标恢复和增量候选选择不属于本目录。
 
-**退役条件：**学习式实现完成契约测试、策略消融、模型登记并通过 `PipelineComponents` 接入后，可以停止把统计/规则组件作为默认装配。`RuleBasedPlanner` 若仍承担可解释 fallback 或消融基线，应继续保留并明确用途；只有无默认、fallback、测试和实验引用时才可删除。
-
-### 负责人接下来要完成的事项
-
-- 实现 v1 `QualityEstimator.assess(ImageInput, trace_id)`，质量分数只表示图像属性，不作为天气监督标签。
-- 使用 train/val 上固定候选策略的检测收益生成策略监督，训练轻量决策树或小型 MLP，实现 v1 `DecisionEngine.plan(SceneResult, QualityResult)` 并输出 `StrategyResult`。
-- 导出决策模型 ONNX 并交给同学 6；规则策略继续承担 unknown 和 backend 不可用时的 fallback。
-- 只请求 `detector_id` 和检测参数，不在决策模块中加载检测器或执行 NMS。
-- 完成固定策略与决策模型的同数据、同权重消融实验；test 只用于最终评估，不用于生成策略标签或选择动作。
-
-## 输入类型（v1）
-
-`QualityEstimator` 接收 `ImageInput`、`trace_id`；`DecisionEngine` 接收 `SceneResult`、`QualityResult`。
-
-## 输出类型（v1）
-
-`QualityResult` 与 `StrategyResult`。
-
-## 必须实现的 Protocol
-
-```python
-class QualityEstimator(Protocol):
-    def assess(self, item: ImageInput, trace_id: str) -> QualityResult: ...
-
-class DecisionEngine(Protocol):
-    def plan(self, scene: SceneResult, quality: QualityResult) -> StrategyResult: ...
-```
-
-## 最小实现模板
-
-```python
-from common.contracts import QualityLevel, QualityResult
-
-class MyQualityEstimator:
-    def assess(self, item, trace_id):
-        return QualityResult(item.meta.frame_id, trace_id, 0.0, 0.0, 0.0, 0.0,
-                             QualityLevel.UNKNOWN, "quality_stub_v1")
-```
-
-```json
-{"contract_version":"1.0","frame_id":"ir_air_000001","trace_id":"trace_001","blur_score":0.0,"contrast_score":0.0,"noise_score":0.0,"brightness_score":0.0,"quality_level":"unknown","model_version":"quality_stub_v1","warnings":[]}
-```
-
-```json
-{"contract_version":"1.0","frame_id":"ir_air_000001","trace_id":"trace_001","detector_id":"det_ir","preprocess_ops":["raw"],"input_size":[640,512],"conf_threshold":0.25,"nms_threshold":0.45,"fusion_mode":"none","fallback_used":false,"strategy_version":"decision_stub_v1","warnings":[]}
-```
-
-## 如何单独运行
-
-当前尚无正式 CLI，负责人完成模块后必须补充。
-
-## 测试
-
-当前规则 baseline 由 `tests/test_demo_pipeline.py` 覆盖；正式实现必须新增 Quality/Decision Protocol、阈值范围、未知输入 fallback 与策略消融测试。
-
-## 禁止事项
-
-- 不让 `Detector` 接收完整 `StrategyResult`；Pipeline 只提取 `DetectionRequest`。
-- 不实现模型路由、NMS、YOLO 推理或检测 mAP。
-- 不重新定义公共 v1 类型，且不把质量属性当成真实天气监督标签。
-- 不修改数据、split、classes 或提交权重。
-
-## PR 验收标准
-
-- 两个 Protocol 的签名精确匹配 `common/interfaces.py`；
-- `StrategyResult.detector_id` 是请求值，降级事实由 Pipeline/Router 记录；
-- 所有阈值有限且在 `[0, 1]`，warning 为唯一 snake_case code；
-- 测试、复现配置和本 README 同步更新。
+**退役条件：**formal Pipeline 注入、冻结 test 消融和 fallback 记录已经完成，但结果尚不支持退役。只有后续策略在 train/val 上确定动作与阈值、冻结后 test 明确优于 `rule_decision_v1`，并且所有正常/fallback 回归测试通过时，规则决策才可以退役；不得为了满足此条件在 test 上调参。`BasicQualityEstimator` 可继续作为非监督质量特征提取器；若替换，必须保持 `QualityResult` Contract 与数值边界。

@@ -1,0 +1,80 @@
+{
+  "status": "routing_ablation_complete",
+  "evaluation_scope": "route_and_detection",
+  "evaluation_split": "test",
+  "row_count": 212,
+  "strategy_versions": {
+    "rule_decision_v1": "rule_decision_v1",
+    "decision_v1": "decision_v1@1.0.0"
+  },
+  "summary": [
+    {
+      "policy_id": "decision_v1",
+      "test_frames": 106,
+      "route_accuracy_against_sensor": 1.0,
+      "fallback_count": 0,
+      "det_ir_requested": 83,
+      "det_sar_requested": 23,
+      "baseline_requested": 0,
+      "mean_conf_threshold": 0.25
+    },
+    {
+      "policy_id": "rule_decision_v1",
+      "test_frames": 106,
+      "route_accuracy_against_sensor": 1.0,
+      "fallback_count": 0,
+      "det_ir_requested": 83,
+      "det_sar_requested": 23,
+      "baseline_requested": 0,
+      "mean_conf_threshold": 0.225
+    }
+  ],
+  "detection_metric": "mAP50",
+  "detection_metrics": {
+    "rule_decision_v1": {
+      "metric": "local_101_point_ap_iou_0.50",
+      "map50": 0.720158006398914,
+      "ap50_by_class": {
+        "0": 0.2469835283537673,
+        "1": 0.9557051371238391,
+        "2": 0.8344111585071552,
+        "3": 0.8435322016108943
+      },
+      "ground_truth_boxes": 420,
+      "prediction_boxes": 366,
+      "classes_with_ground_truth": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "detector_model_versions": [
+        "det_ir_v1@1.0.0",
+        "det_sar_v1@1.0.0"
+      ]
+    },
+    "decision_v1": {
+      "metric": "local_101_point_ap_iou_0.50",
+      "map50": 0.7049856545105734,
+      "ap50_by_class": {
+        "0": 0.20504992322854887,
+        "1": 0.9557051371238391,
+        "2": 0.8344111585071552,
+        "3": 0.8247763991827505
+      },
+      "ground_truth_boxes": 420,
+      "prediction_boxes": 355,
+      "classes_with_ground_truth": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "detector_model_versions": [
+        "det_ir_v1@1.0.0",
+        "det_sar_v1@1.0.0"
+      ]
+    }
+  },
+  "limitations": "mAP50 is a local 101-point IoU=0.50 comparison after model and threshold freeze; it is not a replacement for the detector owner's native benchmark report."
+}

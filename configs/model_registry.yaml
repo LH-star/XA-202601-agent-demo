@@ -9,9 +9,77 @@ models:
     dataset_version: base_split_v1
     reproduce_command: >-
       python -m scene_understanding.evaluate
-      --manifest docs/scene_manifest.csv
-      --model artifacts/models/scene/scene_v1
-    sha256: 714b067000094d5ede92c26d96a182d13885a387fcf75ef6504ee8270e9dc58a
+      --config scene_understanding/configs/scene_v1.yaml
+    sha256: 93e06415ddbb7f24b3d942135d66f01b2d0d6a3e0110f228bc1f95a9e961ba38
     input_size: [224, 224]
     config_path: scene_understanding/configs/scene_v1.yaml
     metrics_path: docs/metrics/scene_v1.json
+
+  - model_id: decision_v1
+    version: "1.0.0"
+    owner: student_3
+    module: decision
+    backend: pytorch
+    artifact_path: artifacts/models/decision/decision_v1/model.pth
+    dataset_version: base_split_v1
+    reproduce_command: >-
+      python -m decision.train --config decision/configs/decision_v1.yaml
+    sha256: ac89d342c0337f9fa7517bb01ecef467042536723161f6e9ba330f2790ed2510
+    config_path: decision/configs/decision_v1.yaml
+    metrics_path: docs/metrics/decision_v1.json
+
+  - model_id: scene_v1_onnx
+    version: "1.0.0"
+    owner: student_6
+    module: scene
+    backend: onnxruntime_cpu
+    artifact_path: artifacts/models/scene/scene_v1/scene_v1.onnx
+    dataset_version: base_split_v1
+    reproduce_command: >-
+      python -m scene_understanding.export_onnx
+      --config scene_understanding/configs/scene_v1.yaml
+    sha256: 77086ce3ee23b954dc37bb91484475be322d26b7d8c7b9705e6383d9fcf015a0
+    input_size: [224, 224]
+    config_path: scene_understanding/configs/scene_v1.yaml
+    metrics_path: docs/metrics/scene_v1.json
+
+  - model_id: decision_v1_onnx
+    version: "1.0.0"
+    owner: student_6
+    module: decision
+    backend: onnxruntime_cpu
+    artifact_path: artifacts/models/decision/decision_v1/decision_v1.onnx
+    dataset_version: base_split_v1
+    reproduce_command: >-
+      python -m decision.export_onnx --config decision/configs/decision_v1.yaml
+    sha256: 9fc586dc358b53280517ee5f24d8961b68f16d7c2c1afcc63f906217bb1bf8db
+    config_path: decision/configs/decision_v1.yaml
+    metrics_path: docs/metrics/decision_v1.json
+
+  - model_id: det_ir_v1
+    version: "1.0.0"
+    owner: student_4
+    module: detection
+    backend: pytorch
+    artifact_path: artifacts/models/detection/det_ir_v1/model.pt
+    dataset_version: base_split_v1
+    reproduce_command: >-
+      python -m detection.evaluate --config detection/configs/det_ir_v1.yaml
+    sha256: 5d2ac8e5876c127eb1d3d4e87ed6360d9ea5ba4e254cf7839f8d0f352c7eb8e1
+    input_size: [640, 640]
+    config_path: detection/configs/det_ir_v1.yaml
+    metrics_path: docs/metrics/det_ir_v1.json
+
+  - model_id: det_sar_v1
+    version: "1.0.0"
+    owner: student_4
+    module: detection
+    backend: pytorch
+    artifact_path: artifacts/models/detection/det_sar_v1/model.pt
+    dataset_version: base_split_v1
+    reproduce_command: >-
+      python -m detection.evaluate --config detection/configs/det_sar_v1.yaml
+    sha256: cb000c7757f49175890fe263b8f0628fca3c324306ad9c205eac366309eeb568
+    input_size: [640, 640]
+    config_path: detection/configs/det_sar_v1.yaml
+    metrics_path: docs/metrics/det_sar_v1.json
