@@ -189,15 +189,30 @@ def test_decision_training_row_selection_never_accepts_test_rows() -> None:
         select_policy_rows(rows, "test")
 
 
-def test_decision_provenance_records_the_python_runtime() -> None:
+def test_decision_provenance_records_the_python_runtime(tmp_path: Path) -> None:
     from decision.experiment import load_decision_config
     from decision.train import _decision_provenance
 
     root = Path(__file__).resolve().parents[1]
-    config = load_decision_config(root / "decision" / "configs" / "decision_v1.yaml")
+    base_config = load_decision_config(root / "decision" / "configs" / "decision_v1.yaml")
+    scene_weight = tmp_path / "scene_v1.pth"
+    scene_weight.write_bytes(b"scene-weight-for-provenance")
+    config = replace(base_config, scene_model_path=scene_weight)
     provenance = _decision_provenance(config)
 
     assert provenance["environment"]["python"] == sys.version.split()[0]
+
+
+def test_decision_provenance_rejects_a_missing_formal_scene_weight(tmp_path: Path) -> None:
+    from decision.experiment import DecisionExperimentError, load_decision_config
+    from decision.train import _decision_provenance
+
+    root = Path(__file__).resolve().parents[1]
+    base_config = load_decision_config(root / "decision" / "configs" / "decision_v1.yaml")
+    config = replace(base_config, scene_model_path=tmp_path / "missing_scene.pth")
+
+    with pytest.raises(DecisionExperimentError, match="formal scene weight does not exist"):
+        _decision_provenance(config)
 
 
 def test_formal_decision_export_writes_runtime_checked_onnx_artifacts(tmp_path: Path) -> None:
@@ -213,7 +228,13 @@ def test_formal_decision_export_writes_runtime_checked_onnx_artifacts(tmp_path: 
         DecisionPolicyNetwork(hidden_size=base_config.hidden_size).state_dict(),
         output_root / "model.pth",
     )
-    config = replace(base_config, output_root=output_root)
+    scene_weight = tmp_path / "scene_v1.pth"
+    scene_weight.write_bytes(b"scene-weight-for-provenance")
+    config = replace(
+        base_config,
+        output_root=output_root,
+        scene_model_path=scene_weight,
+    )
 
     result = export_formal_decision_onnx(config)
 

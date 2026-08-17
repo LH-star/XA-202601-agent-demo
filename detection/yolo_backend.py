@@ -66,6 +66,7 @@ class YoloDetector:
                 conf=request.conf_threshold,
                 iou=request.nms_threshold,
                 device=self.device,
+                rect=False,
                 verbose=False,
             )
             boxes_object = predictions[0].boxes

@@ -1387,7 +1387,9 @@ def test_affected_module_detection_readme_explains_interface_migration():
         section,
         ("model_version 可省略", "model_version 可从权重文件名推断"),
     )
-    assert "`partial`" in _level_two_section(content, "当前状态")
+    status = _level_two_section(content, "当前状态")
+    assert "`formal_local_cpu_validated`" in status
+    assert "`OnnxYoloDetector`" in status
 
     blocks = re.findall(r"```python\s*(.*?)```", section, flags=re.DOTALL)
     constructor_blocks = [

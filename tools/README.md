@@ -4,7 +4,7 @@
 
 `tools/` 提供数据审计、数据集生成、manifest 生成、训练环境门禁，以及 reference Pipeline、local formal Pipeline 和 Demo 的公共 CLI。它们用于把数据工程和运行链路变成可重复执行、可由测试验收的命令。
 
-公共命令可用不等于正式模型已训练或部署，更不等于比赛整链路已完成。`run_pipeline_v1` 与 `run_demo` 运行 Contracts v1 reference 基线；`run_formal_pipeline` 会校验本机已登记权重并装配 local formal Scene/Decision/IR/SAR Detector；`evaluate_strategy_ablation` 冻结 test 比较 `rule_decision_v1` 与 `decision_v1`，只输出结果且不在 test 上调参。它不声称官方增量、OM/ACL 或 Ascend 部署已经完成。
+公共命令可用不等于正式模型已训练或部署，更不等于比赛整链路已完成。`run_pipeline_v1` 与 `run_demo` 运行 Contracts v1 reference 基线；`run_formal_pipeline` 会校验本机已登记权重并装配 local formal Scene/Decision/IR/SAR Detector，`--runtime onnx` 可运行三类模型的 CPU ONNX Runtime 路径；`evaluate_strategy_ablation` 冻结 test 比较 `rule_decision_v1` 与 `decision_v1`，只输出结果且不在 test 上调参。它不声称官方增量、OM/ACL 或 Ascend 部署已经完成。
 
 ## 两种调用方式
 
