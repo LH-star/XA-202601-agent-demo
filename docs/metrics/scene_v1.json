@@ -58,7 +58,7 @@
   ],
   "limitations": [
     "CPU ONNX Runtime alignment and benchmark are not an Ascend 310B measurement.",
-    "The default Pipeline still uses the reference scene analyzer until the formal factory injection task is completed.",
+    "The reference demo Pipeline still uses the reference scene analyzer; pipeline.formal loads scene_v1 after registry SHA256 verification.",
     "Weights, ONNX files, and reference tensors remain local artifacts and are not tracked by Git."
   ]
 }

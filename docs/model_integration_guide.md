@@ -35,31 +35,17 @@ print(det_ir.dataset_version, det_ir.reproduce_command)
 
 ## 正式装配位置
 
-同学 1 不要求其他成员修改 `pipeline/v1_controller.py`。各岗位交付实现类后，在独立的集成入口中构造 `PipelineComponents`：
+同学 1 不要求其他成员修改 `pipeline/v1_controller.py`。当前本地正式制品已由独立入口装配，优先直接使用：
 
 ```python
-from pipeline.factory import PipelineComponents, build_pipeline
+from pipeline.formal import build_formal_pipeline
 
-components = PipelineComponents(
-    preprocessor=MyPreprocessor(),
-    scene_analyzer=MySceneAnalyzer("artifacts/models/scene/scene_v1/model.pt"),
-    quality_estimator=MyQualityEstimator(),
-    decision_engine=MyDecisionEngine(
-        "artifacts/models/decision/decision_v1/model.pt"
-    ),
-    detectors={
-        "baseline": BaselineDetectorAdapter(...),
-        "det_ir": IrYoloDetector("artifacts/models/detection/det_ir_v1/model.pt"),
-        "det_sar": SarYoloDetector("artifacts/models/detection/det_sar_v1/model.pt"),
-    },
-    incremental_selector=MyIncrementalSelector(),
-    default_detector_id="baseline",
-    backend="cpu",
-)
-pipeline = build_pipeline(components)
+# 读取 configs/model_registry.yaml，验证四个本地权重 SHA256，
+# 再构造 PixelSceneAnalyzer、LearnedDecisionEngine 与两套 YoloDetector。
+pipeline = build_formal_pipeline(device="cpu")
 ```
 
-`detectors` 的键必须等于实现对象的 `detector_id`。决策模块只请求 detector ID；`DetectorRouter` 只解析 ID；请求和实际路由结果写入 `PipelineResult.requested_detector_id` 与 `resolved_detector_id`。
+`build_formal_pipeline()` 不改动公共编排器，仍通过 `PipelineComponents` 组装；它保留 `baseline` 作为 unknown sensor 的显式策略 fallback。`detectors` 的键必须等于实现对象的 `detector_id`。决策模块只请求 detector ID；`DetectorRouter` 只解析 ID；请求和实际路由结果写入 `PipelineResult.requested_detector_id` 与 `resolved_detector_id`。`StrategyResult.fallback_used` 是决策主动请求 baseline 的标记，`PipelineResult.fallback_used/fallback_reason` 只记录 Router/Detector 后续发生的实际降级。
 
 ## 各模块最小实现
 

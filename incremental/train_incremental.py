@@ -62,6 +62,18 @@ def _assert_no_base_train_references(config: dict[str, Any]) -> None:
         )
 
 
+def _configured_class_names(incremental_data: dict[str, Any]) -> dict[int, str] | None:
+    """Load future class names only from the released official classes file."""
+    raw_path = incremental_data.get("classes_path")
+    if raw_path is None:
+        return None
+    if not isinstance(raw_path, str) or not raw_path.strip():
+        raise SystemExit("incremental_data.classes_path must be a non-empty path or null")
+    from incremental.data_config import load_class_names_file
+
+    return load_class_names_file(Path(raw_path.strip()))
+
+
 def _resolve_config(
     config_path: Path,
     base_checkpoint: str | None,
@@ -174,6 +186,7 @@ def _train_with_ultralytics(
         stage_filter=set(
             config.get("incremental_data", {}).get("stage_filter", [])
         ),
+        class_names=_configured_class_names(config.get("incremental_data", {})),
     )
     print(f"Incremental data YAML: {data_yaml_path}")
     print(f"  Train images : {data_summary['train_images']}")

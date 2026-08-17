@@ -98,6 +98,40 @@ class ONNXRuntimeBackend:
         input_value = np.random.default_rng(20260705).standard_normal(shape)
         return input_info.name, input_value.astype(self._numpy_dtype(input_info.type))
 
+    def run(self, input_value: np.ndarray) -> tuple[np.ndarray, ...]:
+        """Run one caller-supplied finite input through the single-input model.
+
+        Unlike :meth:`inference`, this method never manufactures a random input
+        and never performs reference-artifact comparison.  It is the narrow
+        runtime primitive used by typed scene/decision adapters.
+        """
+        input_info = self._single_input()
+        value = np.asarray(input_value)
+        expected_dtype = self._numpy_dtype(input_info.type)
+        if value.dtype != expected_dtype:
+            raise ValueError(
+                f"runtime input dtype mismatch: expected {expected_dtype}, got {value.dtype}"
+            )
+        if value.ndim != len(input_info.shape):
+            raise ValueError(
+                f"runtime input rank mismatch: expected {len(input_info.shape)}, got {value.ndim}"
+            )
+        for index, (actual, expected) in enumerate(zip(value.shape, input_info.shape)):
+            if isinstance(expected, int) and actual != expected:
+                raise ValueError(
+                    f"runtime input shape mismatch at axis {index}: expected {expected}, got {actual}"
+                )
+        if not np.isfinite(value).all():
+            raise ValueError("runtime input contains NaN or Inf")
+        try:
+            outputs = tuple(np.asarray(output) for output in self.session.run(None, {input_info.name: value}))
+        except Exception as exc:
+            raise RuntimeError(f"onnxruntime inference failed: {exc}") from exc
+        output_check = self._check_outputs(list(outputs))
+        if output_check["status"] != "PASS":
+            raise ValueError(output_check["reason"])
+        return outputs
+
     def _load_reference_input(self, reference: Mapping[str, Any]) -> tuple[str, np.ndarray]:
         input_path = reference.get("input")
         if not input_path:

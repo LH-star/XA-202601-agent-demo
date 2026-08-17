@@ -1,0 +1,16 @@
+model_id: decision_v1
+model_version: "1.0.0"
+seed: 20260705
+scene_manifest_path: docs/scene_manifest.csv
+scene_model_path: artifacts/models/scene/scene_v1/model.pth
+output_root: artifacts/models/decision/decision_v1
+training_splits: [train, val]
+detector_classes: [det_ir, det_sar]
+feature_dim: 11
+hidden_size: 8
+epochs: 60
+batch_size: 64
+learning_rate: 0.01
+device: cpu
+onnx:
+  opset: 17

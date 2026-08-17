@@ -16,7 +16,9 @@ TOOLS = [
     "check_training_environment",
     "make_processed_yolo_dataset",
     "prepare_yolo_dataset",
+    "evaluate_strategy_ablation",
     "run_demo",
+    "run_formal_pipeline",
     "run_pipeline_v1",
 ]
 

@@ -30,6 +30,10 @@ import yaml
 
 from incremental.manifest import _EXPECTED_COLUMNS, _parse_class_ids, validate_stage
 
+
+REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+_CANONICAL_CLASS_CONFIG = REPOSITORY_ROOT / "configs" / "data_split_v1.yaml"
+
 # ---------------------------------------------------------------------------
 # Sentinel: stages that must NEVER enter incremental training data.
 # ---------------------------------------------------------------------------
@@ -82,13 +86,63 @@ def _validate_training_stages(
         )
 
 
-# Sentinel value that the YOLO data.yaml loader ignores.
-_YOLO_NAMES: dict[int, str] = {
-    0: "soldier",
-    1: "small_aircraft",
-    2: "warship",
-    3: "tank",
-}
+def _class_name_mapping(names: object, *, source: Path) -> dict[int, str]:
+    if not isinstance(names, list) or not names:
+        raise ValueError(f"{source} must define a non-empty classes list")
+    if any(not isinstance(name, str) or not name.strip() for name in names):
+        raise ValueError(f"{source} classes must contain non-empty strings")
+    normalized = [name.strip() for name in names]
+    if len(set(normalized)) != len(normalized):
+        raise ValueError(f"{source} classes must not contain duplicates")
+    return dict(enumerate(normalized))
+
+
+def load_canonical_class_names() -> dict[int, str]:
+    """Load base class names from the frozen split config, never literals."""
+    try:
+        raw = yaml.safe_load(_CANONICAL_CLASS_CONFIG.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, yaml.YAMLError) as exc:
+        raise ValueError(
+            f"cannot read canonical class config: {_CANONICAL_CLASS_CONFIG}"
+        ) from exc
+    names = raw.get("classes") if isinstance(raw, dict) else None
+    return _class_name_mapping(names, source=_CANONICAL_CLASS_CONFIG)
+
+
+def load_class_names_file(path: str | Path) -> dict[int, str]:
+    """Read an official ``classes.txt`` for a future incremental release."""
+    classes_path = Path(path).resolve()
+    try:
+        lines = classes_path.read_text(encoding="utf-8-sig").splitlines()
+    except (OSError, UnicodeError) as exc:
+        raise ValueError(f"cannot read official classes file: {classes_path}") from exc
+    return _class_name_mapping([line.strip() for line in lines if line.strip()], source=classes_path)
+
+
+def _merge_official_class_names(
+    canonical_names: Mapping[int, str],
+    supplied_names: Mapping[int, str] | None,
+) -> dict[int, str]:
+    """Add future class names while preventing silent base class remapping."""
+    result = dict(canonical_names)
+    if supplied_names is None:
+        return result
+    for class_id, class_name in supplied_names.items():
+        if isinstance(class_id, bool) or not isinstance(class_id, int) or class_id < 0:
+            raise ValueError("class_names keys must be non-negative integers")
+        if not isinstance(class_name, str) or not class_name.strip():
+            raise ValueError("class_names values must be non-empty strings")
+        normalized_name = class_name.strip()
+        canonical_name = canonical_names.get(class_id)
+        if canonical_name is not None and canonical_name != normalized_name:
+            raise ValueError(
+                f"official class_names remap canonical class {class_id}: "
+                f"expected {canonical_name!r}, got {normalized_name!r}"
+            )
+        result[class_id] = normalized_name
+    if len(set(result.values())) != len(result):
+        raise ValueError("class_names must not assign one name to multiple class IDs")
+    return result
 
 
 def _resolve_manifest_relative_path(
@@ -282,9 +336,7 @@ def build_proxy_data_yaml(
 
     all_class_ids = old_set | new_set
     total_classes = max(all_class_ids) + 1
-    known_names = dict(_YOLO_NAMES)
-    if class_names is not None:
-        known_names.update(class_names)
+    known_names = _merge_official_class_names(load_canonical_class_names(), class_names)
     unknown_name_ids = sorted(all_class_ids - set(known_names))
     if unknown_name_ids:
         raise ValueError(

@@ -11,8 +11,8 @@
 | 1 | 环境与数据门禁 | `base_split_v1`、IR/SAR sensor view、训练依赖和全量测试稳定 |
 | 2 | IR/SAR 正式检测基座 | `det_ir_v1`、`det_sar_v1` 的固定 test mAP50、SHA256、PT/ONNX 交付 |
 | 3 | scene_v1 正式接入 | 像素场景模型复验、adapter、ONNX 和模型注册完成 |
-| 4 | `decision_v1` | 仅用 train/val 检测收益构建监督，规则策略保留为 fallback |
-| 5 | 正式 Pipeline | 三个不同功能模型通过 `PipelineComponents` 装配，IR/SAR 实图和 fallback 可运行 |
+| 4 | `decision_v1` | 当前已完成已知模态路由基线；后续只用 train/val 检测收益扩展监督，规则策略保留为 fallback |
+| 5 | 正式 Pipeline | 本地正式装配、IR/SAR 实图、显式 unknown fallback 与 `strategy_ablation_v1` 已完成；学习策略未提升，后续只补 train/val 策略 v2、正式增量与部署 backend |
 | 6 | 官方类别增量 | 等待官方 `incremental_round_N` 数据；不得使用 base 图像或标签训练 |
 | 7 | ONNX/OM/ACL 与 310B | 先完成 ONNX Runtime CPU 对齐；板卡与 CANN 可用后补真实 OM、ACL、FPS |
 | 8 | 冻结交付 | 复现实验、发布验收、报告和演示视频完成后才进入提交窗口 |
@@ -591,18 +591,18 @@ docs/onnx-export-spec
 
 | Issue | 负责人 | 任务 | 依赖 | 交付物 | 验收 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `W3-S1-01` | 同学 1 | Contracts v1 正式组件装配 | W2-S1-01/02、W2-S3-01、W2-S4-01/02、W3-S3-01 | 正式 factory、registry、fallback、阶段日志 | 三个不同功能模型真实执行；记录 requested/resolved detector 与 fallback 原因 | 依赖阻塞 |
+| `W3-S1-01` | 同学 1 | Contracts v1 正式组件装配 | W2-S1-01/02、W2-S3-01、W2-S4-01/02、W3-S3-01 | 正式 factory、registry、fallback、阶段日志 | 三个不同功能模型真实执行；记录 requested/resolved detector 与 fallback 原因 | 本地完成：SHA 校验、正式装配、IR/SAR 实图与 unknown strategy fallback smoke 已通过 |
 | `W3-S2-01` | 同学 2 | 生成分模态增强候选并维护排除清单 | W2-S2-01 | 增强报告、`excluded_samples.csv` | 标签 hash 不变、参数可追溯；不阻塞 raw 检测 baseline | 暂缓 |
-| `W3-S3-01` | 同学 3 | 轻量可部署决策策略模型 v1 | W2-S3-01、W2-S4-01/02 | 决策树/小型 MLP、StrategyResult、ONNX、规则 fallback | train/val 收益生成策略监督；test 不生成标签；可注入 Pipeline | 依赖阻塞 |
-| `W3-S3-02` | 同学 3 | 固定策略 vs 决策策略消融 | W3-S3-01、W2-S4-01/02 | `docs/strategy_ablation.csv` | 同一 test split、同检测权重完成对比 | 依赖阻塞 |
+| `W3-S3-01` | 同学 3 | 轻量可部署决策策略模型 v1 | W2-S3-01、W2-S4-01/02 | 决策树/小型 MLP、StrategyResult、ONNX、规则 fallback | train/val 收益生成策略监督；test 不生成标签；可注入 Pipeline | 部分完成：本地已知模态路由 MLP/ONNX 已交付并由 formal Pipeline 注入；检测收益监督待完成 |
+| `W3-S3-02` | 同学 3 | 固定策略 vs 决策策略消融 | W3-S3-01、W2-S4-01/02 | `docs/metrics/strategy_ablation_v1.json`、运行 CSV | 同一 test split、同检测权重完成对比 | 本地完成：`rule_decision_v1` mAP50 `0.720158`，`decision_v1` `0.704986`；不晋级且不在 test 上调参 |
 | `W3-S3-03` | 同学 3 | 场景描述输出与示例分析 | W2-S1-02、W2-S3-01、QualityResult | 可审计场景描述、unknown 语义、样例报告 | 不虚构天气标签；描述可回溯到结构化字段 | 依赖阻塞 |
 | `W3-S4-01` | 同学 4 | PT/ONNX/OM 后处理与原图坐标一致性 | W2-S4-01/02 | 后处理配置、坐标恢复、可视化与跨 backend 对照 | 输出原图 `xyxy_pixels`；仅配置为 host 时执行 NMS | 依赖阻塞 |
 | `W3-S5-01` | 同学 5 | 无旧数据 KD/LwF 优化 | W2-S5-01、官方多轮增量数据 | distillation、候选版本和消融表 | 与无蒸馏 baseline 使用同一增量轮次比较 | 依赖阻塞 |
-| `W3-S6-01` | 同学 6 | ONNX Runtime CPU backend、benchmark 与 Pipeline 计时接入 | W2-S6-01、W3-S1-01 | ORT backend、benchmark、现有计时接入 | 平均/P95/FPS 与环境可追溯，不重复实现 Pipeline Timer | 依赖阻塞 |
+| `W3-S6-01` | 同学 6 | ONNX Runtime CPU backend、benchmark 与 Pipeline 计时接入 | W2-S6-01、W3-S1-01 | ORT backend、benchmark、Scene/Decision hybrid adapter 与计时接入 | 平均/P95/FPS 与环境可追溯，不重复实现 Pipeline Timer | 部分完成：Scene/Decision 已由 `hybrid_onnx` 接入；Detector ONNX/OM 与硬件结果仍阻塞 |
 
 `W3-S1-01` 发布前必须至少具备正式 Scene adapter、Decision adapter 和 Detector adapter；三个组件必须执行不同功能，IR/SAR 两个检测器不能替代任务决策模型。实现沿用已评审 Contract，不新增平行 Pipeline。正式装配必须提交 `configs/model_registry.yaml`、验证登记 SHA256，确认默认检测器与候选检测器使用兼容的输入/预处理约定，或者在 fallback 时为实际检测器重新构造请求。最终结果必须同时记录 `requested_detector_id`、`resolved_detector_id`、`fallback_used` 和 `fallback_reason`。
 
-`W3-S3-01` 使用 train/val 上固定候选策略的检测收益构建策略标签，训练小型决策树或 MLP；规则策略只作为 fallback。不得使用 test 选择动作或生成监督。`W3-S4-01` 只在配置声明 host 后处理时执行 NMS，并以 PT/ONNX/OM 同输入结果和原图坐标恢复作为验收。`W3-S6-01` 复用 Pipeline 已有阶段计时，只增加 ORT backend、离线 benchmark 和正式装配所需的计时对接。
+`W3-S3-01` 的当前 `decision_v1` 已交付已知 IR/SAR 模态到 `det_ir/det_sar` 的轻量 MLP 路由、ONNX 与 CPU 对齐；它不是检测收益策略，也不宣称 mAP 提升。`strategy_ablation_v1` 已经使用冻结 test 完成一次同权重比较，结果低于 `rule_decision_v1`，故保持规则策略为当前性能基准，明确不在 test 上调参。后续策略版本才使用 train/val 上固定候选策略的检测收益构建标签；规则策略只作为 fallback。不得使用 test 选择动作或生成监督。`W3-S4-01` 只在配置声明 host 后处理时执行 NMS，并以 PT/ONNX/OM 同输入结果和原图坐标恢复作为验收。`W3-S6-01` 复用 Pipeline 已有阶段计时，只增加 ORT backend、离线 benchmark 和正式装配所需的计时对接。
 
 ## 6. 第 4 周：第一阶段报告和接口冻结
 

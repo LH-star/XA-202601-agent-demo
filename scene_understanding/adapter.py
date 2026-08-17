@@ -5,8 +5,11 @@ from common.contracts import ImageInput, SceneResult, SceneLabel, SensorType
 from scene_understanding.preprocessing import build_scene_evaluation_transform
 
 class PixelSceneAnalyzer:
-    def __init__(self, model_path, device='cpu'):
+    def __init__(self, model_path, device='cpu', model_version='scene_v1'):
+        if not isinstance(model_version, str) or not model_version.strip():
+            raise ValueError("model_version must be a non-empty string")
         self.device = device
+        self.model_version = model_version.strip()
 
         # 加载模型
         from scene_understanding.model import build_scene_model, load_scene_weights
@@ -53,6 +56,6 @@ class PixelSceneAnalyzer:
             scene_label=scene_label,
             sensor_type=sensor,
             scene_confidence=scene_confidence,
-            model_version="scene_v1",
+            model_version=self.model_version,
             warnings=(),
         )

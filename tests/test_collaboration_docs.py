@@ -283,8 +283,9 @@ def test_tools_readme_documents_public_cli_and_transaction_workflows():
             "build_scene_manifest",
             "make_processed_yolo_dataset",
             "prepare_yolo_dataset",
-            "run_demo",
-            "run_pipeline_v1",
+        "run_demo",
+        "evaluate_strategy_ablation",
+        "run_pipeline_v1",
             "python -m tools.",
             "python tools/",
             "两种调用方式",
@@ -372,6 +373,8 @@ def test_tools_readme_documents_public_cli_and_transaction_workflows():
         "make_processed_yolo_dataset": ("--input", "--output", "--mode"),
         "prepare_yolo_dataset": ("--source", "--output", "--split-manifest"),
         "run_demo": ("--image", "--classes"),
+        "evaluate_strategy_ablation": ("--dataset", "--output", "--metrics"),
+        "run_formal_pipeline": ("--image", "--sensor", "--runtime", "--output-json"),
         "run_pipeline_v1": ("--image", "--output-json"),
     }
     table_rows = []
@@ -1478,3 +1481,21 @@ def test_model_handoff_covers_decision_and_no_old_data_incremental_learning():
     assert "artifacts/models/decision/<model_id>/" in guide
     assert "SceneAnalyzer、DecisionEngine 或 Detector" in guide
     assert "场景、决策、检测模型以及晋级后的增量候选模型" in guide
+
+
+def test_docs_record_strategy_ablation_result_and_official_incremental_class_source():
+    """Keep the promotion boundary explicit as experiments and data arrive."""
+    root_readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    decision_readme = (ROOT / "decision" / "README.md").read_text(encoding="utf-8")
+    pipeline_readme = (ROOT / "pipeline" / "README.md").read_text(encoding="utf-8")
+    backlog = (ROOT / "docs" / "issue_backlog.md").read_text(encoding="utf-8")
+    incremental_readme = (ROOT / "incremental" / "README.md").read_text(encoding="utf-8")
+
+    for content in (root_readme, decision_readme, pipeline_readme, backlog):
+        assert "strategy_ablation_v1" in content
+        assert "rule_decision_v1" in content
+        assert "decision_v1" in content
+        assert "不在 test 上调参" in content
+
+    assert "classes_path" in incremental_readme
+    assert "官方" in incremental_readme

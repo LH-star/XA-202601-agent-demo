@@ -28,14 +28,15 @@ python -m pip install -r deployment/requirements.txt
 
 ## 当前状态
 
-`todo`：
+`partial`：
 
-当前已完成 W1 ONNX 交付规范、ONNX 文件检查、ONNX Graph 验证、输入输出规格检查、SHA256 校验、Opset 检查、动态轴检查、ONNX Runtime CPU 推理验证、参考输出比较、CPU Benchmark 和报告生成。
+当前已完成 W1 ONNX 交付规范、ONNX 文件检查、ONNX Graph 验证、输入输出规格检查、SHA256 校验、Opset 检查、动态轴检查、ONNX Runtime CPU 推理验证、参考输出比较、CPU Benchmark 和报告生成；`OnnxSceneAnalyzer`、`OnnxDecisionEngine` 已通过 `pipeline.formal` 的 `hybrid_onnx` 入口真实接入。
 
 当前实现支持在普通 CPU 环境下完成 ONNX 模型交付验收和性能参考，包括：
 
 - ONNX 模型检查 CLI
 - ONNX Runtime CPU backend
+- Scene/Decision 的 typed CPU ONNX adapter 与 hybrid Pipeline 装配
 - CPU benchmark（warmup、平均耗时、P95、FPS）
 - JSON/Markdown 报告生成
 
@@ -67,7 +68,7 @@ python -m pip install -r deployment/requirements.txt
 
 Contracts v1 已定义 `DeploymentTimingResult` 和 `DeploymentBenchmarkResult`，当前部署模块已完成 CPU/mock 验证闭环，可用于模型交付前检查和性能参考。
 
-当前结论：部署模块已具备 ONNX 检查、CPU backend 和 benchmark 的可运行实现；真实 Ascend 310B 环境下的 OM 转换、CANN/ACL 推理和板端性能结果仍待设备到位后完成。
+当前结论：部署模块已具备 ONNX 检查、CPU backend、benchmark 和 Scene/Decision hybrid Pipeline 接入；IR/SAR Detector 的 ONNX 解码/后处理仍未接入 Pipeline。真实 Ascend 310B 环境下的 OM 转换、CANN/ACL 推理和板端性能结果仍待设备到位后完成。
 
 ## MVP/reference 边界
 
@@ -76,6 +77,7 @@ Contracts v1 已定义 `DeploymentTimingResult` 和 `DeploymentBenchmarkResult`�
 - CPU/mock 测试只能验证接口、推理流程和统计口径，不能替代昇腾 310B 实测。
 - 部署 backend 应封装在对应 `SceneAnalyzer`、`DecisionEngine` 或 `Detector` 适配器内部，不能把设备私有输出泄露给 Pipeline。
 - `--artifact-kind toy` 用于开发和 CI 验证，`formal` 用于正式模型验收，toy 结果不得登记为正式模型结果。
+- `hybrid_onnx` 明确表示 Scene/Decision 走 CPU ONNX Runtime、Detector 走 PyTorch；它不是全 ONNX 推理、OM、ACL 或 310B 成果。
 
 **退役条件：**当前 CPU/mock reference 用于开发验证和 CI，不作为最终部署路径。未来若真实 Ascend backend 完成一致性测试、设备实测和模型资源登记，并且 Pipeline 不再依赖 mock 时，才能从默认运行路径移除；仍用于 CI 的 mock 应保留在测试夹具中。
 

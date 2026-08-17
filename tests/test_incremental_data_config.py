@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+import yaml
 
 from incremental.data_config import build_proxy_data_yaml
 
@@ -101,3 +102,51 @@ def test_incremental_round_rejects_undeclared_label_class(tmp_path: Path) -> Non
             new_class_ids={3},
             stage_filter={"incremental_round_1"},
         )
+
+
+def test_incremental_data_uses_the_canonical_class_config_not_hard_coded_names(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import incremental.data_config as data_config
+
+    image_path, label_path = _write_sample(tmp_path, "3 0.5 0.5 0.1 0.1\n")
+    manifest = tmp_path / "manifest.csv"
+    _write_manifest(
+        manifest,
+        image_path=image_path,
+        label_path=label_path,
+        stage="incremental_round_1",
+    )
+    canonical_config = tmp_path / "data_split.yaml"
+    canonical_config.write_text(
+        "classes:\n  - class_zero\n  - class_one\n  - class_two\n  - class_three\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(data_config, "_CANONICAL_CLASS_CONFIG", canonical_config)
+
+    data_config.build_proxy_data_yaml(
+        manifest,
+        tmp_path / "incremental_data.yaml",
+        old_class_ids={0, 1, 2},
+        new_class_ids={3},
+        stage_filter={"incremental_round_1"},
+    )
+
+    assert yaml.safe_load((tmp_path / "incremental_data.yaml").read_text(encoding="utf-8"))["names"] == {
+        0: "class_zero",
+        1: "class_one",
+        2: "class_two",
+        3: "class_three",
+    }
+
+
+def test_incremental_data_can_load_future_class_names_from_an_official_classes_file(
+    tmp_path: Path,
+) -> None:
+    from incremental.data_config import load_class_names_file
+
+    classes = tmp_path / "classes.txt"
+    classes.write_text("old_a\nold_b\nnew_c\n", encoding="utf-8")
+
+    assert load_class_names_file(classes) == {0: "old_a", 1: "old_b", 2: "new_c"}

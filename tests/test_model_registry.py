@@ -381,3 +381,62 @@ def test_production_registry_tracks_the_formal_scene_resource():
     assert math.isfinite(report["metrics"]["accuracy"])
     assert math.isfinite(report["metrics"]["macro_f1"])
     assert report["onnx_cpu_alignment"]["reference_backend"] == "pytorch"
+
+
+@pytest.mark.parametrize(
+    ("model_id", "expected_module", "expected_path", "metric_key"),
+    [
+        (
+            "scene_v1_onnx",
+            "scene",
+            "artifacts/models/scene/scene_v1/scene_v1.onnx",
+            "scene_v1",
+        ),
+        (
+            "decision_v1_onnx",
+            "decision",
+            "artifacts/models/decision/decision_v1/decision_v1.onnx",
+            "decision_v1",
+        ),
+    ],
+)
+def test_production_registry_tracks_hybrid_onnx_resources(
+    model_id: str,
+    expected_module: str,
+    expected_path: str,
+    metric_key: str,
+) -> None:
+    registry = load_model_registry(ROOT / "configs" / "model_registry.yaml")
+    resource = registry.get(model_id)
+
+    assert resource.owner == "student_6"
+    assert resource.module == expected_module
+    assert resource.backend == "onnxruntime_cpu"
+    assert resource.artifact_path == Path(expected_path)
+    assert resource.dataset_version == "base_split_v1"
+    assert resource.sha256 is not None
+    report = json.loads((ROOT / resource.metrics_path).read_text(encoding="utf-8"))
+    assert report["model_id"] == metric_key
+    assert report["onnx_cpu_alignment"]["onnx_sha256"] == resource.sha256
+
+
+def test_production_registry_tracks_the_formal_decision_resource():
+    registry = load_model_registry(ROOT / "configs" / "model_registry.yaml")
+    resource = registry.get("decision_v1")
+
+    assert resource.owner == "student_3"
+    assert resource.module == "decision"
+    assert resource.backend == "pytorch"
+    assert resource.artifact_path == Path("artifacts/models/decision/decision_v1/model.pth")
+    assert resource.dataset_version == "base_split_v1"
+    assert resource.config_path == Path("decision/configs/decision_v1.yaml")
+    assert resource.metrics_path == Path("docs/metrics/decision_v1.json")
+    assert resource.sha256 is not None
+
+    report = json.loads((ROOT / resource.metrics_path).read_text(encoding="utf-8"))
+    assert report["model_id"] == "decision_v1"
+    assert report["split"] == "val"
+    assert report["weight_sha256"] == resource.sha256
+    assert math.isfinite(report["metrics"]["routing_accuracy"])
+    assert report["onnx_cpu_alignment"]["reference_backend"] == "pytorch"
+    assert "does not claim a detector mAP improvement" in report["limitations"]
