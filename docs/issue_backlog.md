@@ -615,7 +615,7 @@ docs/onnx-export-spec
 | `W4-S3-01` | 同学 3 | 场景与决策实验报告 v1 | W3-S3-02 | 分类指标、质量示例、策略消融 | 不把无标签气象条件当监督类别 | 依赖阻塞 |
 | `W4-S4-01` | 同学 4 | IR/SAR mAP 报告 v1 | W3-S4-01 | det_ir/det_sar 指标、配置和可视化 | raw 与候选处理使用同一 split | 依赖阻塞 |
 | `W4-S5-01` | 同学 5 | New-mAP50/KRR 报告 v1 | W3-S5-01 | 无旧数据 baseline/KD/LwF 对比和版本决策 | 每轮指标、更新时间、迭代/收敛和晋级原因完整 | 依赖阻塞 |
-| `W4-S6-01` | 同学 6 | 部署准备报告 v1 | W3-S6-01 | ONNX 检查、CPU benchmark、ATC 模板 | CPU 数据和 310B 实测声明严格区分 | 依赖阻塞 |
+| `W4-S6-01` | 同学 6 | 部署准备报告 v1 | W3-S6-01 | ONNX 检查、CPU benchmark、ATC 模板 | CPU 数据和 310B 实测声明严格区分 | CPU/预检范围完成：四模型 spec、ORT 检查和 ATC dry-run 已通过；未执行 ATC |
 | `W4-S6-02` | 同学 6 | 昇腾 310B 全模型实机部署与性能验收 | W4-S6-01、可用 CANN/ATC/ACL 环境和 310B 设备 | Scene/Decision/Detector/增量候选 OM、ATC 日志、ACL 推理、延迟/P95/FPS、设备摘要 | 所有正式模型真实上板；完整单帧链路统计 FPS；不得用 CPU 或模拟数据代替 | 硬件阻塞 |
 
 ## 7. 第 4 周阶段验收

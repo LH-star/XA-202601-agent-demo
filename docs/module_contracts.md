@@ -703,7 +703,7 @@ assert isinstance(result, DetectionResult)
 
 ### 当前状态与正式替换
 
-当前已有 ONNX 检查、CPU benchmark、通用 Runtime 和 Scene/Decision/Detector typed adapter；`onnx` formal Pipeline 已把三类 ONNX 模型接入，Detector 使用 host NMS 并恢复原图坐标。没有真实 Ascend 实测；任何 FPS 或延迟必须标注 backend、设备、warmup 和 measured runs。OM/ACL 和 310B 结果仍待交付，最终必须覆盖所有正式模型，并通过对应 SceneAnalyzer、DecisionEngine 或 Detector adapter 接入。
+当前已有 ONNX 检查、CPU benchmark、通用 Runtime、Scene/Decision/Detector typed adapter，以及四个正式模型的固定部署 spec 和 ATC dry-run 门禁；`onnx` formal Pipeline 已把三类 ONNX 模型接入，Detector 使用 host NMS 并恢复原图坐标。dry-run 只证明 registry、SHA256、静态输入和命令参数可审计，不证明 ATC 已成功或 OM 已生成。没有真实 Ascend 实测；任何 FPS 或延迟必须标注 backend、设备、warmup 和 measured runs。OM/ACL 和 310B 结果仍待交付，最终必须覆盖所有正式模型，并通过对应 SceneAnalyzer、DecisionEngine 或 Detector adapter 接入。
 
 ### 验收命令
 

@@ -1,0 +1,24 @@
+{
+  "status": "formal_cpu_onnx_and_atc_preflight_passed",
+  "date": "2026-08-17",
+  "backend": "onnxruntime_cpu",
+  "onnxruntime": "1.19.2",
+  "models": [
+    {"model_id": "scene_v1", "registry_model_id": "scene_v1_onnx", "opset": 17, "onnx_check": "pass", "atc_preflight": "prepared"},
+    {"model_id": "decision_v1", "registry_model_id": "decision_v1_onnx", "opset": 17, "onnx_check": "pass", "atc_preflight": "prepared"},
+    {"model_id": "det_ir_v1", "registry_model_id": "det_ir_v1_onnx", "opset": 13, "onnx_check": "pass", "atc_preflight": "prepared"},
+    {"model_id": "det_sar_v1", "registry_model_id": "det_sar_v1_onnx", "opset": 13, "onnx_check": "pass", "atc_preflight": "prepared"}
+  ],
+  "atc": {
+    "soc_version_example": "Ascend310B1",
+    "executed": false,
+    "verified": false,
+    "om_generated": false,
+    "cann_version": "not_recorded"
+  },
+  "limitations": [
+    "The soc_version value is an example used to verify deterministic command construction and must be replaced with the value supported by the target CANN environment.",
+    "No ATC process was executed and no OM artifact was generated.",
+    "No ACL inference, Ascend 310B latency, FPS, memory, or accuracy result was measured."
+  ]
+}
