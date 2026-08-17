@@ -130,7 +130,7 @@ postprocess:
 
 1. `FrameMeta.width/height` 始终表示原图尺寸，预处理不得覆盖样本身份。
 2. letterbox 的缩放比例和 padding 必须可重建，检测框最终恢复到原图 `xyxy_pixels`。
-3. 当前 `YoloDetector` 的 PyTorch 路径由 Ultralytics 执行内部预处理；同学 4 必须用正式版本和样例确认其真实行为，再让 ONNX/OM 前处理复现，不能只凭经验填写。
+3. 当前 `YoloDetector` 的 PyTorch 路径固定 `rect=False`，与 `letterbox_bgr_to_rgb_chw_float32` 的静态 640x640 RGB/NCHW 输入逐元素对齐；ONNX/OM 前处理必须复现这一约定，不能改回 Ultralytics 的默认矩形单图输入。
 4. ONNX/OM 接口按唯一模板记录输入名、shape、dtype、layout、动态维度、opset 和输出语义。
 5. 同一组固定 test 样本分别经过 PyTorch、ONNX Runtime、Ascend；比较类别、score、bbox 和空检测行为。
 6. `raw/denoise` 是离线图像数据版本；`resize/padding/color_space/normalize` 是模型输入预处理。两层必须分别记录。

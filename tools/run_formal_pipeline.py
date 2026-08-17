@@ -28,9 +28,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--device", default="cpu", help="PyTorch device for formal adapters")
     parser.add_argument(
         "--runtime",
-        choices=("pytorch", "hybrid_onnx"),
+        choices=("pytorch", "hybrid_onnx", "onnx"),
         default="pytorch",
-        help="formal runtime: all PyTorch, or ONNX scene/decision with PyTorch detectors",
+        help="formal runtime: PyTorch, hybrid ONNX, or full CPU ONNX Runtime",
     )
     parser.add_argument("--output-json", type=Path, help="optional output JSON path")
     return parser

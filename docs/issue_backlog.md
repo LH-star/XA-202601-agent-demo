@@ -596,9 +596,9 @@ docs/onnx-export-spec
 | `W3-S3-01` | 同学 3 | 轻量可部署决策策略模型 v1 | W2-S3-01、W2-S4-01/02 | 决策树/小型 MLP、StrategyResult、ONNX、规则 fallback | train/val 收益生成策略监督；test 不生成标签；可注入 Pipeline | 部分完成：本地已知模态路由 MLP/ONNX 已交付并由 formal Pipeline 注入；检测收益监督待完成 |
 | `W3-S3-02` | 同学 3 | 固定策略 vs 决策策略消融 | W3-S3-01、W2-S4-01/02 | `docs/metrics/strategy_ablation_v1.json`、运行 CSV | 同一 test split、同检测权重完成对比 | 本地完成：`rule_decision_v1` mAP50 `0.720158`，`decision_v1` `0.704986`；不晋级且不在 test 上调参 |
 | `W3-S3-03` | 同学 3 | 场景描述输出与示例分析 | W2-S1-02、W2-S3-01、QualityResult | 可审计场景描述、unknown 语义、样例报告 | 不虚构天气标签；描述可回溯到结构化字段 | 依赖阻塞 |
-| `W3-S4-01` | 同学 4 | PT/ONNX/OM 后处理与原图坐标一致性 | W2-S4-01/02 | 后处理配置、坐标恢复、可视化与跨 backend 对照 | 输出原图 `xyxy_pixels`；仅配置为 host 时执行 NMS | 依赖阻塞 |
+| `W3-S4-01` | 同学 4 | PT/ONNX/OM 后处理与原图坐标一致性 | W2-S4-01/02 | 后处理配置、坐标恢复、可视化与跨 backend 对照 | 输出原图 `xyxy_pixels`；仅配置为 host 时执行 NMS | 部分完成：PT/ONNX 后处理、坐标恢复和 CPU 对齐已完成；OM/ACL/硬件验收等待昇腾环境 |
 | `W3-S5-01` | 同学 5 | 无旧数据 KD/LwF 优化 | W2-S5-01、官方多轮增量数据 | distillation、候选版本和消融表 | 与无蒸馏 baseline 使用同一增量轮次比较 | 依赖阻塞 |
-| `W3-S6-01` | 同学 6 | ONNX Runtime CPU backend、benchmark 与 Pipeline 计时接入 | W2-S6-01、W3-S1-01 | ORT backend、benchmark、Scene/Decision hybrid adapter 与计时接入 | 平均/P95/FPS 与环境可追溯，不重复实现 Pipeline Timer | 部分完成：Scene/Decision 已由 `hybrid_onnx` 接入；Detector ONNX/OM 与硬件结果仍阻塞 |
+| `W3-S6-01` | 同学 6 | ONNX Runtime CPU backend、benchmark 与 Pipeline 计时接入 | W2-S6-01、W3-S1-01 | ORT backend、benchmark、Scene/Decision/Detector adapter 与计时接入 | 平均/P95/FPS 与环境可追溯，不重复实现 Pipeline Timer | CPU 范围完成：`onnx` 已接入三类正式模型；OM 与硬件结果转由 W4-S6-02 阻塞 |
 
 `W3-S1-01` 发布前必须至少具备正式 Scene adapter、Decision adapter 和 Detector adapter；三个组件必须执行不同功能，IR/SAR 两个检测器不能替代任务决策模型。实现沿用已评审 Contract，不新增平行 Pipeline。正式装配必须提交 `configs/model_registry.yaml`、验证登记 SHA256，确认默认检测器与候选检测器使用兼容的输入/预处理约定，或者在 fallback 时为实际检测器重新构造请求。最终结果必须同时记录 `requested_detector_id`、`resolved_detector_id`、`fallback_used` 和 `fallback_reason`。
 

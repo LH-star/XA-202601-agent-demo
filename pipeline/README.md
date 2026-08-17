@@ -12,7 +12,7 @@ Pipeline 将单帧输入编排为 `SceneResult`、`QualityResult`、`StrategyRes
 
 `reference_v1`：PR2 已完成 Contracts v1 运行时迁移。参考组件可在真实本地图像上跑通完整单帧链路并输出标准 JSON；它们只用于接口联调、回归测试和演示，不能当作正式模型精度或 Ascend 实测结果。
 
-`formal_v1`：本地正式装配入口已完成。它在构造组件前验证 `configs/model_registry.yaml` 中的资源 SHA256，并已在真实 IR 与 SAR 单帧上实际执行。默认 `pytorch` 使用四个 PT 模型；显式 `hybrid_onnx` 使用 `scene_v1_onnx` 和 `decision_v1_onnx`，而 IR/SAR Detector 继续使用已验证 PT。真实 IR hybrid smoke 见 [记录](../docs/metrics/pipeline_hybrid_onnx_v1_smoke.json)。`strategy_ablation_v1` 已用同一 test 和同一权重完成 `rule_decision_v1` 与 `decision_v1` 的对比，学习策略没有提升，因此保持规则策略为性能基准并不在 test 上调参。它仍包含质量 reference 与增量 selector proxy，不宣称全 ONNX 检测器、官方增量结果或 Ascend 性能。
+`formal_v1`：本地正式装配入口已完成。它在构造组件前验证 `configs/model_registry.yaml` 中的资源 SHA256，并已在真实 IR 与 SAR 单帧上实际执行。默认 `pytorch` 使用四个 PT 模型；`hybrid_onnx` 使用 Scene/Decision ONNX 和 PT Detector；`onnx` 使用 Scene、Decision 与 IR/SAR Detector 的 CPU ONNX Runtime adapter，并完成 PT/ONNX 最终检测结果对齐。真实全 ONNX smoke 见 [记录](../docs/metrics/pipeline_onnx_v1_smoke.json)。`strategy_ablation_v1` 已用同一 test 和同一权重完成 `rule_decision_v1` 与 `decision_v1` 的对比，学习策略没有提升，因此保持规则策略为性能基准并不在 test 上调参。它仍包含质量 reference 与增量 selector proxy，不宣称官方增量结果或 Ascend 性能。
 
 ### 当前代码与实际作用
 
@@ -121,6 +121,9 @@ python -m tools.run_formal_pipeline --image "<IR 或 SAR 图像路径>" --sensor
 
 # 仅 Scene/Decision 使用 ONNX Runtime；输出 timing.backend=cpu_hybrid_onnx_pytorch。
 python -m tools.run_formal_pipeline --image "<IR 或 SAR 图像路径>" --sensor IR --runtime hybrid_onnx --output-json artifacts\runs\formal_pipeline_hybrid.json
+
+# Scene、Decision、IR/SAR Detector 都使用 CPU ONNX Runtime；不是 OM/ACL/310B 实测。
+python -m tools.run_formal_pipeline --image "<IR 或 SAR 图像路径>" --sensor IR --runtime onnx --output-json artifacts\runs\formal_pipeline_onnx.json
 
 # 在冻结 test 上生成策略路由和实际检测的对比报告；不得据此再调训练参数或阈值。
 python -m tools.evaluate_strategy_ablation --dataset artifacts\yolo_dataset --output artifacts\runs\strategy_ablation_v1\strategy_ablation.csv --metrics docs\metrics\strategy_ablation_v1.json
