@@ -96,3 +96,55 @@ def test_dry_run_cli_writes_a_test_free_plan(tmp_path: Path) -> None:
 
     assert json.loads(result.stdout)["test_used"] is False
     assert json.loads(output.read_text(encoding="utf-8"))["job_count"] == 6
+
+
+def test_run_cli_forwards_development_fold_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    from scene_understanding import run_candidate_experiments
+
+    captured: dict[str, object] = {}
+
+    def fake_runner(**kwargs: object) -> dict[str, object]:
+        captured.update(kwargs)
+        return {"test_used": False}
+
+    monkeypatch.setattr(run_candidate_experiments, "run_development_candidates", fake_runner)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "run_candidate_experiments",
+            "--run",
+            "--config",
+            "candidate.yaml",
+            "--split-manifest",
+            "custom_split.csv",
+            "--fold-count",
+            "2",
+            "--seed",
+            "17",
+            "--epochs",
+            "1",
+            "--output",
+            "candidate_report.json",
+        ],
+    )
+
+    run_candidate_experiments.main()
+
+    assert captured == {
+        "config_path": "candidate.yaml",
+        "split_manifest_path": "custom_split.csv",
+        "output_path": "candidate_report.json",
+        "fold_count": 2,
+        "seed": 17,
+        "epochs": 1,
+    }
+
+
+def test_fold_dataset_indices_reject_test_filename() -> None:
+    from scene_understanding.candidate_experiments import CandidateExperimentError, fold_dataset_indices
+
+    rows = [{"image_path": "artifacts/yolo_dataset/images/train/a.png"}]
+    assert fold_dataset_indices(rows, ("a.png",)) == (0,)
+    with pytest.raises(CandidateExperimentError, match="unknown scene-manifest filename"):
+        fold_dataset_indices(rows, ("test.png",))

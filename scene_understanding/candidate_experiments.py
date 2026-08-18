@@ -82,6 +82,171 @@ def summarize_candidate_folds(
     )
 
 
+def fold_dataset_indices(
+    rows: Iterable[dict[str, str]], filenames: tuple[str, ...]
+) -> tuple[int, ...]:
+    """Map a fold's approved filenames to scene-manifest dataset indices."""
+    materialized_rows = list(rows)
+    by_filename = {Path(row["image_path"]).name: index for index, row in enumerate(materialized_rows)}
+    if len(by_filename) != len(materialized_rows):
+        raise CandidateExperimentError("scene manifest contains duplicate filenames")
+    indices: list[int] = []
+    for filename in filenames:
+        if filename not in by_filename:
+            raise CandidateExperimentError("unknown scene-manifest filename")
+        indices.append(by_filename[filename])
+    return tuple(indices)
+
+
+def run_development_candidates(
+    *,
+    config_path: str | Path,
+    split_manifest_path: str | Path,
+    output_path: str | Path,
+    fold_count: int = 3,
+    seed: int = 20260705,
+    epochs: int | None = None,
+) -> dict[str, object]:
+    """Train candidates on development folds only and write a ranking report."""
+    import torch
+    import torch.nn as nn
+    from sklearn.metrics import f1_score, recall_score
+    from torch.utils.data import DataLoader, Subset
+
+    from data_pipeline.dataset import MultiModalManifestDataset
+    from scene_understanding.experiment import load_scene_config
+    from scene_understanding.model import build_scene_model
+    from scene_understanding.preprocessing import build_scene_candidate_train_transform, build_scene_evaluation_transform
+    from scene_understanding.train import set_scene_seed
+
+    config = load_scene_config(config_path)
+    folds = build_development_group_folds(
+        split_manifest_path,
+        fold_count=fold_count,
+        seed=seed,
+    )
+    classes = {label: index for index, label in enumerate(config.classes)}
+    results: list[CandidateFoldMetrics] = []
+    actual_epochs = config.epochs if epochs is None else epochs
+    if actual_epochs <= 0:
+        raise CandidateExperimentError("epochs must be positive")
+
+    # Dataset construction reads manifest rows only. Subsets below contain the
+    # development filenames emitted by group_validation, so no test image is loaded.
+    train_datasets = {
+        candidate_id: MultiModalManifestDataset(
+            config.manifest_path,
+            mode="classification",
+            transform=build_scene_candidate_train_transform(candidate_id),
+            scene_to_index=classes,
+        )
+        for candidate_id in _CANDIDATE_IDS
+    }
+    evaluation_dataset = MultiModalManifestDataset(
+        config.manifest_path,
+        mode="classification",
+        transform=build_scene_evaluation_transform(),
+        scene_to_index=classes,
+    )
+
+    for candidate_offset, candidate_id in enumerate(_CANDIDATE_IDS):
+        for fold in folds:
+            job_seed = seed + candidate_offset * 100 + fold.fold_index
+            set_scene_seed(job_seed)
+            train_data = train_datasets[candidate_id]
+            train_indices = fold_dataset_indices(train_data.rows, fold.training_filenames)
+            validation_indices = fold_dataset_indices(
+                evaluation_dataset.rows,
+                fold.validation_filenames,
+            )
+            train_loader = DataLoader(
+                Subset(train_data, train_indices),
+                batch_size=config.batch_size,
+                shuffle=True,
+                num_workers=config.num_workers,
+                generator=torch.Generator().manual_seed(job_seed),
+            )
+            validation_loader = DataLoader(
+                Subset(evaluation_dataset, validation_indices),
+                batch_size=config.batch_size,
+                shuffle=False,
+                num_workers=config.num_workers,
+            )
+            device = torch.device(config.device)
+            model = build_scene_model(num_classes=len(config.classes), input_channels=1).to(device)
+            optimizer = torch.optim.Adam(model.parameters(), lr=config.learning_rate, weight_decay=1e-4)
+            criterion = nn.CrossEntropyLoss()
+            best: CandidateFoldMetrics | None = None
+            for _ in range(actual_epochs):
+                model.train()
+                for batch in train_loader:
+                    optimizer.zero_grad()
+                    loss = criterion(model(batch["image"].to(device)), batch["target"].to(device))
+                    loss.backward()
+                    optimizer.step()
+                model.eval()
+                labels: list[int] = []
+                predictions: list[int] = []
+                air_labels: list[int] = []
+                air_predictions: list[int] = []
+                with torch.inference_mode():
+                    for batch in validation_loader:
+                        prediction = model(batch["image"].to(device)).argmax(dim=1).cpu().tolist()
+                        target = batch["target"].tolist()
+                        labels.extend(target)
+                        predictions.extend(prediction)
+                        for value, predicted, scene, sensor in zip(
+                            target,
+                            prediction,
+                            batch["scene_label"],
+                            batch["sensor_type"],
+                        ):
+                            if scene == "air" and sensor == "IR":
+                                air_labels.append(value)
+                                air_predictions.append(predicted)
+                metric = CandidateFoldMetrics(
+                    candidate_id,
+                    fold.fold_index,
+                    float(f1_score(labels, predictions, average="macro")),
+                    (
+                        float(
+                            recall_score(
+                                air_labels,
+                                air_predictions,
+                                labels=[classes["air"]],
+                                average="macro",
+                                zero_division=0,
+                            )
+                        )
+                        if air_labels
+                        else 0.0
+                    ),
+                )
+                if best is None or metric.macro_f1 > best.macro_f1:
+                    best = metric
+            assert best is not None
+            results.append(best)
+    summaries = summarize_candidate_folds(results, expected_fold_count=len(folds))
+    report: dict[str, object] = {
+        "status": "completed_development_only",
+        "split_manifest_path": Path(split_manifest_path).as_posix(),
+        "seed": seed,
+        "test_used": False,
+        "epochs": actual_epochs,
+        "fold_count": len(folds),
+        "fold_metrics": [asdict(value) for value in results],
+        "ranking": [asdict(value) for value in summaries],
+        "selected_candidate_id": summaries[0].candidate_id,
+    }
+    destination = Path(output_path)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_text(
+        json.dumps(report, indent=2, allow_nan=False) + "\n",
+        encoding="utf-8",
+    )
+    return report
+
+
 def write_candidate_dry_run_report(
     *,
     split_manifest_path: str | Path,
