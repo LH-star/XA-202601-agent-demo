@@ -11,6 +11,7 @@
 - `BasicQualityEstimator`：可用 reference。它计算 blur、contrast、noise、brightness 等**非监督图像属性**，不把天气、遮挡或干扰当监督标签。
 - `RuleBasedPlanner`：可用 reference 和 fallback，对已知传感器请求 `det_ir` 或 `det_sar`，对未知传感器请求 `baseline`。
 - `decision_v1`：本地正式的轻量可部署决策策略模型 v1，固定 `base_split_v1`、seed `20260705`，已完成 PT、ONNX、SHA256 和 CPU ONNX Runtime 对齐；权重与 ONNX 仍是本机 `artifacts/`，未提交 Git。
+- `decision.reward_evidence`：已完成离线收益证据与晋级门禁。它只接受 train 的 `cross_fitted` 证据和 val 的 `held_out_validation` 证据；拒绝 test、训练内预测和候选集合漂移。当前没有交叉验证检测预测制品，因此它尚未训练或晋级新的 `decision_v2`。
 - `pipeline.formal.build_formal_pipeline()` 已装配 `LearnedDecisionEngine`，并完成 IR/SAR 实图、Router fallback 追踪和 `strategy_ablation_v1`。无权重的 `build_v1_demo_pipeline()` 仍装配规则决策，供 CI/Demo 使用。
 
 `decision_v1` 的当前监督是“已知 IR/SAR 传感器对应同模态检测器”的可部署路由基线。验证集路由准确率为 `1.0`，但这一指标**不等于目标检测 mAP 提升**。`strategy_ablation_v1` 已在 106 张 test、同一 Scene/Quality 结果和同一 IR/SAR 正式检测权重下比较：`rule_decision_v1` 本地 101-point mAP50 为 `0.720158`，`decision_v1` 为 `0.704986`。所以 `decision_v1` 不晋级为性能策略，不在 test 上调参；下一版只能以 train/val 检测收益生成监督后再冻结测试。
@@ -77,6 +78,11 @@ strategy = engine.plan(scene_result, quality_result)
 # 决策模型、注册表和接口相关测试
 & ".\.venv\Scripts\python.exe" -m pytest -q `
   tests/test_decision_model.py tests/test_model_registry.py
+
+# 决策收益证据来源与验证集晋级门禁；不读取或评估 test split
+& ".\.venv\Scripts\python.exe" -m pytest -q `
+  tests/test_decision_reward_evidence.py tests/test_decision_model.py `
+  tests/test_strategy_ablation.py
 
 # 冻结 test 的策略比较；只评估，不在 test 上调参
 & ".\.venv\Scripts\python.exe" -m tools.evaluate_strategy_ablation `
