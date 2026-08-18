@@ -1,0 +1,39 @@
+spec_version: "1.0"
+model_id: det_ir_v1
+registry_model_id: det_ir_v1_onnx
+model_version: "1.0.0"
+role: detection
+detector_id: det_ir
+artifact_path: artifacts/models/detection/det_ir_v1/model.onnx
+sha256: 450dcb24c47f7006bf7157efd178d14849be1505213950f3fb30aef22e45fd8f
+opset_version: 13
+inputs:
+  - name: images
+    shape: [1, 3, 640, 640]
+    dtype: float32
+outputs:
+  - name: output0
+    shape: [1, 8, 8400]
+    dtype: float32
+runtime_check:
+  enabled: true
+  reference_backend: pytorch
+  input: artifacts/models/detection/det_ir_v1/reference_input.npy
+  output: artifacts/models/detection/det_ir_v1/reference_output.npy
+  atol: 1.0e-5
+  rtol: 1.0e-3
+preprocess:
+  resize: letterbox_to_model_input_640x640
+  interpolation: bilinear
+  padding: 114
+  color_space: RGB
+  normalize: divide_by_255
+  layout: NCHW
+postprocess:
+  decode: ultralytics_yolo
+  nms: host
+  coordinate_restore: original_xyxy_pixels
+atc:
+  framework: 5
+  input_format: NCHW
+
