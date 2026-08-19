@@ -29,6 +29,8 @@ class CandidateProvenance:
 
     model_id: str
     model_sha256: str
+    model_version: str
+    training_manifest_sha256: str
 
     def __post_init__(self) -> None:
         if not isinstance(self.model_id, str) or not self.model_id.strip():
@@ -37,17 +39,40 @@ class CandidateProvenance:
             raise DecisionRewardArtifactError(
                 "model_sha256 must be a 64-character lowercase SHA256"
             )
+        if not isinstance(self.model_version, str) or not self.model_version.strip():
+            raise DecisionRewardArtifactError("model_version must be a non-empty string")
+        if not isinstance(self.training_manifest_sha256, str) or not _SHA256_RE.fullmatch(
+            self.training_manifest_sha256
+        ):
+            raise DecisionRewardArtifactError(
+                "training_manifest_sha256 must be a 64-character lowercase SHA256"
+            )
 
     def to_dict(self) -> dict[str, str]:
-        return {"model_id": self.model_id, "model_sha256": self.model_sha256}
+        return {
+            "model_id": self.model_id,
+            "model_sha256": self.model_sha256,
+            "model_version": self.model_version,
+            "training_manifest_sha256": self.training_manifest_sha256,
+        }
 
     @classmethod
     def from_dict(cls, value: Mapping[str, Any]) -> "CandidateProvenance":
         if not isinstance(value, Mapping):
             raise DecisionRewardArtifactError("candidate provenance must be an object")
-        if set(value) != {"model_id", "model_sha256"}:
+        if set(value) != {
+            "model_id",
+            "model_sha256",
+            "model_version",
+            "training_manifest_sha256",
+        }:
             raise DecisionRewardArtifactError("candidate provenance has unexpected fields")
-        return cls(model_id=value["model_id"], model_sha256=value["model_sha256"])
+        return cls(
+            model_id=value["model_id"],
+            model_sha256=value["model_sha256"],
+            model_version=value["model_version"],
+            training_manifest_sha256=value["training_manifest_sha256"],
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -192,6 +217,9 @@ def validate_decision_reward_records(
 
     normalized = tuple(records)
     frame_ids: set[str] = set()
+    provenance_by_group: dict[
+        tuple[Split, str, str | None], tuple[CandidateProvenance, CandidateProvenance]
+    ] = {}
     for record in normalized:
         if not isinstance(record, DecisionRewardRecord):
             raise DecisionRewardArtifactError("records must contain DecisionRewardRecord values")
@@ -202,6 +230,15 @@ def validate_decision_reward_records(
             raise DecisionRewardArtifactError("candidate utility set drift")
         if tuple(record.candidate_provenance) != _CANDIDATE_IDS:
             raise DecisionRewardArtifactError("candidate provenance drift")
+        group = (record.split, record.source, record.fold_id)
+        provenance = tuple(
+            record.candidate_provenance[candidate_id] for candidate_id in _CANDIDATE_IDS
+        )
+        existing = provenance_by_group.setdefault(group, provenance)
+        if existing != provenance:
+            raise DecisionRewardArtifactError(
+                "candidate provenance drift within split/source/fold group"
+            )
     return normalized
 
 
