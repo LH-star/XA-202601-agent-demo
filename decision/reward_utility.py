@@ -76,13 +76,18 @@ def frame_f1_at_iou50(
     for _, prediction in sorted(
         enumerate(ordered_predictions), key=lambda item: (-item[1].score, item[0])
     ):
+        best_target_index: int | None = None
+        best_iou = 0.50
         for target_index, target in enumerate(materialized_targets):
             if target_index in used_target_indices or target.label != prediction.label:
                 continue
-            if _iou(prediction, target) >= 0.50:
-                used_target_indices.add(target_index)
-                true_positives += 1
-                break
+            iou = _iou(prediction, target)
+            if iou >= 0.50 and (best_target_index is None or iou > best_iou):
+                best_target_index = target_index
+                best_iou = iou
+        if best_target_index is not None:
+            used_target_indices.add(best_target_index)
+            true_positives += 1
 
     false_positives = len(ordered_predictions) - true_positives
     false_negatives = len(materialized_targets) - true_positives

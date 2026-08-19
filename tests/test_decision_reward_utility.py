@@ -72,3 +72,15 @@ def test_equal_score_predictions_use_input_order_deterministically() -> None:
 
     assert frame_f1_at_iou50([overlaps_both, overlaps_a_only], [target_a, target_b]) == 0.5
     assert frame_f1_at_iou50([overlaps_a_only, overlaps_both], [target_a, target_b]) == 1.0
+
+
+def test_frame_f1_selects_highest_iou_target_independent_of_target_order() -> None:
+    target_a = box(0, 1.0, (0.0, 0.0, 10.0, 10.0))
+    target_b = box(0, 1.0, (5.0, 0.0, 15.0, 10.0))
+    overlaps_b_more = box(0, 0.95, (2.0, 0.0, 14.0, 10.0))
+    overlaps_a_only = box(0, 0.90, (0.0, 0.0, 10.0, 10.0))
+
+    predictions = [overlaps_b_more, overlaps_a_only]
+
+    assert frame_f1_at_iou50(predictions, [target_a, target_b]) == 1.0
+    assert frame_f1_at_iou50(predictions, [target_b, target_a]) == 1.0
