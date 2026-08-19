@@ -84,3 +84,15 @@ def test_frame_f1_selects_highest_iou_target_independent_of_target_order() -> No
 
     assert frame_f1_at_iou50(predictions, [target_a, target_b]) == 1.0
     assert frame_f1_at_iou50(predictions, [target_b, target_a]) == 1.0
+
+
+def test_frame_f1_uses_canonical_target_order_for_equal_iou_matches() -> None:
+    target_a = box(0, 1.0, (0.0, 0.0, 10.0, 10.0))
+    target_b = box(0, 1.0, (10.0, 0.0, 20.0, 10.0))
+    overlaps_both = box(0, 0.95, (0.0, 0.0, 20.0, 10.0))
+    overlaps_b_only = box(0, 0.90, (10.0, 0.0, 20.0, 10.0))
+
+    predictions = [overlaps_both, overlaps_b_only]
+
+    assert frame_f1_at_iou50(predictions, [target_a, target_b]) == 1.0
+    assert frame_f1_at_iou50(predictions, [target_b, target_a]) == 1.0

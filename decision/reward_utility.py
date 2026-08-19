@@ -58,6 +58,10 @@ def _iou(left: DetectionBox, right: DetectionBox) -> float:
     return intersection / (left_area + right_area - intersection)
 
 
+def _canonical_target_key(target: DetectionBox) -> tuple[int, float, float, float, float]:
+    return (target.label, *target.box)
+
+
 def frame_f1_at_iou50(
     predictions: Iterable[DetectionBox],
     targets: Iterable[DetectionBox],
@@ -65,7 +69,7 @@ def frame_f1_at_iou50(
     """Return class-aware greedy per-frame F1 at IoU >= 0.50."""
 
     ordered_predictions = list(predictions)
-    materialized_targets = list(targets)
+    materialized_targets = sorted(targets, key=_canonical_target_key)
     if not ordered_predictions and not materialized_targets:
         return 1.0
     if not ordered_predictions or not materialized_targets:
