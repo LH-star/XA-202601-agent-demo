@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+from hashlib import sha256
 
 import pytest
+from PIL import Image
 
 from common.contracts import Split
 import decision.reward_artifacts as reward_artifacts
@@ -16,10 +18,162 @@ from decision.reward_artifacts import (
     validate_decision_reward_records,
     write_decision_reward_records,
 )
+from decision.build_reward_evidence import RewardEvidenceBuildError, build_reward_evidence
 
 
 _SHA256 = "a" * 64
 _TRAINING_MANIFEST_SHA256 = "b" * 64
+
+
+def _file_sha256(path) -> str:
+    return sha256(path.read_bytes()).hexdigest()
+
+
+def _candidate_payload(*, matching: bool) -> dict[str, object]:
+    box = [25.0, 20.0, 75.0, 60.0] if matching else [0.0, 0.0, 10.0, 10.0]
+    provenance = {
+        "model_id": "detector-v1",
+        "model_version": "v1",
+        "model_sha256": _SHA256,
+        "training_manifest_sha256": _TRAINING_MANIFEST_SHA256,
+    }
+    return {
+        "det_ir": {"boxes": [box], "scores": [0.9], "labels": [0]},
+        "det_sar": {"boxes": [], "scores": [], "labels": []},
+        "provenance": {"det_ir": provenance, "det_sar": {**provenance, "model_id": "sar-v1"}},
+    }
+
+
+def _write_builder_fixture(tmp_path, *, include_test_row: bool = True):
+    dataset_root = tmp_path / "dataset"
+    rows: list[dict[str, str]] = []
+    for split, frame_id in (("train", "train-001"), ("val", "val-001")):
+        image_path = dataset_root / "images" / split / f"{frame_id}.png"
+        label_path = dataset_root / "labels" / split / f"{frame_id}.txt"
+        image_path.parent.mkdir(parents=True, exist_ok=True)
+        label_path.parent.mkdir(parents=True, exist_ok=True)
+        Image.new("L", (100, 80), 64).save(image_path)
+        label_path.write_text("0 0.5 0.5 0.5 0.5\n", encoding="utf-8")
+        rows.append(
+            {
+                "filename": image_path.name,
+                "split": split,
+                "label_sha256": _file_sha256(label_path),
+            }
+        )
+    if include_test_row:
+        # These files deliberately do not exist. A train/val-only builder must never open them.
+        rows.append({"filename": "test-001.png", "split": "test", "label_sha256": "c" * 64})
+
+    manifest_path = tmp_path / "base_split_manifest.csv"
+    manifest_path.write_text(
+        "filename,split,label_sha256\n"
+        + "".join(
+            f"{row['filename']},{row['split']},{row['label_sha256']}\n" for row in rows
+        ),
+        encoding="utf-8",
+    )
+    return dataset_root, manifest_path
+
+
+def _write_predictions(path, rows: list[dict[str, object]]) -> None:
+    path.write_text(
+        "".join(json.dumps(row, allow_nan=False) + "\n" for row in rows),
+        encoding="utf-8",
+    )
+
+
+def _prediction_row(*, frame_id: str, split: str, source: str, fold_id: str | None, matching: bool = True) -> dict[str, object]:
+    payload = _candidate_payload(matching=matching)
+    return {
+        "frame_id": frame_id,
+        "split": split,
+        "source": source,
+        "fold_id": fold_id,
+        "candidate_predictions": {"det_ir": payload["det_ir"], "det_sar": payload["det_sar"]},
+        "candidate_provenance": payload["provenance"],
+    }
+
+
+def test_build_reward_evidence_calculates_train_and_validation_rewards(tmp_path) -> None:
+    dataset_root, manifest_path = _write_builder_fixture(tmp_path)
+    predictions = tmp_path / "predictions.jsonl"
+    output = tmp_path / "reward_evidence.jsonl"
+    _write_predictions(
+        predictions,
+        [
+            _prediction_row(
+                frame_id="train-001", split="train", source="cross_fitted", fold_id="fold_0"
+            ),
+            _prediction_row(
+                frame_id="val-001", split="val", source="held_out_validation", fold_id=None
+            ),
+        ],
+    )
+
+    records = build_reward_evidence(predictions, manifest_path, dataset_root, output)
+
+    assert [(record.frame_id, record.candidate_utilities) for record in records] == [
+        ("train-001", {"det_ir": 1.0, "det_sar": 0.0}),
+        ("val-001", {"det_ir": 1.0, "det_sar": 0.0}),
+    ]
+    assert read_decision_reward_records(output) == records
+    report = json.loads(output.with_suffix(".report.json").read_text(encoding="utf-8"))
+    assert report["status"] == "ok"
+    assert report["test_used"] is False
+    assert report["train_count"] == 1
+    assert report["val_count"] == 1
+
+
+def test_build_reward_evidence_rejects_test_prediction_without_reading_test_files(tmp_path) -> None:
+    dataset_root, manifest_path = _write_builder_fixture(tmp_path)
+    predictions = tmp_path / "predictions.jsonl"
+    _write_predictions(
+        predictions,
+        [
+            _prediction_row(
+                frame_id="test-001", split="test", source="cross_fitted", fold_id="fold_0"
+            )
+        ],
+    )
+
+    with pytest.raises(RewardEvidenceBuildError, match="test"):
+        build_reward_evidence(predictions, manifest_path, dataset_root, tmp_path / "out.jsonl")
+
+
+def test_build_reward_evidence_rejects_split_mismatch(tmp_path) -> None:
+    dataset_root, manifest_path = _write_builder_fixture(tmp_path)
+    predictions = tmp_path / "predictions.jsonl"
+    _write_predictions(
+        predictions,
+        [
+            _prediction_row(
+                frame_id="train-001", split="val", source="held_out_validation", fold_id=None
+            )
+        ],
+    )
+
+    with pytest.raises(RewardEvidenceBuildError, match="split does not match"):
+        build_reward_evidence(predictions, manifest_path, dataset_root, tmp_path / "out.jsonl")
+
+
+@pytest.mark.parametrize("mutation", ["missing_candidate", "uneven_prediction_arrays"])
+def test_build_reward_evidence_rejects_invalid_candidate_prediction_payload(tmp_path, mutation: str) -> None:
+    dataset_root, manifest_path = _write_builder_fixture(tmp_path)
+    row = _prediction_row(
+        frame_id="train-001", split="train", source="cross_fitted", fold_id="fold_0"
+    )
+    candidates = row["candidate_predictions"]
+    assert isinstance(candidates, dict)
+    if mutation == "missing_candidate":
+        candidates.pop("det_sar")
+    else:
+        candidates["det_ir"] = {"boxes": [[25, 20, 75, 60]], "scores": [], "labels": [0]}
+    predictions = tmp_path / "predictions.jsonl"
+    _write_predictions(predictions, [row])
+
+    with pytest.raises(RewardEvidenceBuildError, match="candidate"):
+        build_reward_evidence(predictions, manifest_path, dataset_root, tmp_path / "out.jsonl")
 
 
 def _provenance(
