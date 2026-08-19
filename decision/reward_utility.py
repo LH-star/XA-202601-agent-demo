@@ -57,7 +57,12 @@ def _iou(left: DetectionBox, right: DetectionBox) -> float:
 
     left_area = (left_x2 - left_x1) * (left_y2 - left_y1)
     right_area = (right_x2 - right_x1) * (right_y2 - right_y1)
-    return intersection / (left_area + right_area - intersection)
+    scale = max(left_area, right_area, intersection)
+    normalized_union = (
+        left_area / scale + right_area / scale - intersection / scale
+    )
+    iou = (intersection / scale) / normalized_union
+    return min(1.0, max(0.0, iou))
 
 
 def _canonical_target_key(target: DetectionBox) -> tuple[int, float, float, float, float]:
