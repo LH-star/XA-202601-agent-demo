@@ -39,6 +39,8 @@ class DetectionBox:
         )
         if x2 <= x1 or y2 <= y1:
             raise ValueError("box must have positive area")
+        if not math.isfinite((x2 - x1) * (y2 - y1)):
+            raise ValueError("box must have a finite area")
 
         object.__setattr__(self, "score", score)
         object.__setattr__(self, "box", (x1, y1, x2, y2))

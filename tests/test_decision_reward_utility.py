@@ -64,6 +64,11 @@ def test_detection_box_rejects_invalid_label_score_or_coordinates(
         box(label, score, coordinates)
 
 
+def test_detection_box_rejects_finite_coordinates_with_overflowing_area() -> None:
+    with pytest.raises(ValueError):
+        box(0, 0.5, (0.0, 0.0, 1e308, 1e308))
+
+
 def test_equal_score_predictions_use_input_order_deterministically() -> None:
     target_a = box(0, 1.0, (0.0, 0.0, 10.0, 10.0))
     target_b = box(0, 1.0, (10.0, 0.0, 20.0, 10.0))
