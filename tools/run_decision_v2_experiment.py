@@ -8,7 +8,9 @@ from dataclasses import asdict, dataclass
 from hashlib import sha256
 import json
 from pathlib import Path
-from typing import Callable, Sequence
+from typing import Any, Callable, Sequence
+
+import yaml
 
 from scene_understanding.group_validation import DevelopmentGroupFold, build_development_group_folds
 
@@ -25,6 +27,7 @@ _MANIFEST_FIELDS = (
 )
 _CANDIDATE_SENSORS = {"det_ir": "IR", "det_sar": "SAR"}
 _DEVELOPMENT_SPLITS = {"train", "val"}
+_MODEL_VERSION = "decision_v2_oof_1.0.0"
 
 
 class DecisionV2OofError(ValueError):
@@ -219,6 +222,260 @@ def _prepare_output_root(root: Path, *, overwrite_artifacts: bool) -> None:
     root.mkdir(parents=True, exist_ok=True)
 
 
+def _read_class_names() -> list[str]:
+    """Load the single canonical class list instead of duplicating it in the runner."""
+    config_path = REPOSITORY_ROOT / "configs" / "data_split_v1.yaml"
+    try:
+        config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, yaml.YAMLError) as exc:
+        raise DecisionV2OofError(f"cannot read canonical class config: {config_path}") from exc
+    classes = config.get("classes") if isinstance(config, dict) else None
+    if not isinstance(classes, list) or not classes or not all(
+        isinstance(name, str) and name.strip() for name in classes
+    ):
+        raise DecisionV2OofError("canonical class config has no valid classes list")
+    return list(classes)
+
+
+def _dataset_paths(dataset_root: Path, row: dict[str, str]) -> tuple[Path, Path]:
+    """Resolve a development image and label without admitting the canonical test split."""
+    split = row["split"]
+    if split not in _DEVELOPMENT_SPLITS:
+        raise DecisionV2OofError("Decision v2 OOF workflow must not open canonical test files")
+    filename = row["filename"]
+    image_path = dataset_root / "images" / split / filename
+    label_path = dataset_root / "labels" / split / f"{Path(filename).stem}.txt"
+    return image_path, label_path
+
+
+def _verify_development_dataset(dataset_root: Path, rows: Sequence[dict[str, str]]) -> None:
+    """Check only train/val inputs against the canonical hashes before model work starts."""
+    for row in rows:
+        if row["split"] not in _DEVELOPMENT_SPLITS:
+            continue
+        image_path, label_path = _dataset_paths(dataset_root, row)
+        if not image_path.is_file() or not label_path.is_file():
+            raise DecisionV2OofError(f"missing development image or label for {row['filename']}")
+        if _sha256(image_path) != row["image_sha256"]:
+            raise DecisionV2OofError(f"development image SHA256 mismatch: {image_path}")
+        if _sha256(label_path) != row["label_sha256"]:
+            raise DecisionV2OofError(f"development label SHA256 mismatch: {label_path}")
+
+
+def _write_detector_job_data(
+    job: DetectorOofJob,
+    *,
+    dataset_root: Path,
+    rows_by_filename: dict[str, dict[str, str]],
+    job_root: Path,
+    classes: Sequence[str],
+) -> tuple[Path, str]:
+    """Materialize a sensor-only train list and an auditable Ultralytics data file."""
+    train_images: list[str] = []
+    for filename in job.training_filenames:
+        row = rows_by_filename[filename]
+        if row["sensor_type"] != job.sensor_type:
+            raise DecisionV2OofError(f"{job.job_id} contains an unexpected sensor sample")
+        image_path, _ = _dataset_paths(dataset_root, row)
+        train_images.append(str(image_path.resolve()))
+    if not train_images:
+        raise DecisionV2OofError(f"{job.job_id} has no training images")
+
+    job_root.mkdir(parents=True, exist_ok=True)
+    train_list_path = job_root / "train.txt"
+    train_list_path.write_text("\n".join(train_images) + "\n", encoding="utf-8")
+    training_manifest_sha256 = _sha256(train_list_path)
+    data_path = job_root / "data.yaml"
+    data_path.write_text(
+        yaml.safe_dump(
+            {
+                "path": str(job_root.resolve()),
+                "train": str(train_list_path.resolve()),
+                # Ultralytics accepts this field even though validation is explicitly disabled.
+                "val": str(train_list_path.resolve()),
+                "names": list(classes),
+            },
+            allow_unicode=False,
+            sort_keys=False,
+        ),
+        encoding="utf-8",
+    )
+    return data_path, training_manifest_sha256
+
+
+def _as_list(value: Any, *, description: str) -> list[Any]:
+    if hasattr(value, "cpu"):
+        value = value.cpu()
+    if hasattr(value, "tolist"):
+        value = value.tolist()
+    if not isinstance(value, list):
+        raise DecisionV2OofError(f"YOLO returned non-array {description}")
+    return value
+
+
+def _prediction_payload(result: Any) -> dict[str, list[Any]]:
+    boxes = getattr(result, "boxes", None)
+    if boxes is None:
+        return {"boxes": [], "scores": [], "labels": []}
+    raw_boxes = _as_list(getattr(boxes, "xyxy", None), description="boxes.xyxy")
+    raw_scores = _as_list(getattr(boxes, "conf", None), description="boxes.conf")
+    raw_labels = _as_list(getattr(boxes, "cls", None), description="boxes.cls")
+    if not len(raw_boxes) == len(raw_scores) == len(raw_labels):
+        raise DecisionV2OofError("YOLO returned boxes, scores, and labels with different lengths")
+    normalized_boxes: list[list[float]] = []
+    normalized_scores: list[float] = []
+    normalized_labels: list[int] = []
+    for box, score, label in zip(raw_boxes, raw_scores, raw_labels):
+        if not isinstance(box, list) or len(box) != 4:
+            raise DecisionV2OofError("YOLO returned an invalid xyxy box")
+        try:
+            numeric_box = [float(value) for value in box]
+            numeric_score = float(score)
+            numeric_label = int(label)
+        except (TypeError, ValueError) as exc:
+            raise DecisionV2OofError("YOLO returned non-numeric detection values") from exc
+        if not all(value == value and abs(value) != float("inf") for value in numeric_box):
+            raise DecisionV2OofError("YOLO returned non-finite box values")
+        if not numeric_score == numeric_score or abs(numeric_score) == float("inf"):
+            raise DecisionV2OofError("YOLO returned a non-finite confidence value")
+        normalized_boxes.append(numeric_box)
+        normalized_scores.append(numeric_score)
+        normalized_labels.append(numeric_label)
+    return {"boxes": normalized_boxes, "scores": normalized_scores, "labels": normalized_labels}
+
+
+def execute_detector_oof_jobs(
+    plan: DecisionV2OofPlan,
+    dataset_root: str | Path,
+    *,
+    device: str,
+    epochs: int,
+    yolo_factory: Callable[[str], Any] | None = None,
+) -> Path:
+    """Train/predict the fixed OOF detector jobs and write complete train/val JSONL."""
+    if isinstance(epochs, bool) or not isinstance(epochs, int) or epochs <= 0:
+        raise DecisionV2OofError("epochs must be a positive integer")
+    if not isinstance(device, str) or not device.strip():
+        raise DecisionV2OofError("device must be a non-empty string")
+    root = Path(dataset_root).resolve()
+    rows = _read_manifest(plan.manifest_path)
+    if _sha256(plan.manifest_path) != plan.manifest_sha256:
+        raise DecisionV2OofError("canonical manifest changed after the OOF plan was created")
+    _verify_development_dataset(root, rows)
+    rows_by_filename = {row["filename"]: row for row in rows}
+    classes = _read_class_names()
+    if yolo_factory is None:
+        try:
+            from ultralytics import YOLO
+        except ImportError as exc:
+            raise DecisionV2OofError("Ultralytics is required for Decision v2 OOF execution") from exc
+        yolo_factory = YOLO
+
+    expected_filenames = set(plan.train_filenames) | set(plan.val_filenames)
+    predictions: dict[str, dict[str, Any]] = {}
+    model_root = plan.output_root / "detector_models"
+    for job in plan.jobs:
+        job_root = plan.output_root / "detector_jobs" / job.job_id
+        data_path, training_manifest_sha256 = _write_detector_job_data(
+            job,
+            dataset_root=root,
+            rows_by_filename=rows_by_filename,
+            job_root=job_root,
+            classes=classes,
+        )
+        trainer = yolo_factory("yolov8n.pt")
+        trainer.train(
+            data=str(data_path),
+            epochs=epochs,
+            imgsz=640,
+            batch=4,
+            workers=0,
+            seed=plan.seed,
+            device=device,
+            project=str(model_root),
+            name=job.job_id,
+            exist_ok=False,
+            val=False,
+            save=True,
+            verbose=False,
+            deterministic=True,
+        )
+        weight_path = model_root / job.job_id / "weights" / "last.pt"
+        if not weight_path.is_file():
+            raise DecisionV2OofError(f"YOLO did not create fixed-epoch last.pt: {weight_path}")
+        model_sha256 = _sha256(weight_path)
+        predict_paths = [
+            str(_dataset_paths(root, rows_by_filename[filename])[0].resolve())
+            for filename in job.prediction_filenames
+        ]
+        inferencer = yolo_factory(str(weight_path))
+        results = inferencer.predict(
+            source=predict_paths,
+            imgsz=640,
+            conf=0.25,
+            iou=0.45,
+            device=device,
+            save=False,
+            verbose=False,
+        )
+        result_by_filename: dict[str, Any] = {}
+        for result in results:
+            result_path = Path(str(getattr(result, "path", "")))
+            filename = result_path.name
+            if filename not in job.prediction_filenames or filename in result_by_filename:
+                raise DecisionV2OofError(f"YOLO returned an unexpected prediction path: {result_path}")
+            result_by_filename[filename] = result
+        if set(result_by_filename) != set(job.prediction_filenames):
+            raise DecisionV2OofError(f"YOLO prediction coverage mismatch for {job.job_id}")
+        source = "cross_fitted" if job.phase == "cross_fitted" else "held_out_validation"
+        for filename in job.prediction_filenames:
+            row = rows_by_filename[filename]
+            existing = predictions.setdefault(
+                filename,
+                {
+                    "frame_id": Path(filename).stem,
+                    "split": row["split"],
+                    "source": source,
+                    "fold_id": job.fold_id,
+                    "candidate_predictions": {},
+                    "candidate_provenance": {},
+                },
+            )
+            if (
+                existing["split"] != row["split"]
+                or existing["source"] != source
+                or existing["fold_id"] != job.fold_id
+                or job.candidate_id in existing["candidate_predictions"]
+            ):
+                raise DecisionV2OofError(f"duplicate or inconsistent OOF prediction for {filename}")
+            existing["candidate_predictions"][job.candidate_id] = _prediction_payload(
+                result_by_filename[filename]
+            )
+            existing["candidate_provenance"][job.candidate_id] = {
+                "model_id": job.job_id,
+                "model_sha256": model_sha256,
+                "model_version": _MODEL_VERSION,
+                "training_manifest_sha256": training_manifest_sha256,
+            }
+
+    if set(predictions) != expected_filenames:
+        raise DecisionV2OofError("OOF output does not cover exactly canonical train and val frames")
+    output_rows: list[dict[str, Any]] = []
+    for filename in sorted(predictions):
+        record = predictions[filename]
+        if set(record["candidate_predictions"]) != set(_CANDIDATE_SENSORS):
+            raise DecisionV2OofError(f"OOF output misses a candidate prediction for {filename}")
+        if set(record["candidate_provenance"]) != set(_CANDIDATE_SENSORS):
+            raise DecisionV2OofError(f"OOF output misses candidate provenance for {filename}")
+        output_rows.append(record)
+    prediction_path = plan.output_root / "detector_predictions.jsonl"
+    prediction_path.write_text(
+        "".join(json.dumps(row, allow_nan=False, sort_keys=True) + "\n" for row in output_rows),
+        encoding="utf-8",
+    )
+    return prediction_path
+
+
 def run_decision_v2_experiment(
     dataset_root: str | Path,
     *,
@@ -226,12 +483,13 @@ def run_decision_v2_experiment(
     output_root: str | Path = REPOSITORY_ROOT / "artifacts" / "runs" / "decision_v2_oof",
     fold_count: int = 3,
     seed: int = 20260705,
+    device: str = "0",
+    epochs: int = 10,
     execute: bool = False,
     overwrite_artifacts: bool = False,
     cuda_available: Callable[[], bool] = _default_cuda_available,
 ) -> DecisionV2OofPlan:
     """Write the plan now; execution is deliberately gated on CUDA availability."""
-    del dataset_root
     root = Path(output_root).resolve()
     if execute and not cuda_available():
         raise DecisionV2OofError("CUDA is required for Decision v2 OOF execution; dry-run remains available")
@@ -247,7 +505,7 @@ def run_decision_v2_experiment(
         encoding="utf-8",
     )
     if execute:
-        raise DecisionV2OofError("OOF execution has not been implemented yet")
+        execute_detector_oof_jobs(plan, dataset_root, device=device, epochs=epochs)
     return plan
 
 
@@ -270,6 +528,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             output_root=args.output,
             fold_count=args.fold_count,
             seed=args.seed,
+            device=args.device,
+            epochs=args.epochs,
             execute=args.execute,
             overwrite_artifacts=args.overwrite_artifacts,
         )
