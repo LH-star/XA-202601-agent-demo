@@ -9,6 +9,7 @@ from pathlib import Path
 
 from PIL import Image
 import pytest
+import torch
 
 
 _FIELDS = (
@@ -214,6 +215,14 @@ def test_executor_trains_sensor_only_with_no_validation_and_writes_complete_pred
     }
     assert all(set(row["candidate_predictions"]) == {"det_ir", "det_sar"} for row in rows)
     assert all(row["split"] in {"train", "val"} for row in rows)
+    for row in rows:
+        for provenance in row["candidate_provenance"].values():
+            training_manifest = (
+                output_root / "detector_jobs" / provenance["model_id"] / "training_manifest.csv"
+            )
+            assert provenance["training_manifest_sha256"] == sha256(
+                training_manifest.read_bytes()
+            ).hexdigest()
     trainers = [model for model in _FakeYolo.created if model.train_kwargs is not None]
     assert len(trainers) == 8
     assert all(model.train_kwargs["val"] is False for model in trainers)
@@ -222,3 +231,33 @@ def test_executor_trains_sensor_only_with_no_validation_and_writes_complete_pred
         train_paths = train_list.read_text(encoding="utf-8").splitlines()
         assert train_paths
         assert all("\\images\\train\\" in image_path for image_path in train_paths)
+
+
+def test_execute_runs_evidence_and_candidate_training_without_opening_test(
+    tmp_path: Path,
+) -> None:
+    from tools.run_decision_v2_experiment import run_decision_v2_experiment
+
+    dataset_root, manifest = _write_execution_fixture(tmp_path)
+    output_root = tmp_path / "complete-run"
+    _FakeYolo.created = []
+
+    plan = run_decision_v2_experiment(
+        dataset_root,
+        manifest_path=manifest,
+        output_root=output_root,
+        device="0",
+        epochs=1,
+        execute=True,
+        cuda_available=lambda: True,
+        yolo_factory=_FakeYolo,
+        feature_provider=lambda record: torch.zeros(11),
+    )
+
+    assert plan.test_used is False
+    assert (output_root / "detector_predictions.jsonl").is_file()
+    assert (output_root / "decision_v2_evidence.jsonl").is_file()
+    assert (output_root / "decision_v2_candidate" / "model.pth").is_file()
+    report = json.loads((output_root / "run_report.json").read_text(encoding="utf-8"))
+    assert report["status"] == "candidate_not_promoted"
+    assert report["test_used"] is False

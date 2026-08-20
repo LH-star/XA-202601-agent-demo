@@ -8,10 +8,18 @@ from dataclasses import asdict, dataclass
 from hashlib import sha256
 import json
 from pathlib import Path
+import shutil
 from typing import Any, Callable, Sequence
 
 import yaml
 
+from decision.build_reward_evidence import RewardEvidenceBuildError, build_reward_evidence
+from decision.v2_experiment import (
+    DecisionV2ExperimentError,
+    FeatureProvider,
+    load_decision_v2_config,
+    train_decision_v2,
+)
 from scene_understanding.group_validation import DevelopmentGroupFold, build_development_group_folds
 
 
@@ -28,6 +36,9 @@ _MANIFEST_FIELDS = (
 _CANDIDATE_SENSORS = {"det_ir": "IR", "det_sar": "SAR"}
 _DEVELOPMENT_SPLITS = {"train", "val"}
 _MODEL_VERSION = "decision_v2_oof_1.0.0"
+_DEFAULT_SCENE_WEIGHT = (
+    REPOSITORY_ROOT / "artifacts" / "models" / "scene" / "scene_v1" / "model.pth"
+)
 
 
 class DecisionV2OofError(ValueError):
@@ -76,6 +87,22 @@ class DecisionV2OofPlan:
             "test_used": self.test_used,
             "folds": [asdict(fold) for fold in self.folds],
             "jobs": [asdict(job) for job in self.jobs],
+        }
+
+    def summary(self) -> dict[str, object]:
+        """Return the concise CLI view; the full frame assignment stays in plan.json."""
+        return {
+            "status": "dry_run_ready",
+            "output_root": str(self.output_root),
+            "manifest_sha256": self.manifest_sha256,
+            "seed": self.seed,
+            "fold_count": self.fold_count,
+            "candidate_ids": list(_CANDIDATE_SENSORS),
+            "train_count": len(self.train_filenames),
+            "val_count": len(self.val_filenames),
+            "job_count": len(self.jobs),
+            "test_used": self.test_used,
+            "plan_path": str(self.output_root / "plan.json"),
         }
 
 
@@ -215,10 +242,14 @@ def _default_cuda_available() -> bool:
 
 
 def _prepare_output_root(root: Path, *, overwrite_artifacts: bool) -> None:
-    if root.exists() and any(root.iterdir()) and not overwrite_artifacts:
-        raise DecisionV2OofError(
-            f"experiment output already exists: {root}; pass --overwrite-artifacts"
-        )
+    if root.exists() and not root.is_dir():
+        raise DecisionV2OofError(f"experiment output is not a directory: {root}")
+    if root.exists() and any(root.iterdir()):
+        if not overwrite_artifacts:
+            raise DecisionV2OofError(
+                f"experiment output already exists: {root}; pass --overwrite-artifacts"
+            )
+        shutil.rmtree(root)
     root.mkdir(parents=True, exist_ok=True)
 
 
@@ -272,19 +303,26 @@ def _write_detector_job_data(
 ) -> tuple[Path, str]:
     """Materialize a sensor-only train list and an auditable Ultralytics data file."""
     train_images: list[str] = []
+    training_rows: list[dict[str, str]] = []
     for filename in job.training_filenames:
         row = rows_by_filename[filename]
         if row["sensor_type"] != job.sensor_type:
             raise DecisionV2OofError(f"{job.job_id} contains an unexpected sensor sample")
         image_path, _ = _dataset_paths(dataset_root, row)
         train_images.append(str(image_path.resolve()))
+        training_rows.append(row)
     if not train_images:
         raise DecisionV2OofError(f"{job.job_id} has no training images")
 
     job_root.mkdir(parents=True, exist_ok=True)
+    training_manifest_path = job_root / "training_manifest.csv"
+    with training_manifest_path.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=_MANIFEST_FIELDS)
+        writer.writeheader()
+        writer.writerows(training_rows)
+    training_manifest_sha256 = _sha256(training_manifest_path)
     train_list_path = job_root / "train.txt"
     train_list_path.write_text("\n".join(train_images) + "\n", encoding="utf-8")
-    training_manifest_sha256 = _sha256(train_list_path)
     data_path = job_root / "data.yaml"
     data_path.write_text(
         yaml.safe_dump(
@@ -476,6 +514,92 @@ def execute_detector_oof_jobs(
     return prediction_path
 
 
+def _write_candidate_config(plan: DecisionV2OofPlan) -> Path:
+    """Copy the strict candidate config while keeping all generated files in this run root."""
+    template_path = REPOSITORY_ROOT / "decision" / "configs" / "decision_v2.yaml"
+    try:
+        config = yaml.safe_load(template_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, yaml.YAMLError) as exc:
+        raise DecisionV2OofError(f"cannot read Decision v2 config template: {template_path}") from exc
+    if not isinstance(config, dict):
+        raise DecisionV2OofError("Decision v2 config template must be a mapping")
+    config["seed"] = plan.seed
+    config["output_root"] = str((plan.output_root / "decision_v2_candidate").resolve())
+    config_path = plan.output_root / "decision_v2_candidate.yaml"
+    config_path.write_text(
+        yaml.safe_dump(config, allow_unicode=False, sort_keys=False), encoding="utf-8"
+    )
+    return config_path
+
+
+def _write_run_report(
+    plan: DecisionV2OofPlan,
+    *,
+    prediction_path: Path,
+    evidence_path: Path,
+    decision_report: dict[str, object],
+) -> Path:
+    """Publish one summary only after every constituent artifact is complete."""
+    report = {
+        "status": "candidate_not_promoted",
+        "test_used": False,
+        "seed": plan.seed,
+        "fold_count": plan.fold_count,
+        "manifest_sha256": plan.manifest_sha256,
+        "prediction_sha256": _sha256(prediction_path),
+        "reward_evidence_sha256": _sha256(evidence_path),
+        "decision_candidate": decision_report,
+        "next_step": "run validation-only comparison before any promotion review",
+    }
+    report_path = plan.output_root / "run_report.json"
+    report_path.write_text(
+        json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True, allow_nan=False) + "\n",
+        encoding="utf-8",
+    )
+    return report_path
+
+
+def execute_decision_v2_workflow(
+    plan: DecisionV2OofPlan,
+    dataset_root: str | Path,
+    *,
+    device: str,
+    epochs: int,
+    yolo_factory: Callable[[str], Any] | None = None,
+    feature_provider: FeatureProvider | None = None,
+) -> Path:
+    """Run OOF detectors, evidence construction, and candidate-only Decision v2 training."""
+    if feature_provider is None and not _DEFAULT_SCENE_WEIGHT.is_file():
+        raise DecisionV2OofError(
+            "missing formal scene_v1 weight required by default Decision v2 features: "
+            f"{_DEFAULT_SCENE_WEIGHT}"
+        )
+    prediction_path = execute_detector_oof_jobs(
+        plan,
+        dataset_root,
+        device=device,
+        epochs=epochs,
+        yolo_factory=yolo_factory,
+    )
+    evidence_path = plan.output_root / "decision_v2_evidence.jsonl"
+    try:
+        build_reward_evidence(prediction_path, plan.manifest_path, dataset_root, evidence_path)
+        config = load_decision_v2_config(_write_candidate_config(plan))
+        decision_report = train_decision_v2(
+            config,
+            evidence_path,
+            feature_provider=feature_provider,
+        )
+    except (DecisionV2ExperimentError, RewardEvidenceBuildError) as exc:
+        raise DecisionV2OofError(f"Decision v2 candidate workflow failed: {exc}") from exc
+    return _write_run_report(
+        plan,
+        prediction_path=prediction_path,
+        evidence_path=evidence_path,
+        decision_report=decision_report,
+    )
+
+
 def run_decision_v2_experiment(
     dataset_root: str | Path,
     *,
@@ -488,6 +612,8 @@ def run_decision_v2_experiment(
     execute: bool = False,
     overwrite_artifacts: bool = False,
     cuda_available: Callable[[], bool] = _default_cuda_available,
+    yolo_factory: Callable[[str], Any] | None = None,
+    feature_provider: FeatureProvider | None = None,
 ) -> DecisionV2OofPlan:
     """Write the plan now; execution is deliberately gated on CUDA availability."""
     root = Path(output_root).resolve()
@@ -505,7 +631,14 @@ def run_decision_v2_experiment(
         encoding="utf-8",
     )
     if execute:
-        execute_detector_oof_jobs(plan, dataset_root, device=device, epochs=epochs)
+        execute_decision_v2_workflow(
+            plan,
+            dataset_root,
+            device=device,
+            epochs=epochs,
+            yolo_factory=yolo_factory,
+            feature_provider=feature_provider,
+        )
     return plan
 
 
@@ -518,7 +651,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--epochs", type=int, default=10)
     parser.add_argument("--fold-count", type=int, default=3)
     parser.add_argument("--seed", type=int, default=20260705)
-    parser.add_argument("--execute", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--dry-run", action="store_true", help="Write only the immutable OOF plan (default).")
+    mode.add_argument("--execute", action="store_true", help="Run GPU detector OOF training and Decision v2 training.")
     parser.add_argument("--overwrite-artifacts", action="store_true")
     args = parser.parse_args(argv)
     try:
@@ -536,7 +671,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     except DecisionV2OofError as exc:
         print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False, allow_nan=False))
         return 2
-    print(json.dumps({"ok": True, "plan": plan.to_dict()}, ensure_ascii=False, allow_nan=False))
+    result: dict[str, object] = {"ok": True, "plan": plan.summary()}
+    report_path = plan.output_root / "run_report.json"
+    if args.execute and report_path.is_file():
+        result["run_report"] = str(report_path)
+    print(json.dumps(result, ensure_ascii=False, allow_nan=False))
     return 0
 
 
