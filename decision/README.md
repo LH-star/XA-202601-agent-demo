@@ -11,7 +11,7 @@
 - `BasicQualityEstimator`：可用 reference。它计算 blur、contrast、noise、brightness 等**非监督图像属性**，不把天气、遮挡或干扰当监督标签。
 - `RuleBasedPlanner`：可用 reference 和 fallback，对已知传感器请求 `det_ir` 或 `det_sar`，对未知传感器请求 `baseline`。
 - `decision_v1`：本地正式的轻量可部署决策策略模型 v1，固定 `base_split_v1`、seed `20260705`，已完成 PT、ONNX、SHA256 和 CPU ONNX Runtime 对齐；权重与 ONNX 仍是本机 `artifacts/`，未提交 Git。
-- `decision.reward_evidence`：已完成离线收益证据与晋级门禁。它只接受 train 的 `cross_fitted` 证据和 val 的 `held_out_validation` 证据；拒绝 test、训练内预测和候选集合漂移。当前没有交叉验证检测预测制品，因此它尚未训练或晋级新的 `decision_v2`。
+- `decision.reward_evidence`：已完成离线收益证据与晋级门禁。它只接受 train 的 `cross_fitted` 证据和 val 的 `held_out_validation` 证据；拒绝 test、训练内预测和候选集合漂移。`tools.run_decision_v2_experiment` 可在 GPU 机器产生所需 OOF 预测制品，但候选结论必须再经固定 val 比较后人工审阅。
 - `decision.build_reward_evidence` 与 `decision.train_v2`：已提供 Decision v2 的候选训练链路。前者只把 train 的 `cross_fitted` 检测预测和 val 的 `held_out_validation` 检测预测，结合固定 split 的图像、标签 SHA256，写成可审计收益证据；test 只可保留在 manifest 索引中，不能被读取、写入或参与奖励。后者只从该证据训练候选权重，输出状态固定为 `candidate_not_promoted`，不会修改 registry、正式 Pipeline 或当前 `rule_decision_v1` 性能基准。
 - `pipeline.formal.build_formal_pipeline()` 已装配 `LearnedDecisionEngine`，并完成 IR/SAR 实图、Router fallback 追踪和 `strategy_ablation_v1`。无权重的 `build_v1_demo_pipeline()` 仍装配规则决策，供 CI/Demo 使用。
 
@@ -96,6 +96,29 @@ strategy = engine.plan(scene_result, quality_result)
 & ".\.venv\Scripts\python.exe" -m decision.train_v2 `
   --config decision\configs\decision_v2.yaml `
   --evidence artifacts\runs\decision_evidence\decision_v2_evidence.jsonl
+
+# 默认 dry-run：固定三折 train-only OOF 分组与八个 YOLO 任务，不训练、不读取 test
+& ".\.venv\Scripts\python.exe" -m tools.run_decision_v2_experiment `
+  --dataset artifacts\yolo_dataset `
+  --output artifacts\runs\decision_v2_oof `
+  --device 0 `
+  --dry-run
+
+# 需要 CUDA PyTorch 的 GPU 上一次完成 OOF detector -> reward evidence -> Decision v2 candidate；
+# 需已具备 scene_v1 本机权重，val 不参与 detector checkpoint 选择，test 不参与本命令
+& ".\.venv\Scripts\python.exe" -m tools.run_decision_v2_experiment `
+  --dataset artifacts\yolo_dataset `
+  --output artifacts\runs\decision_v2_oof `
+  --device 0 `
+  --epochs 10 `
+  --execute
+
+# 只在固定 val 比较 rule 与 candidate 的本地 mAP50；更高也只写 promotion_review_required，
+# 不自动改 registry 或线上 Pipeline
+& ".\.venv\Scripts\python.exe" -m tools.evaluate_decision_v2 `
+  --dataset artifacts\yolo_dataset `
+  --run-root artifacts\runs\decision_v2_oof `
+  --device cpu
 
 # 冻结 test 的策略比较；只评估，不在 test 上调参
 & ".\.venv\Scripts\python.exe" -m tools.evaluate_strategy_ablation `

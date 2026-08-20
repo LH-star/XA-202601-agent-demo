@@ -285,6 +285,8 @@ def test_tools_readme_documents_public_cli_and_transaction_workflows():
             "prepare_yolo_dataset",
         "run_demo",
         "evaluate_strategy_ablation",
+        "run_decision_v2_experiment",
+        "evaluate_decision_v2",
         "run_pipeline_v1",
             "python -m tools.",
             "python tools/",
@@ -374,6 +376,8 @@ def test_tools_readme_documents_public_cli_and_transaction_workflows():
         "prepare_yolo_dataset": ("--source", "--output", "--split-manifest"),
         "run_demo": ("--image", "--classes"),
         "evaluate_strategy_ablation": ("--dataset", "--output", "--metrics"),
+        "run_decision_v2_experiment": ("--dataset", "--output", "--device", "--dry-run"),
+        "evaluate_decision_v2": ("--dataset", "--run-root", "--device"),
         "run_formal_pipeline": ("--image", "--sensor", "--runtime", "--output-json"),
         "run_pipeline_v1": ("--image", "--output-json"),
     }
@@ -1492,6 +1496,10 @@ def test_decision_readme_explains_v2_reward_evidence_boundary():
     assert "cross_fitted" in decision
     assert "held_out_validation" in decision
     assert "candidate_not_promoted" in decision
+    assert "run_decision_v2_experiment" in decision
+    assert "--execute" in decision
+    assert "promotion_review_required" in decision
+    assert "CUDA" in decision
 
 
 def test_docs_record_strategy_ablation_result_and_official_incremental_class_source():

@@ -8,7 +8,7 @@
 
 ## 两种调用方式
 
-下面 11 个公共工具都支持两种调用方式：从仓库根目录使用模块式 `python -m tools.<name>`，或使用脚本式 `python tools/<name>.py`。两者应调用同一个入口行为；路径示例可按本机受限数据位置替换。
+下面 13 个公共工具都支持两种调用方式：从仓库根目录使用模块式 `python -m tools.<name>`，或使用脚本式 `python tools/<name>.py`。两者应调用同一个入口行为；路径示例可按本机受限数据位置替换。
 
 | 工具 | 模块式 | 脚本式 |
 | --- | --- | --- |
@@ -21,6 +21,8 @@
 | `prepare_yolo_dataset` | `python -m tools.prepare_yolo_dataset --source D:/datasets/xa_raw --output artifacts/yolo_dataset --split-manifest docs/base_split_manifest.csv` | `python tools/prepare_yolo_dataset.py --source D:/datasets/xa_raw --output artifacts/yolo_dataset --split-manifest docs/base_split_manifest.csv` |
 | `run_demo` | `python -m tools.run_demo --image D:/datasets/xa_raw/ir_r1_base_air_000001.png --classes D:/datasets/xa_raw/classes.txt` | `python tools/run_demo.py --image D:/datasets/xa_raw/ir_r1_base_air_000001.png --classes D:/datasets/xa_raw/classes.txt` |
 | `evaluate_strategy_ablation` | `python -m tools.evaluate_strategy_ablation --dataset artifacts/yolo_dataset --output artifacts/runs/strategy_ablation_v1/strategy_ablation.csv --metrics docs/metrics/strategy_ablation_v1.json` | `python tools/evaluate_strategy_ablation.py --dataset artifacts/yolo_dataset --output artifacts/runs/strategy_ablation_v1/strategy_ablation.csv --metrics docs/metrics/strategy_ablation_v1.json` |
+| `run_decision_v2_experiment` | `python -m tools.run_decision_v2_experiment --dataset artifacts/yolo_dataset --output artifacts/runs/decision_v2_oof --device 0 --dry-run` | `python tools/run_decision_v2_experiment.py --dataset artifacts/yolo_dataset --output artifacts/runs/decision_v2_oof --device 0 --dry-run` |
+| `evaluate_decision_v2` | `python -m tools.evaluate_decision_v2 --dataset artifacts/yolo_dataset --run-root artifacts/runs/decision_v2_oof --device cpu` | `python tools/evaluate_decision_v2.py --dataset artifacts/yolo_dataset --run-root artifacts/runs/decision_v2_oof --device cpu` |
 | `run_pipeline_v1` | `python -m tools.run_pipeline_v1 --image D:/datasets/xa_raw/ir_r1_base_air_000001.png --output-json artifacts/pipeline_result.json` | `python tools/run_pipeline_v1.py --image D:/datasets/xa_raw/ir_r1_base_air_000001.png --output-json artifacts/pipeline_result.json` |
 | `run_formal_pipeline` | `python -m tools.run_formal_pipeline --image D:/datasets/xa_raw/ir_r1_base_air_000001.png --sensor IR --runtime pytorch --output-json artifacts/runs/formal_pipeline.json` | `python tools/run_formal_pipeline.py --image D:/datasets/xa_raw/ir_r1_base_air_000001.png --sensor IR --runtime pytorch --output-json artifacts/runs/formal_pipeline.json` |
 
