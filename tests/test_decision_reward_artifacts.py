@@ -62,18 +62,27 @@ def _write_builder_fixture(tmp_path, *, include_test_row: bool = True):
             {
                 "filename": image_path.name,
                 "split": split,
+                "image_sha256": _file_sha256(image_path),
                 "label_sha256": _file_sha256(label_path),
             }
         )
     if include_test_row:
         # These files deliberately do not exist. A train/val-only builder must never open them.
-        rows.append({"filename": "test-001.png", "split": "test", "label_sha256": "c" * 64})
+        rows.append(
+            {
+                "filename": "test-001.png",
+                "split": "test",
+                "image_sha256": "c" * 64,
+                "label_sha256": "c" * 64,
+            }
+        )
 
     manifest_path = tmp_path / "base_split_manifest.csv"
     manifest_path.write_text(
-        "filename,split,label_sha256\n"
+        "filename,split,image_sha256,label_sha256\n"
         + "".join(
-            f"{row['filename']},{row['split']},{row['label_sha256']}\n" for row in rows
+            f"{row['filename']},{row['split']},{row['image_sha256']},{row['label_sha256']}\n"
+            for row in rows
         ),
         encoding="utf-8",
     )
@@ -148,6 +157,71 @@ def test_build_reward_evidence_requires_predictions_for_every_train_and_validati
 
     with pytest.raises(RewardEvidenceBuildError, match="prediction frame_id coverage mismatch"):
         build_reward_evidence(predictions, manifest_path, dataset_root, tmp_path / "out.jsonl")
+
+
+def test_build_reward_evidence_rejects_train_image_hash_mismatch(tmp_path) -> None:
+    dataset_root, manifest_path = _write_builder_fixture(tmp_path)
+    predictions = tmp_path / "predictions.jsonl"
+    _write_predictions(
+        predictions,
+        [
+            _prediction_row(
+                frame_id="train-001", split="train", source="cross_fitted", fold_id="fold_0"
+            ),
+            _prediction_row(
+                frame_id="val-001", split="val", source="held_out_validation", fold_id=None
+            ),
+        ],
+    )
+    Image.new("L", (100, 80), 65).save(dataset_root / "images" / "train" / "train-001.png")
+
+    with pytest.raises(RewardEvidenceBuildError, match="canonical image SHA256 mismatch"):
+        build_reward_evidence(predictions, manifest_path, dataset_root, tmp_path / "out.jsonl")
+
+
+@pytest.mark.parametrize("output_name", ["predictions.jsonl", "base_split_manifest.csv"])
+def test_build_reward_evidence_rejects_output_that_overwrites_input(tmp_path, output_name: str) -> None:
+    dataset_root, manifest_path = _write_builder_fixture(tmp_path)
+    predictions = tmp_path / "predictions.jsonl"
+    _write_predictions(
+        predictions,
+        [
+            _prediction_row(
+                frame_id="train-001", split="train", source="cross_fitted", fold_id="fold_0"
+            ),
+            _prediction_row(
+                frame_id="val-001", split="val", source="held_out_validation", fold_id=None
+            ),
+        ],
+    )
+    output = predictions if output_name == "predictions.jsonl" else manifest_path
+
+    with pytest.raises(RewardEvidenceBuildError, match="output path"):
+        build_reward_evidence(predictions, manifest_path, dataset_root, output)
+
+
+def test_build_reward_evidence_rejects_output_inside_canonical_dataset(tmp_path) -> None:
+    dataset_root, manifest_path = _write_builder_fixture(tmp_path)
+    predictions = tmp_path / "predictions.jsonl"
+    _write_predictions(
+        predictions,
+        [
+            _prediction_row(
+                frame_id="train-001", split="train", source="cross_fitted", fold_id="fold_0"
+            ),
+            _prediction_row(
+                frame_id="val-001", split="val", source="held_out_validation", fold_id=None
+            ),
+        ],
+    )
+
+    with pytest.raises(RewardEvidenceBuildError, match="output path"):
+        build_reward_evidence(
+            predictions,
+            manifest_path,
+            dataset_root,
+            dataset_root / "labels" / "train" / "reward_evidence.jsonl",
+        )
 
 
 def test_build_reward_evidence_rejects_duplicate_prediction_frame_id(tmp_path) -> None:

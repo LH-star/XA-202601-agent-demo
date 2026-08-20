@@ -59,15 +59,16 @@ def _read_canonical_manifest(path: Path) -> dict[str, dict[str, str]]:
     try:
         with path.open(newline="", encoding="utf-8-sig") as handle:
             reader = csv.DictReader(handle)
-            required = {"filename", "split", "label_sha256"}
+            required = {"filename", "split", "image_sha256", "label_sha256"}
             if reader.fieldnames is None or not required.issubset(reader.fieldnames):
                 raise RewardEvidenceBuildError(
-                    "canonical split manifest requires filename, split, and label_sha256"
+                    "canonical split manifest requires filename, split, image_sha256, and label_sha256"
                 )
             records: dict[str, dict[str, str]] = {}
             for row_number, row in enumerate(reader, start=2):
                 filename = row.get("filename", "")
                 split = row.get("split", "")
+                image_sha256 = row.get("image_sha256", "")
                 label_sha256 = row.get("label_sha256", "")
                 if not filename or Path(filename).name != filename:
                     raise RewardEvidenceBuildError(
@@ -76,6 +77,10 @@ def _read_canonical_manifest(path: Path) -> dict[str, dict[str, str]]:
                 if split not in {member.value for member in Split}:
                     raise RewardEvidenceBuildError(
                         f"canonical split manifest line {row_number}: invalid split"
+                    )
+                if len(image_sha256) != 64 or any(character not in "0123456789abcdef" for character in image_sha256):
+                    raise RewardEvidenceBuildError(
+                        f"canonical split manifest line {row_number}: invalid image_sha256"
                     )
                 if len(label_sha256) != 64 or any(character not in "0123456789abcdef" for character in label_sha256):
                     raise RewardEvidenceBuildError(
@@ -89,6 +94,7 @@ def _read_canonical_manifest(path: Path) -> dict[str, dict[str, str]]:
                 records[frame_id] = {
                     "filename": filename,
                     "split": split,
+                    "image_sha256": image_sha256,
                     "label_sha256": label_sha256,
                 }
     except UnicodeError as exc:
@@ -266,6 +272,8 @@ def _read_targets(dataset_root: Path, record: Mapping[str, str]) -> tuple[Detect
     label_path = dataset_root / "labels" / split / f"{frame_id}.txt"
     _require_regular_file(image_path, "canonical image")
     _require_regular_file(label_path, "canonical label")
+    if _sha256(image_path) != record["image_sha256"]:
+        raise RewardEvidenceBuildError(f"canonical image SHA256 mismatch: {image_path}")
     if _sha256(label_path) != record["label_sha256"]:
         raise RewardEvidenceBuildError(f"canonical label SHA256 mismatch: {label_path}")
     try:
@@ -301,6 +309,21 @@ def _read_targets(dataset_root: Path, record: Mapping[str, str]) -> tuple[Detect
     return tuple(targets)
 
 
+def _validate_safe_output_path(
+    output_path: Path,
+    prediction_path: Path,
+    split_manifest_path: Path,
+    dataset_root: Path,
+) -> None:
+    resolved_output = output_path.resolve()
+    resolved_inputs = {prediction_path.resolve(), split_manifest_path.resolve()}
+    resolved_dataset_root = dataset_root.resolve()
+    if resolved_output in resolved_inputs:
+        raise RewardEvidenceBuildError("output path must not overwrite an input file")
+    if resolved_output.is_relative_to(resolved_dataset_root):
+        raise RewardEvidenceBuildError("output path must be outside the canonical dataset")
+
+
 def build_reward_evidence(
     prediction_path: str | Path,
     split_manifest_path: str | Path,
@@ -313,6 +336,7 @@ def build_reward_evidence(
     manifest_file = Path(split_manifest_path)
     root = Path(dataset_root)
     output_file = Path(output_path)
+    _validate_safe_output_path(output_file, prediction_file, manifest_file, root)
     canonical_records = _read_canonical_manifest(manifest_file)
     prediction_rows = _read_prediction_rows(prediction_file)
     validated_rows = _validate_prediction_coverage(prediction_rows, canonical_records)
