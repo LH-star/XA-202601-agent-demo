@@ -224,6 +224,37 @@ def test_build_reward_evidence_rejects_output_inside_canonical_dataset(tmp_path)
         )
 
 
+@pytest.mark.parametrize("protected_input", ["prediction", "manifest"])
+def test_build_reward_evidence_rejects_sidecar_that_overwrites_input(
+    tmp_path, protected_input: str
+) -> None:
+    dataset_root, manifest_path = _write_builder_fixture(tmp_path)
+    predictions = tmp_path / "predictions.jsonl"
+    _write_predictions(
+        predictions,
+        [
+            _prediction_row(
+                frame_id="train-001", split="train", source="cross_fitted", fold_id="fold_0"
+            ),
+            _prediction_row(
+                frame_id="val-001", split="val", source="held_out_validation", fold_id=None
+            ),
+        ],
+    )
+    if protected_input == "prediction":
+        collision_input = tmp_path / "reward.report.json"
+        predictions.replace(collision_input)
+        predictions = collision_input
+    else:
+        collision_input = tmp_path / "reward.report.json"
+        manifest_path.replace(collision_input)
+        manifest_path = collision_input
+
+    output = tmp_path / "reward.jsonl"
+    with pytest.raises(RewardEvidenceBuildError, match="output path"):
+        build_reward_evidence(predictions, manifest_path, dataset_root, output)
+
+
 def test_build_reward_evidence_rejects_duplicate_prediction_frame_id(tmp_path) -> None:
     dataset_root, manifest_path = _write_builder_fixture(tmp_path)
     predictions = tmp_path / "predictions.jsonl"

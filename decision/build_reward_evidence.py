@@ -309,19 +309,20 @@ def _read_targets(dataset_root: Path, record: Mapping[str, str]) -> tuple[Detect
     return tuple(targets)
 
 
-def _validate_safe_output_path(
-    output_path: Path,
+def _validate_safe_output_paths(
+    output_paths: tuple[Path, ...],
     prediction_path: Path,
     split_manifest_path: Path,
     dataset_root: Path,
 ) -> None:
-    resolved_output = output_path.resolve()
     resolved_inputs = {prediction_path.resolve(), split_manifest_path.resolve()}
     resolved_dataset_root = dataset_root.resolve()
-    if resolved_output in resolved_inputs:
-        raise RewardEvidenceBuildError("output path must not overwrite an input file")
-    if resolved_output.is_relative_to(resolved_dataset_root):
-        raise RewardEvidenceBuildError("output path must be outside the canonical dataset")
+    for output_path in output_paths:
+        resolved_output = output_path.resolve()
+        if resolved_output in resolved_inputs:
+            raise RewardEvidenceBuildError("output path must not overwrite an input file")
+        if resolved_output.is_relative_to(resolved_dataset_root):
+            raise RewardEvidenceBuildError("output path must be outside the canonical dataset")
 
 
 def build_reward_evidence(
@@ -336,7 +337,8 @@ def build_reward_evidence(
     manifest_file = Path(split_manifest_path)
     root = Path(dataset_root)
     output_file = Path(output_path)
-    _validate_safe_output_path(output_file, prediction_file, manifest_file, root)
+    report_path = output_file.with_suffix(".report.json")
+    _validate_safe_output_paths((output_file, report_path), prediction_file, manifest_file, root)
     canonical_records = _read_canonical_manifest(manifest_file)
     prediction_rows = _read_prediction_rows(prediction_file)
     validated_rows = _validate_prediction_coverage(prediction_rows, canonical_records)
@@ -380,7 +382,6 @@ def build_reward_evidence(
         },
         "output_files": {"reward_evidence_jsonl_sha256": _sha256(output_file)},
     }
-    report_path = output_file.with_suffix(".report.json")
     report_path.parent.mkdir(parents=True, exist_ok=True)
     report_path.write_text(json.dumps(report, allow_nan=False, indent=2) + "\n", encoding="utf-8")
     return validated
