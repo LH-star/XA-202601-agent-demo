@@ -18,7 +18,11 @@ from decision.reward_artifacts import (
     validate_decision_reward_records,
     write_decision_reward_records,
 )
-from decision.build_reward_evidence import RewardEvidenceBuildError, build_reward_evidence
+from decision.build_reward_evidence import (
+    RewardEvidenceBuildError,
+    build_reward_evidence,
+    main as build_reward_evidence_main,
+)
 
 
 _SHA256 = "a" * 64
@@ -95,7 +99,9 @@ def _prediction_row(*, frame_id: str, split: str, source: str, fold_id: str | No
     }
 
 
-def test_build_reward_evidence_calculates_train_and_validation_rewards(tmp_path) -> None:
+def test_build_reward_evidence_uses_train_and_validation_only_when_manifest_contains_test(
+    tmp_path,
+) -> None:
     dataset_root, manifest_path = _write_builder_fixture(tmp_path)
     predictions = tmp_path / "predictions.jsonl"
     output = tmp_path / "reward_evidence.jsonl"
@@ -123,6 +129,97 @@ def test_build_reward_evidence_calculates_train_and_validation_rewards(tmp_path)
     assert report["test_used"] is False
     assert report["train_count"] == 1
     assert report["val_count"] == 1
+    assert {record.frame_id for record in records} == {"train-001", "val-001"}
+
+
+def test_build_reward_evidence_requires_predictions_for_every_train_and_validation_frame(
+    tmp_path,
+) -> None:
+    dataset_root, manifest_path = _write_builder_fixture(tmp_path)
+    predictions = tmp_path / "predictions.jsonl"
+    _write_predictions(
+        predictions,
+        [
+            _prediction_row(
+                frame_id="train-001", split="train", source="cross_fitted", fold_id="fold_0"
+            )
+        ],
+    )
+
+    with pytest.raises(RewardEvidenceBuildError, match="prediction frame_id coverage mismatch"):
+        build_reward_evidence(predictions, manifest_path, dataset_root, tmp_path / "out.jsonl")
+
+
+def test_build_reward_evidence_rejects_duplicate_prediction_frame_id(tmp_path) -> None:
+    dataset_root, manifest_path = _write_builder_fixture(tmp_path)
+    predictions = tmp_path / "predictions.jsonl"
+    train_row = _prediction_row(
+        frame_id="train-001", split="train", source="cross_fitted", fold_id="fold_0"
+    )
+    _write_predictions(
+        predictions,
+        [
+            train_row,
+            train_row,
+            _prediction_row(
+                frame_id="val-001", split="val", source="held_out_validation", fold_id=None
+            ),
+        ],
+    )
+
+    with pytest.raises(RewardEvidenceBuildError, match="duplicate prediction frame_id"):
+        build_reward_evidence(predictions, manifest_path, dataset_root, tmp_path / "out.jsonl")
+
+
+def test_build_reward_evidence_cli_accepts_dataset_argument(tmp_path, capsys) -> None:
+    dataset_root, manifest_path = _write_builder_fixture(tmp_path)
+    predictions = tmp_path / "predictions.jsonl"
+    output = tmp_path / "reward_evidence.jsonl"
+    _write_predictions(
+        predictions,
+        [
+            _prediction_row(
+                frame_id="train-001", split="train", source="cross_fitted", fold_id="fold_0"
+            ),
+            _prediction_row(
+                frame_id="val-001", split="val", source="held_out_validation", fold_id=None
+            ),
+        ],
+    )
+
+    assert build_reward_evidence_main(
+        [
+            "--predictions",
+            str(predictions),
+            "--split-manifest",
+            str(manifest_path),
+            "--dataset",
+            str(dataset_root),
+            "--output",
+            str(output),
+        ]
+    ) == 0
+    assert json.loads(capsys.readouterr().out)["records"] == 2
+
+
+def test_build_reward_evidence_cli_rejects_legacy_dataset_root_argument(tmp_path) -> None:
+    dataset_root, manifest_path = _write_builder_fixture(tmp_path)
+    predictions = tmp_path / "predictions.jsonl"
+    _write_predictions(predictions, [])
+
+    with pytest.raises(SystemExit, match="2"):
+        build_reward_evidence_main(
+            [
+                "--predictions",
+                str(predictions),
+                "--split-manifest",
+                str(manifest_path),
+                "--dataset-root",
+                str(dataset_root),
+                "--output",
+                str(tmp_path / "out.jsonl"),
+            ]
+        )
 
 
 def test_build_reward_evidence_rejects_test_prediction_without_reading_test_files(tmp_path) -> None:

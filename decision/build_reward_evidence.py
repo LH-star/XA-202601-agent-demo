@@ -120,6 +120,90 @@ def _read_prediction_rows(path: Path) -> tuple[Mapping[str, Any], ...]:
     return tuple(rows)
 
 
+def _validate_prediction_coverage(
+    prediction_rows: Sequence[Mapping[str, Any]],
+    canonical_records: Mapping[str, Mapping[str, str]],
+) -> tuple[
+    tuple[
+        int,
+        str,
+        str,
+        Mapping[str, str],
+        dict[str, tuple[DetectionBox, ...]],
+        dict[str, CandidateProvenance],
+        Mapping[str, Any],
+    ],
+    ...,
+]:
+    expected_frame_ids = {
+        frame_id
+        for frame_id, record in canonical_records.items()
+        if record["split"] in (Split.TRAIN.value, Split.VAL.value)
+    }
+    seen_frame_ids: set[str] = set()
+    validated_rows: list[
+        tuple[
+            int,
+            str,
+            str,
+            Mapping[str, str],
+            dict[str, tuple[DetectionBox, ...]],
+            dict[str, CandidateProvenance],
+            Mapping[str, Any],
+        ]
+    ] = []
+
+    for line_number, row in enumerate(prediction_rows, start=1):
+        frame_id = row["frame_id"]
+        split = row["split"]
+        if not isinstance(frame_id, str) or not frame_id.strip():
+            raise RewardEvidenceBuildError(
+                f"prediction JSONL line {line_number}: frame_id must be a non-empty string"
+            )
+        if frame_id in seen_frame_ids:
+            raise RewardEvidenceBuildError(
+                f"prediction JSONL line {line_number}: duplicate prediction frame_id: {frame_id}"
+            )
+        if split == Split.TEST.value:
+            raise RewardEvidenceBuildError(
+                f"prediction JSONL line {line_number}: test predictions are forbidden"
+            )
+        if split not in (Split.TRAIN.value, Split.VAL.value):
+            raise RewardEvidenceBuildError(
+                f"prediction JSONL line {line_number}: split must be train or val"
+            )
+        canonical = canonical_records.get(frame_id)
+        if canonical is None:
+            raise RewardEvidenceBuildError(
+                f"prediction JSONL line {line_number}: frame_id is absent from canonical split manifest"
+            )
+        if canonical["split"] == Split.TEST.value:
+            raise RewardEvidenceBuildError(
+                f"prediction JSONL line {line_number}: canonical test frame is forbidden"
+            )
+        if canonical["split"] != split:
+            raise RewardEvidenceBuildError(
+                f"prediction JSONL line {line_number}: split does not match canonical split"
+            )
+        candidates = _parse_candidate_predictions(
+            row["candidate_predictions"], line_number=line_number
+        )
+        provenance = _parse_provenance(row["candidate_provenance"], line_number=line_number)
+        seen_frame_ids.add(frame_id)
+        validated_rows.append(
+            (line_number, frame_id, split, canonical, candidates, provenance, row)
+        )
+
+    if seen_frame_ids != expected_frame_ids:
+        missing = sorted(expected_frame_ids - seen_frame_ids)
+        extra = sorted(seen_frame_ids - expected_frame_ids)
+        raise RewardEvidenceBuildError(
+            "prediction frame_id coverage mismatch: "
+            f"missing={missing}, extra={extra}"
+        )
+    return tuple(validated_rows)
+
+
 def _parse_provenance(value: object, *, line_number: int) -> dict[str, CandidateProvenance]:
     if not isinstance(value, Mapping) or set(value) != set(_CANDIDATE_IDS):
         raise RewardEvidenceBuildError(
@@ -231,41 +315,11 @@ def build_reward_evidence(
     output_file = Path(output_path)
     canonical_records = _read_canonical_manifest(manifest_file)
     prediction_rows = _read_prediction_rows(prediction_file)
+    validated_rows = _validate_prediction_coverage(prediction_rows, canonical_records)
 
     evidence: list[DecisionRewardRecord] = []
     split_counts = {"train": 0, "val": 0}
-    for line_number, row in enumerate(prediction_rows, start=1):
-        frame_id = row["frame_id"]
-        split = row["split"]
-        if not isinstance(frame_id, str) or not frame_id.strip():
-            raise RewardEvidenceBuildError(
-                f"prediction JSONL line {line_number}: frame_id must be a non-empty string"
-            )
-        if split == Split.TEST.value:
-            raise RewardEvidenceBuildError(
-                f"prediction JSONL line {line_number}: test predictions are forbidden"
-            )
-        if split not in (Split.TRAIN.value, Split.VAL.value):
-            raise RewardEvidenceBuildError(
-                f"prediction JSONL line {line_number}: split must be train or val"
-            )
-        canonical = canonical_records.get(frame_id)
-        if canonical is None:
-            raise RewardEvidenceBuildError(
-                f"prediction JSONL line {line_number}: frame_id is absent from canonical split manifest"
-            )
-        if canonical["split"] == Split.TEST.value:
-            raise RewardEvidenceBuildError(
-                f"prediction JSONL line {line_number}: canonical test frame is forbidden"
-            )
-        if canonical["split"] != split:
-            raise RewardEvidenceBuildError(
-                f"prediction JSONL line {line_number}: split does not match canonical split"
-            )
-        candidates = _parse_candidate_predictions(
-            row["candidate_predictions"], line_number=line_number
-        )
-        provenance = _parse_provenance(row["candidate_provenance"], line_number=line_number)
+    for line_number, frame_id, split, canonical, candidates, provenance, row in validated_rows:
         targets = _read_targets(root, canonical)
         try:
             record = DecisionRewardRecord(
@@ -309,15 +363,18 @@ def build_reward_evidence(
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Build train/val decision rewards from frozen detector predictions.")
+    parser = argparse.ArgumentParser(
+        description="Build train/val decision rewards from frozen detector predictions.",
+        allow_abbrev=False,
+    )
     parser.add_argument("--predictions", required=True, type=Path)
     parser.add_argument("--split-manifest", required=True, type=Path)
-    parser.add_argument("--dataset-root", required=True, type=Path)
+    parser.add_argument("--dataset", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args(argv)
     try:
         records = build_reward_evidence(
-            args.predictions, args.split_manifest, args.dataset_root, args.output
+            args.predictions, args.split_manifest, args.dataset, args.output
         )
     except RewardEvidenceBuildError as exc:
         parser.error(str(exc))
