@@ -1485,6 +1485,15 @@ def test_model_handoff_covers_decision_and_no_old_data_incremental_learning():
     assert "场景、决策、检测模型以及晋级后的增量候选模型" in guide
 
 
+def test_decision_readme_explains_v2_reward_evidence_boundary():
+    """Keep the candidate-only Decision v2 workflow visible to collaborators."""
+    decision = (ROOT / "decision" / "README.md").read_text(encoding="utf-8")
+
+    assert "cross_fitted" in decision
+    assert "held_out_validation" in decision
+    assert "candidate_not_promoted" in decision
+
+
 def test_docs_record_strategy_ablation_result_and_official_incremental_class_source():
     """Keep the promotion boundary explicit as experiments and data arrive."""
     root_readme = (ROOT / "README.md").read_text(encoding="utf-8")
