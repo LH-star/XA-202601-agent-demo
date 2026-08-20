@@ -1500,8 +1500,6 @@ def test_decision_readme_explains_v2_reward_evidence_boundary():
     assert "--execute" in decision
     assert "promotion_review_required" in decision
     assert "CUDA" in decision
-
-
 def test_gpu_machine_runbook_covers_the_decision_v2_execution_boundary():
     """Keep the GPU handoff runnable without turning the root README into a runbook."""
     guide = (ROOT / "docs" / "gpu_machine_runbook.md").read_text(encoding="utf-8")
