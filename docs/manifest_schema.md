@@ -84,3 +84,19 @@ Git 跟踪的 `docs/base_split_manifest.csv` 以及可移植下游 `split_manife
 | `scene_label` | 场景标签，当前为 `air/sea/urban/forest`。 |
 
 当前版本不随意创造新类别。后续如果比赛要求增量轮次，可追加 `incremental_round_1` 等 stage。
+
+## 5. artifacts/incremental_round_1/
+
+用途：R2 官方类别增量 Round 1 的本地只读准备产物。使用 `tools.prepare_incremental_round` 由受限官方数据建立；整个目录被 Git 忽略，不传图像、标签或权重。
+
+| 文件 | 用途 |
+| --- | --- |
+| `audit/data_manifest.csv` | 源包本地审计清单，保留本机绝对路径，仅用于核对。 |
+| `audit/label_check_report.md` | 源包标签检查报告。 |
+| `classes.txt` | 从官方包复制并 hash 核对的六类定义，ID 0-5 不得重排。 |
+| `incremental_manifest.csv` | 两个模态视图的总清单，路径相对该文件。 |
+| `views/ir/incremental_manifest.csv` | IR 训练清单，140 张中的 IR 100 张。 |
+| `views/sar/incremental_manifest.csv` | SAR 训练清单，140 张中的 SAR 40 张。 |
+| `source_snapshot.json` | 源图像/标签和本地副本 SHA256 记录。 |
+
+两个 sensor manifest 的字段固定为 `image_path,label_path,split,stage,class_ids,sensor_type,scene_label`。`split=incremental`、`stage=incremental_round_1`；`class_ids` 保留源标签中出现的类 ID 用于审计，而视图内 `label_path` 指向的复制标签只保留新类 4/5。IR manifest 只能用于 `det_ir`，SAR manifest 只能用于 `det_sar`。

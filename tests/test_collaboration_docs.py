@@ -282,7 +282,8 @@ def test_tools_readme_documents_public_cli_and_transaction_workflows():
             "build_incremental_manifest",
             "build_scene_manifest",
             "make_processed_yolo_dataset",
-            "prepare_yolo_dataset",
+        "prepare_yolo_dataset",
+        "prepare_incremental_round",
         "run_demo",
         "evaluate_strategy_ablation",
         "run_decision_v2_experiment",
@@ -374,6 +375,7 @@ def test_tools_readme_documents_public_cli_and_transaction_workflows():
         "check_training_environment": (),
         "make_processed_yolo_dataset": ("--input", "--output", "--mode"),
         "prepare_yolo_dataset": ("--source", "--output", "--split-manifest"),
+        "prepare_incremental_round": ("--source", "--output"),
         "run_demo": ("--image", "--classes"),
         "evaluate_strategy_ablation": ("--dataset", "--output", "--metrics"),
         "run_decision_v2_experiment": ("--dataset", "--output", "--device", "--dry-run"),
@@ -771,6 +773,26 @@ def test_readmes_describe_training_gate_and_current_model_boundaries():
     assert "ONNX Runtime CPU" in root
     assert "check_training_environment" in tools
     assert "--report-only" in tools
+
+
+def test_incremental_docs_record_official_round_one_boundary():
+    incremental = (ROOT / "incremental" / "README.md").read_text(encoding="utf-8")
+    schema = (ROOT / "docs" / "manifest_schema.md").read_text(encoding="utf-8")
+    revisions = (ROOT / "docs" / "data-revisions.md").read_text(encoding="utf-8")
+
+    for term in [
+        "datasets_r2_inc_train",
+        "patrol_boat",
+        "armored_vehicle",
+        "IR 100",
+        "SAR 40",
+        "不得使用 base",
+        "prepare_incremental_round",
+    ]:
+        assert term in incremental, f"incremental README missing {term}"
+    assert "incremental_round_1" in schema
+    assert "views/ir/incremental_manifest.csv" in schema
+    assert "1006" in revisions
 
 
 def test_repository_provides_required_github_task_issue_form():

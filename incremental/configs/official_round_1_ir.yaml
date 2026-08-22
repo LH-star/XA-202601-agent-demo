@@ -1,0 +1,43 @@
+# Official R2 incremental Round 1: IR detector route.
+# Pass the local four-class IR checkpoint with --base-checkpoint when training.
+
+experiment:
+  name: "official_incremental_round_1_ir"
+  method: "kd_lwf"
+  seed: 20260705
+  data_version: "datasets_r2_inc_train"
+  proxy_split:
+    old_class_ids: [0, 1, 2, 3]
+    new_class_ids: [4, 5]
+
+official_round:
+  stage: "incremental_round_1"
+  sensor_type: "IR"
+
+training:
+  epochs: 50
+  batch_size: 4
+  learning_rate: 0.001
+  weight_decay: 0.0005
+  kd_temperature: 3.0
+  kd_alpha: 0.5
+  device: "cuda:0"
+  imgsz: 640
+
+incremental_data:
+  manifest: "artifacts/incremental_round_1/views/ir/incremental_manifest.csv"
+  classes_path: "artifacts/incremental_round_1/classes.txt"
+  class_filter: [4, 5]
+  stage_filter: ["incremental_round_1"]
+
+base_model:
+  checkpoint: null
+  detector_id: "det_ir"
+  model_version: "det_ir_v1"
+  class_count: 4
+
+output:
+  dir: "artifacts/models/incremental/round_1/ir"
+  save_best: true
+  save_last: true
+  save_metadata: true

@@ -8,7 +8,7 @@
 
 ## 两种调用方式
 
-下面 13 个公共工具都支持两种调用方式：从仓库根目录使用模块式 `python -m tools.<name>`，或使用脚本式 `python tools/<name>.py`。两者应调用同一个入口行为；路径示例可按本机受限数据位置替换。
+下面 14 个公共工具都支持两种调用方式：从仓库根目录使用模块式 `python -m tools.<name>`，或使用脚本式 `python tools/<name>.py`。两者应调用同一个入口行为；路径示例可按本机受限数据位置替换。
 
 | 工具 | 模块式 | 脚本式 |
 | --- | --- | --- |
@@ -19,6 +19,7 @@
 | `check_training_environment` | `python -m tools.check_training_environment` | `python tools/check_training_environment.py` |
 | `make_processed_yolo_dataset` | `python -m tools.make_processed_yolo_dataset --input artifacts/yolo_dataset --output artifacts/yolo_processed_raw --mode raw` | `python tools/make_processed_yolo_dataset.py --input artifacts/yolo_dataset --output artifacts/yolo_processed_raw --mode raw` |
 | `prepare_yolo_dataset` | `python -m tools.prepare_yolo_dataset --source D:/datasets/xa_raw --output artifacts/yolo_dataset --split-manifest docs/base_split_manifest.csv` | `python tools/prepare_yolo_dataset.py --source D:/datasets/xa_raw --output artifacts/yolo_dataset --split-manifest docs/base_split_manifest.csv` |
+| `prepare_incremental_round` | `python -m tools.prepare_incremental_round --source D:/datasets/datasets_r2_inc_train --output artifacts/incremental_round_1` | `python tools/prepare_incremental_round.py --source D:/datasets/datasets_r2_inc_train --output artifacts/incremental_round_1` |
 | `run_demo` | `python -m tools.run_demo --image D:/datasets/xa_raw/ir_r1_base_air_000001.png --classes D:/datasets/xa_raw/classes.txt` | `python tools/run_demo.py --image D:/datasets/xa_raw/ir_r1_base_air_000001.png --classes D:/datasets/xa_raw/classes.txt` |
 | `evaluate_strategy_ablation` | `python -m tools.evaluate_strategy_ablation --dataset artifacts/yolo_dataset --output artifacts/runs/strategy_ablation_v1/strategy_ablation.csv --metrics docs/metrics/strategy_ablation_v1.json` | `python tools/evaluate_strategy_ablation.py --dataset artifacts/yolo_dataset --output artifacts/runs/strategy_ablation_v1/strategy_ablation.csv --metrics docs/metrics/strategy_ablation_v1.json` |
 | `run_decision_v2_experiment` | `python -m tools.run_decision_v2_experiment --dataset artifacts/yolo_dataset --output artifacts/runs/decision_v2_oof --device 0 --dry-run` | `python tools/run_decision_v2_experiment.py --dataset artifacts/yolo_dataset --output artifacts/runs/decision_v2_oof --device 0 --dry-run` |
@@ -27,6 +28,19 @@
 | `run_formal_pipeline` | `python -m tools.run_formal_pipeline --image D:/datasets/xa_raw/ir_r1_base_air_000001.png --sensor IR --runtime pytorch --output-json artifacts/runs/formal_pipeline.json` | `python tools/run_formal_pipeline.py --image D:/datasets/xa_raw/ir_r1_base_air_000001.png --sensor IR --runtime pytorch --output-json artifacts/runs/formal_pipeline.json` |
 
 先查看参数也可使用同样的两种调用方式，例如 `python -m tools.audit_dataset --help` 与 `python tools/audit_dataset.py --help`。
+
+## 官方增量 Round 1
+
+`prepare_incremental_round` 是官方 `datasets_r2_inc_train` 数据包的本机准备入口。它只读审计源目录，要求固定六类 ID `0..5`，并且只有在 IR/SAR 复制、标签过滤和 SHA256 校验全部完成后才发布 `artifacts/incremental_round_1/`。当前官方包预期有 140 张图片：IR 100、SAR 40。非空输出目录、畸形标签、数量不符、没有新类 4/5 的标签、源与输出目录重叠，都会被拒绝。
+
+输出包含 `views/ir/incremental_manifest.csv` 和 `views/sar/incremental_manifest.csv`。每个 manifest 都使用可移植相对路径，并固定 `split=incremental`、`stage=incremental_round_1`；复制出的训练标签只保留新类 ID 4/5。该工具不创建测试集，也不声称已得到官方 mAP/KRR。
+
+```powershell
+# 将 source 替换为本机收到的官方增量数据包。
+& .\.venv\Scripts\python.exe -m tools.prepare_incremental_round `
+  --source "D:\path\to\datasets_r2_inc_train" `
+  --output artifacts\incremental_round_1
+```
 
 ## 训练环境门禁
 
