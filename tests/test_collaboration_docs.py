@@ -283,8 +283,11 @@ def test_tools_readme_documents_public_cli_and_transaction_workflows():
             "build_scene_manifest",
             "make_processed_yolo_dataset",
             "prepare_yolo_dataset",
-            "run_demo",
-            "run_pipeline_v1",
+        "run_demo",
+        "evaluate_strategy_ablation",
+        "run_decision_v2_experiment",
+        "evaluate_decision_v2",
+        "run_pipeline_v1",
             "python -m tools.",
             "python tools/",
             "两种调用方式",
@@ -368,9 +371,14 @@ def test_tools_readme_documents_public_cli_and_transaction_workflows():
         "bootstrap_local_data": ("--source",),
         "build_incremental_manifest": ("--input", "--output"),
         "build_scene_manifest": ("--input", "--output", "--process-version"),
+        "check_training_environment": (),
         "make_processed_yolo_dataset": ("--input", "--output", "--mode"),
         "prepare_yolo_dataset": ("--source", "--output", "--split-manifest"),
         "run_demo": ("--image", "--classes"),
+        "evaluate_strategy_ablation": ("--dataset", "--output", "--metrics"),
+        "run_decision_v2_experiment": ("--dataset", "--output", "--device", "--dry-run"),
+        "evaluate_decision_v2": ("--dataset", "--run-root", "--device"),
+        "run_formal_pipeline": ("--image", "--sensor", "--runtime", "--output-json"),
         "run_pipeline_v1": ("--image", "--output-json"),
     }
     table_rows = []
@@ -454,6 +462,24 @@ def test_backlog_is_the_planning_source_and_github_issues_track_live_execution()
 
     for term in ["必须实现的接口", "资源与报告", "验收命令", "PR 必交", "同学 1 集成"]:
         assert backlog.count(term) >= 4
+
+
+def test_backlog_records_the_current_single_developer_critical_path():
+    backlog = (ROOT / "docs" / "issue_backlog.md").read_text(encoding="utf-8")
+
+    required_terms = [
+        "## 当前单人开发模式",
+        "历史六人岗位编号保留",
+        "环境与数据门禁",
+        "IR/SAR 正式检测基座",
+        "scene_v1 正式接入",
+        "decision_v1",
+        "正式 Pipeline",
+        "官方类别增量",
+        "310B",
+    ]
+    missing_terms = [term for term in required_terms if term not in backlog]
+    assert not missing_terms, f"docs/issue_backlog.md missing single-developer path: {missing_terms}"
 
 
 def test_backlog_defines_executable_issue_workflow_and_current_queue():
@@ -693,7 +719,7 @@ def test_issue_execution_scopes_labels_and_module_dependencies_are_explicit():
             "-r ../requirements.txt",
             "torch",
             "ultralytics",
-            "opencv-python-headless",
+                "opencv-python>=4.8,<6",
         ],
         "incremental/requirements.txt": [
             "-r ../detection/requirements.txt",
@@ -710,6 +736,11 @@ def test_issue_execution_scopes_labels_and_module_dependencies_are_explicit():
         content = path.read_text(encoding="utf-8")
         for term in terms:
             assert term in content, f"{name} missing dependency: {term}"
+
+    detection_requirements = (ROOT / "detection" / "requirements.txt").read_text(
+        encoding="utf-8"
+    )
+    assert "opencv-python-headless" not in detection_requirements
 
     readme_commands = {
         "scene_understanding/README.md": (
@@ -728,6 +759,18 @@ def test_issue_execution_scopes_labels_and_module_dependencies_are_explicit():
     for name, command in readme_commands.items():
         content = (ROOT / name).read_text(encoding="utf-8")
         assert command in content, f"{name} missing install command"
+
+
+def test_readmes_describe_training_gate_and_current_model_boundaries():
+    root = (ROOT / "README.md").read_text(encoding="utf-8")
+    tools = (ROOT / "tools" / "README.md").read_text(encoding="utf-8")
+
+    assert "tools.check_training_environment" in root
+    assert "当前只按元数据/文件名解析" not in root
+    assert "正式增量数据" in root
+    assert "ONNX Runtime CPU" in root
+    assert "check_training_environment" in tools
+    assert "--report-only" in tools
 
 
 def test_repository_provides_required_github_task_issue_form():
@@ -1348,7 +1391,9 @@ def test_affected_module_detection_readme_explains_interface_migration():
         section,
         ("model_version 可省略", "model_version 可从权重文件名推断"),
     )
-    assert "`partial`" in _level_two_section(content, "当前状态")
+    status = _level_two_section(content, "当前状态")
+    assert "`formal_local_cpu_validated`" in status
+    assert "`OnnxYoloDetector`" in status
 
     blocks = re.findall(r"```python\s*(.*?)```", section, flags=re.DOTALL)
     constructor_blocks = [
@@ -1411,7 +1456,7 @@ def test_model_integration_guide_defines_preprocessing_handoff():
         handoff["input"]["shape"][-1],
         handoff["input"]["shape"][-2],
     ]
-    assert documented_size == [640, 512]
+    assert documented_size == [640, 640]
     assert {
         tuple(model["input_size"]) for model in detection_models.values()
     } == {tuple(documented_size)}
@@ -1421,6 +1466,7 @@ def test_model_integration_guide_defines_preprocessing_handoff():
     assert isinstance(handoff["preprocess"]["color_space"], str)
     assert isinstance(handoff["preprocess"]["normalize"], str)
     assert handoff["postprocess"]["nms"] == "host"
+    assert "原始帧尺寸" in section
     assert "resize_mode" not in handoff_blocks[0]
     assert "tensor_layout" not in handoff_blocks[0]
     assert "唯一字段模板" in section
@@ -1441,3 +1487,54 @@ def test_model_handoff_covers_decision_and_no_old_data_incremental_learning():
     assert "artifacts/models/decision/<model_id>/" in guide
     assert "SceneAnalyzer、DecisionEngine 或 Detector" in guide
     assert "场景、决策、检测模型以及晋级后的增量候选模型" in guide
+
+
+def test_decision_readme_explains_v2_reward_evidence_boundary():
+    """Keep the candidate-only Decision v2 workflow visible to collaborators."""
+    decision = (ROOT / "decision" / "README.md").read_text(encoding="utf-8")
+
+    assert "cross_fitted" in decision
+    assert "held_out_validation" in decision
+    assert "candidate_not_promoted" in decision
+    assert "run_decision_v2_experiment" in decision
+    assert "--execute" in decision
+    assert "promotion_review_required" in decision
+    assert "CUDA" in decision
+def test_gpu_machine_runbook_covers_the_decision_v2_execution_boundary():
+    """Keep the GPU handoff runnable without turning the root README into a runbook."""
+    guide = (ROOT / "docs" / "gpu_machine_runbook.md").read_text(encoding="utf-8")
+
+    for text in (
+        "tools.bootstrap_local_data",
+        "tools.check_training_environment",
+        "scene_understanding.train",
+        "tools.run_decision_v2_experiment",
+        "--dry-run",
+        "--execute",
+        "tools.evaluate_decision_v2",
+        "540",
+        "104",
+        "8 jobs",
+        "test_used: false",
+        "promotion_review_required",
+        "不得提交",
+    ):
+        assert text in guide
+
+
+def test_docs_record_strategy_ablation_result_and_official_incremental_class_source():
+    """Keep the promotion boundary explicit as experiments and data arrive."""
+    root_readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    decision_readme = (ROOT / "decision" / "README.md").read_text(encoding="utf-8")
+    pipeline_readme = (ROOT / "pipeline" / "README.md").read_text(encoding="utf-8")
+    backlog = (ROOT / "docs" / "issue_backlog.md").read_text(encoding="utf-8")
+    incremental_readme = (ROOT / "incremental" / "README.md").read_text(encoding="utf-8")
+
+    for content in (root_readme, decision_readme, pipeline_readme, backlog):
+        assert "strategy_ablation_v1" in content
+        assert "rule_decision_v1" in content
+        assert "decision_v1" in content
+        assert "不在 test 上调参" in content
+
+    assert "classes_path" in incremental_readme
+    assert "官方" in incremental_readme

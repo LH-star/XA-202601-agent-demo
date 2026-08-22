@@ -1,0 +1,13 @@
+model_id: decision_v2_candidate
+model_version: "2.0.0-candidate"
+seed: 20260705
+output_root: artifacts/models/decision/decision_v2_candidate
+training_split: train
+validation_split: val
+candidate_ids: [det_ir, det_sar]
+feature_dim: 11
+hidden_size: 8
+epochs: 60
+batch_size: 64
+learning_rate: 0.01
+device: cpu
