@@ -9,7 +9,7 @@ experiment:
   name: "official_incremental_round_1_template"
   method: "kd_lwf"
   seed: 20260705
-  data_version: "official_incremental_round_1_pending"
+  data_version: "proxy_class_split_v1"
   proxy_split:
     old_class_ids: [0, 1, 2]
     new_class_ids: [3]
