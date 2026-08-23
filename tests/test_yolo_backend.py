@@ -78,8 +78,10 @@ def test_yolo_backend_converts_multiple_detections(tmp_path: Path):
     assert result.trace_id == "trace-yolo"
     assert result.model_version == "det-ir-test-v1"
     assert detector.detector_id == "det_ir"
-    assert model.calls[0]["imgsz"] == (512, 640)
+    assert model.calls[0]["imgsz"] == 640
+    assert model.calls[0]["rect"] is False
     assert model.calls[0]["device"] == "cpu"
+    assert model.calls[0]["source"].shape == (512, 640, 3)
 
 
 def test_yolo_backend_emits_explicit_model_version_not_weights_stem(tmp_path: Path):

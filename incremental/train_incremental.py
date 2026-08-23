@@ -39,6 +39,22 @@ def _now_utc_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _candidate_artifact_name(config: dict[str, Any]) -> str:
+    """Return a candidate checkpoint name that preserves proxy/official status."""
+    official = config.get("official_round")
+    if isinstance(official, dict) and official.get("stage") == "incremental_round_1":
+        return "candidate_round_1.pt"
+    return "candidate_proxy_v1.pt"
+
+
+def _candidate_model_version(config: dict[str, Any]) -> str:
+    base_version = str(config.get("base_model", {}).get("model_version", ""))
+    official = config.get("official_round")
+    if isinstance(official, dict) and official.get("stage") == "incremental_round_1":
+        return f"{base_version}_inc_r2_round_1"
+    return f"{base_version}_inc_proxy_v1"
+
+
 # ---------------------------------------------------------------------------
 # config guards
 # ---------------------------------------------------------------------------
@@ -60,6 +76,102 @@ def _assert_no_base_train_references(config: dict[str, Any]) -> None:
             f"{sorted(overlap)}. Incremental training must only use "
             f"new_class_ids."
         )
+
+
+def validate_official_incremental_preflight(config: dict[str, Any]) -> dict[str, object]:
+    """Validate an official Round 1 route before loading any model weights."""
+    from common.contracts import SensorType, Split
+    from data_pipeline.yolo_labels import parse_yolo_label
+    from incremental.data_config import load_canonical_class_names, load_class_names_file
+    from incremental.manifest import load_incremental_manifest
+
+    official = config.get("official_round")
+    if not isinstance(official, dict):
+        raise SystemExit("official_round must declare incremental_round_1 and one sensor")
+    stage = official.get("stage")
+    sensor_name = official.get("sensor_type")
+    if stage != "incremental_round_1" or sensor_name not in {"IR", "SAR"}:
+        raise SystemExit("official_round must declare incremental_round_1 and one sensor")
+
+    experiment = config.get("experiment")
+    proxy = experiment.get("proxy_split") if isinstance(experiment, dict) else None
+    if not isinstance(proxy, dict) or proxy.get("old_class_ids") != [0, 1, 2, 3]:
+        raise SystemExit("official Round 1 must preserve old class IDs [0, 1, 2, 3]")
+    if proxy.get("new_class_ids") != [4, 5]:
+        raise SystemExit("official Round 1 new class IDs must be [4, 5]")
+
+    incremental_data = config.get("incremental_data")
+    if not isinstance(incremental_data, dict):
+        raise SystemExit("official Round 1 requires incremental_data")
+    if incremental_data.get("class_filter") != [4, 5]:
+        raise SystemExit("official Round 1 class_filter must be [4, 5]")
+    if incremental_data.get("stage_filter") != ["incremental_round_1"]:
+        raise SystemExit("official Round 1 stage_filter must be [incremental_round_1]")
+
+    classes_path = incremental_data.get("classes_path")
+    if not isinstance(classes_path, str) or not classes_path.strip():
+        raise SystemExit("official Round 1 requires incremental_data.classes_path")
+    classes = load_class_names_file(Path(classes_path))
+    canonical = load_canonical_class_names()
+    if set(classes) != set(range(6)) or any(classes[index] != name for index, name in canonical.items()):
+        raise SystemExit("official Round 1 classes_path must preserve canonical classes 0..3 and define 0..5")
+
+    base_model = config.get("base_model")
+    if not isinstance(base_model, dict) or base_model.get("class_count") != 4:
+        raise SystemExit("official Round 1 base_model.class_count must be 4")
+    expected_detector = {"IR": "det_ir", "SAR": "det_sar"}[sensor_name]
+    if base_model.get("detector_id") != expected_detector:
+        raise SystemExit(
+            f"official Round 1 detector {base_model.get('detector_id')!r} does not match {sensor_name}"
+        )
+
+    manifest_path = incremental_data.get("manifest")
+    if not isinstance(manifest_path, str) or not manifest_path.strip():
+        raise SystemExit("official Round 1 requires incremental_data.manifest")
+    try:
+        samples = load_incremental_manifest(
+            Path(manifest_path),
+            allowed_incremental_stages={"incremental_round_1"},
+            allowed_class_ids=set(range(6)),
+        )
+    except (OSError, ValueError) as exc:
+        raise SystemExit(f"official Round 1 manifest is invalid: {exc}") from exc
+    if not samples:
+        raise SystemExit("official Round 1 manifest must contain at least one sample")
+
+    expected_sensor = SensorType(sensor_name)
+    for sample in samples:
+        if sample.split is not Split.INCREMENTAL or sample.stage != stage:
+            raise SystemExit("official Round 1 manifest rows must use split=incremental and the declared stage")
+        if sample.sensor_type is not expected_sensor:
+            raise SystemExit("official Round 1 manifest sensor does not match configured sensor")
+        if not set(sample.class_ids) & {4, 5}:
+            raise SystemExit("official Round 1 manifest row has no new-class provenance")
+        if not sample.image_path.is_file() or not sample.label_path.is_file():
+            raise SystemExit("official Round 1 manifest references a missing image or label")
+        labels = parse_yolo_label(sample.label_path, class_count=6)
+        if not labels or any(box.class_id not in {4, 5} for box in labels):
+            raise SystemExit("official Round 1 prepared labels must contain only new classes [4, 5]")
+
+    return {
+        "stage": stage,
+        "sensor_type": sensor_name,
+        "detector_id": expected_detector,
+        "sample_count": len(samples),
+        "new_class_ids": [4, 5],
+    }
+
+
+def _configured_class_names(incremental_data: dict[str, Any]) -> dict[int, str] | None:
+    """Load future class names only from the released official classes file."""
+    raw_path = incremental_data.get("classes_path")
+    if raw_path is None:
+        return None
+    if not isinstance(raw_path, str) or not raw_path.strip():
+        raise SystemExit("incremental_data.classes_path must be a non-empty path or null")
+    from incremental.data_config import load_class_names_file
+
+    return load_class_names_file(Path(raw_path.strip()))
 
 
 def _resolve_config(
@@ -112,8 +224,7 @@ def _save_metadata(
         "data_version": exp.get("data_version"),
         "base_model_version": base_cfg.get("model_version"),
         "base_model_sha256": base_sha256,
-        "candidate_model_version": base_cfg.get("model_version", "")
-        + "_inc_proxy_v1",
+        "candidate_model_version": _candidate_model_version(config),
         "checkpoint_sha256": _sha256_hex(checkpoint_path) if checkpoint_path.is_file() else None,
         "training_time_ms": training_time_ms,
         "total_iterations": total_iterations,
@@ -174,6 +285,7 @@ def _train_with_ultralytics(
         stage_filter=set(
             config.get("incremental_data", {}).get("stage_filter", [])
         ),
+        class_names=_configured_class_names(config.get("incremental_data", {})),
     )
     print(f"Incremental data YAML: {data_yaml_path}")
     print(f"  Train images : {data_summary['train_images']}")
@@ -373,7 +485,7 @@ def _train_with_ultralytics(
         convergence_log.append(avg)
 
     # --- Save checkpoint ---------------------------------------------------
-    checkpoint_path = output_dir / "candidate_proxy_v1.pt"
+    checkpoint_path = output_dir / _candidate_artifact_name(config)
 
     # Restore original model forward before saving
     student_nn.forward = _original_forward
@@ -639,7 +751,7 @@ def _train_pure_pytorch(
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
-        description="Incremental training (KD/LwF) — proxy phase",
+        description="Incremental training (KD/LwF)",
     )
     parser.add_argument(
         "--config",
@@ -677,7 +789,11 @@ def main(argv: list[str] | None = None) -> None:
     # --- Load config --------------------------------------------------------
     config = _resolve_config(args.config, args.base_checkpoint, args.output_dir)
     output_dir = Path(config["output"]["dir"])
-    output_dir.mkdir(parents=True, exist_ok=True)
+    official_preflight = (
+        validate_official_incremental_preflight(config)
+        if "official_round" in config
+        else None
+    )
 
     exp = config["experiment"]
     base_cfg = config["base_model"]
@@ -688,13 +804,37 @@ def main(argv: list[str] | None = None) -> None:
     print(f"Seed       : {exp['seed']}")
     print(f"Proxy old  : {proxy['old_class_ids']}")
     print(f"Proxy new  : {proxy['new_class_ids']}")
-    print(f"⚠️  PROXY EXPERIMENT — results must NOT be registered as official")
+    if official_preflight is None:
+        print("⚠️  PROXY EXPERIMENT — results must NOT be registered as official")
+    else:
+        print(
+            "Official data preflight: "
+            f"{official_preflight['sensor_type']} -> {official_preflight['detector_id']} "
+            f"({official_preflight['sample_count']} samples)"
+        )
     print(f"    Data version: {exp['data_version']}")
     print(f"    Base model : {base_cfg.get('model_version', 'unknown')}")
 
     if args.dry_run:
-        print("Dry run complete. Configuration is valid.")
+        print(
+            json.dumps(
+                {
+                    "ok": True,
+                    "mode": "official_preflight" if official_preflight is not None else "proxy_config",
+                    "preflight": official_preflight,
+                },
+                ensure_ascii=False,
+                allow_nan=False,
+            )
+        )
         return
+
+    if args.synthetic_smoke and official_preflight is not None:
+        raise SystemExit(
+            "--synthetic-smoke cannot be used with an official_round configuration"
+        )
+
+    output_dir.mkdir(parents=True, exist_ok=True)
 
     # --- Load base model ----------------------------------------------------
     checkpoint = base_cfg.get("checkpoint")
@@ -749,8 +889,8 @@ def main(argv: list[str] | None = None) -> None:
     else:
         # ---- Real training path — no silent fallback ------------------------
         backend = "ultralytics"
-        official_eligible = False  # proxy experiments are never official
-        promotable = False         # proxy weights must not be promoted
+        official_eligible = official_preflight is not None
+        promotable = False  # official test evaluation is still required.
         try:
             (
                 checkpoint_path_out,
@@ -798,7 +938,10 @@ def main(argv: list[str] | None = None) -> None:
             f"kd={final['kd']:.4f}, total={final['total']:.4f}"
         )
     print(f"  Candidate version: {meta['candidate_model_version']}")
-    print("⚠️  PROXY EXPERIMENT — do NOT register as official New-mAP50/KRR.")
+    if official_preflight is None:
+        print("⚠️  PROXY EXPERIMENT — do NOT register as official New-mAP50/KRR.")
+    else:
+        print("Official-data candidate still requires the later official test evaluation.")
     print("=" * 60)
 
 

@@ -2,13 +2,13 @@
 
 ## 当前状态
 
-`tools/` 提供数据审计、数据集生成、manifest 生成，以及 reference Pipeline 和 Demo 的公共 CLI。它们用于把数据工程和参考闭环变成可重复执行、可由测试验收的命令。
+`tools/` 提供数据审计、数据集生成、manifest 生成、训练环境门禁，以及 reference Pipeline、local formal Pipeline 和 Demo 的公共 CLI。它们用于把数据工程和运行链路变成可重复执行、可由测试验收的命令。
 
-公共命令可用，不等于正式模型已训练或部署。当前 `run_pipeline_v1` 与 `run_demo` 运行的是 Contracts v1 reference 基线；这里不声称正式场景模型、检测模型、增量模型或 Ascend 部署已经完成。
+公共命令可用不等于正式模型已训练或部署，更不等于比赛整链路已完成。`run_pipeline_v1` 与 `run_demo` 运行 Contracts v1 reference 基线；`run_formal_pipeline` 会校验本机已登记权重并装配 local formal Scene/Decision/IR/SAR Detector，`--runtime onnx` 可运行三类模型的 CPU ONNX Runtime 路径；`evaluate_strategy_ablation` 冻结 test 比较 `rule_decision_v1` 与 `decision_v1`，只输出结果且不在 test 上调参。它不声称官方增量、OM/ACL 或 Ascend 部署已经完成。
 
 ## 两种调用方式
 
-下面 8 个公共工具都支持两种调用方式：从仓库根目录使用模块式 `python -m tools.<name>`，或使用脚本式 `python tools/<name>.py`。两者应调用同一个入口行为；路径示例可按本机受限数据位置替换。
+下面 14 个公共工具都支持两种调用方式：从仓库根目录使用模块式 `python -m tools.<name>`，或使用脚本式 `python tools/<name>.py`。两者应调用同一个入口行为；路径示例可按本机受限数据位置替换。
 
 | 工具 | 模块式 | 脚本式 |
 | --- | --- | --- |
@@ -16,12 +16,41 @@
 | `bootstrap_local_data` | `python -m tools.bootstrap_local_data --source D:/datasets/xa_raw` | `python tools/bootstrap_local_data.py --source D:/datasets/xa_raw` |
 | `build_incremental_manifest` | `python -m tools.build_incremental_manifest --input artifacts/yolo_dataset --output docs/incremental_split_manifest.csv` | `python tools/build_incremental_manifest.py --input artifacts/yolo_dataset --output docs/incremental_split_manifest.csv` |
 | `build_scene_manifest` | `python -m tools.build_scene_manifest --input artifacts/yolo_dataset --output docs/scene_manifest.csv --process-version raw` | `python tools/build_scene_manifest.py --input artifacts/yolo_dataset --output docs/scene_manifest.csv --process-version raw` |
+| `check_training_environment` | `python -m tools.check_training_environment` | `python tools/check_training_environment.py` |
 | `make_processed_yolo_dataset` | `python -m tools.make_processed_yolo_dataset --input artifacts/yolo_dataset --output artifacts/yolo_processed_raw --mode raw` | `python tools/make_processed_yolo_dataset.py --input artifacts/yolo_dataset --output artifacts/yolo_processed_raw --mode raw` |
 | `prepare_yolo_dataset` | `python -m tools.prepare_yolo_dataset --source D:/datasets/xa_raw --output artifacts/yolo_dataset --split-manifest docs/base_split_manifest.csv` | `python tools/prepare_yolo_dataset.py --source D:/datasets/xa_raw --output artifacts/yolo_dataset --split-manifest docs/base_split_manifest.csv` |
+| `prepare_incremental_round` | `python -m tools.prepare_incremental_round --source D:/datasets/datasets_r2_inc_train --output artifacts/incremental_round_1` | `python tools/prepare_incremental_round.py --source D:/datasets/datasets_r2_inc_train --output artifacts/incremental_round_1` |
 | `run_demo` | `python -m tools.run_demo --image D:/datasets/xa_raw/ir_r1_base_air_000001.png --classes D:/datasets/xa_raw/classes.txt` | `python tools/run_demo.py --image D:/datasets/xa_raw/ir_r1_base_air_000001.png --classes D:/datasets/xa_raw/classes.txt` |
+| `evaluate_strategy_ablation` | `python -m tools.evaluate_strategy_ablation --dataset artifacts/yolo_dataset --output artifacts/runs/strategy_ablation_v1/strategy_ablation.csv --metrics docs/metrics/strategy_ablation_v1.json` | `python tools/evaluate_strategy_ablation.py --dataset artifacts/yolo_dataset --output artifacts/runs/strategy_ablation_v1/strategy_ablation.csv --metrics docs/metrics/strategy_ablation_v1.json` |
+| `run_decision_v2_experiment` | `python -m tools.run_decision_v2_experiment --dataset artifacts/yolo_dataset --output artifacts/runs/decision_v2_oof --device 0 --dry-run` | `python tools/run_decision_v2_experiment.py --dataset artifacts/yolo_dataset --output artifacts/runs/decision_v2_oof --device 0 --dry-run` |
+| `evaluate_decision_v2` | `python -m tools.evaluate_decision_v2 --dataset artifacts/yolo_dataset --run-root artifacts/runs/decision_v2_oof --device cpu` | `python tools/evaluate_decision_v2.py --dataset artifacts/yolo_dataset --run-root artifacts/runs/decision_v2_oof --device cpu` |
 | `run_pipeline_v1` | `python -m tools.run_pipeline_v1 --image D:/datasets/xa_raw/ir_r1_base_air_000001.png --output-json artifacts/pipeline_result.json` | `python tools/run_pipeline_v1.py --image D:/datasets/xa_raw/ir_r1_base_air_000001.png --output-json artifacts/pipeline_result.json` |
+| `run_formal_pipeline` | `python -m tools.run_formal_pipeline --image D:/datasets/xa_raw/ir_r1_base_air_000001.png --sensor IR --runtime pytorch --output-json artifacts/runs/formal_pipeline.json` | `python tools/run_formal_pipeline.py --image D:/datasets/xa_raw/ir_r1_base_air_000001.png --sensor IR --runtime pytorch --output-json artifacts/runs/formal_pipeline.json` |
 
 先查看参数也可使用同样的两种调用方式，例如 `python -m tools.audit_dataset --help` 与 `python tools/audit_dataset.py --help`。
+
+## 官方增量 Round 1
+
+`prepare_incremental_round` 是官方 `datasets_r2_inc_train` 数据包的本机准备入口。它只读审计源目录，要求固定六类 ID `0..5`，并且只有在 IR/SAR 复制、标签过滤和 SHA256 校验全部完成后才发布 `artifacts/incremental_round_1/`。当前官方包预期有 140 张图片：IR 100、SAR 40。非空输出目录、畸形标签、数量不符、没有新类 4/5 的标签、源与输出目录重叠，都会被拒绝。
+
+输出包含 `views/ir/incremental_manifest.csv` 和 `views/sar/incremental_manifest.csv`。每个 manifest 都使用可移植相对路径，并固定 `split=incremental`、`stage=incremental_round_1`；复制出的训练标签只保留新类 ID 4/5。该工具不创建测试集，也不声称已得到官方 mAP/KRR。
+
+```powershell
+# 将 source 替换为本机收到的官方增量数据包。
+& .\.venv\Scripts\python.exe -m tools.prepare_incremental_round `
+  --source "D:\path\to\datasets_r2_inc_train" `
+  --output artifacts\incremental_round_1
+```
+
+## 训练环境门禁
+
+在运行 `detection.train` 或 `incremental.train_incremental` 的真 YOLO 路径前，先执行：
+
+```powershell
+& .\.venv\Scripts\python.exe -m tools.check_training_environment
+```
+
+该工具探测 `torch`、`ultralytics`、OpenCV、OpenCV provider 冲突和 CUDA 可用性，并输出单个 JSON 对象。退出码 `0` 表示训练依赖可导入且 `cv2` provider 唯一；退出码 `2` 表示缺少依赖、依赖导入不完整或 OpenCV provider 冲突，输出会列出 `missing`。CUDA 为 `false` 不使门禁失败，但正式训练耗时必须记录为 CPU 环境。门禁通过不等于已有检测权重、完成 mAP50 评估或具备 310B 部署结果。仅需诊断时显式传入 `--report-only`，它不会因环境问题返回非零退出码。
 
 ## 错误接口
 

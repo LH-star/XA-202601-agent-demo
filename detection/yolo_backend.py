@@ -10,6 +10,7 @@ import numpy as np
 
 from common.contracts import DetectionRequest, DetectionResult, ImageInput
 from common.errors import BackendUnavailable, ConfigError, RecoverableModelError
+from detection.preprocessing import image_to_bgr_uint8
 
 
 def _to_numpy(value: Any, dtype: np.dtype) -> np.ndarray:
@@ -30,6 +31,7 @@ class YoloDetector:
         model_version: str,
         detector_id: str = "yolo",
         device: str = "cpu",
+        model_input_size: int = 640,
         model: Any | None = None,
     ) -> None:
         if not isinstance(model_version, str) or not model_version.strip():
@@ -38,6 +40,9 @@ class YoloDetector:
         self.model_version = model_version.strip()
         self.detector_id = detector_id
         self.device = device
+        if isinstance(model_input_size, bool) or not isinstance(model_input_size, int) or model_input_size <= 0:
+            raise ConfigError("model_input_size must be a positive integer")
+        self.model_input_size = model_input_size
         if model is not None:
             self.model = model
             return
@@ -56,11 +61,12 @@ class YoloDetector:
         started = perf_counter()
         try:
             predictions = self.model.predict(
-                source=item.image,
-                imgsz=(request.input_size[1], request.input_size[0]),
+                source=image_to_bgr_uint8(item.image),
+                imgsz=self.model_input_size,
                 conf=request.conf_threshold,
                 iou=request.nms_threshold,
                 device=self.device,
+                rect=False,
                 verbose=False,
             )
             boxes_object = predictions[0].boxes

@@ -1,0 +1,32 @@
+{
+  "status": "formal_local_cpu_onnx_smoke_passed",
+  "runtime": "onnx",
+  "backend": "cpu_onnxruntime",
+  "purpose": "Verify that registered scene, decision, and IR/SAR detector ONNX artifacts execute through the formal Pipeline and preserve the final DetectionResult contract.",
+  "commands": [
+    "python -m tools.run_formal_pipeline --image artifacts/yolo_dataset/images/test/ir_r1_base_air_000001.png --sensor IR --runtime onnx --output-json artifacts/runs/formal_pipeline_onnx.json",
+    "python -m tools.run_formal_pipeline --image artifacts/yolo_dataset/images/test/sar_r1_base_forest_000050.png --sensor SAR --runtime onnx --output-json artifacts/runs/formal_pipeline_onnx_sar.json"
+  ],
+  "result": {
+    "ir_detection_box_count": 3,
+    "sar_detection_box_count": 3,
+    "requested_detector_ids": ["det_ir", "det_sar"],
+    "resolved_detector_ids": ["det_ir", "det_sar"],
+    "fallback_used": false,
+    "coordinate_format": "xyxy_pixels"
+  },
+  "final_detection_parity": {
+    "reference_backend": "pytorch_rect_false",
+    "compared_backend": "onnxruntime_cpu",
+    "ir": "pass",
+    "sar": "pass",
+    "box_atol": 0.0001,
+    "score_atol": 0.00001,
+    "labels_exact_match": true
+  },
+  "limitations": [
+    "These are two single-frame functional smokes, not aggregate detection metrics, a latency benchmark, or an FPS result.",
+    "The scene filename hint is cleared before scene inference and is not a model input.",
+    "CPU ONNX Runtime execution does not prove ONNX-to-OM conversion, ACL inference, Ascend 310B performance, or official incremental-learning results."
+  ]
+}

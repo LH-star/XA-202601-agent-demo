@@ -1,134 +1,145 @@
+"""Evaluate the formal scene classifier on the immutable test split."""
+
+from __future__ import annotations
+
 import argparse
-import json
-import os
-import torch
-import torch.nn as nn
-import hashlib
-from torch.utils.data import DataLoader, Subset
-from torchvision import transforms
-from data_pipeline.dataset import MultiModalManifestDataset
-from sklearn.metrics import accuracy_score, f1_score, confusion_matrix
 from collections import defaultdict
+import json
 
-def main():
-    parser = argparse.ArgumentParser(description="评估四类场景分类模型")
-    parser.add_argument("--manifest", required=True, help="场景清单文件路径（如 docs/scene_manifest.csv）")
-    parser.add_argument("--model", required=True, help="模型目录路径（如 artifacts/models/scene/scene_v1）")
-    parser.add_argument("--output", required=True, help="评估 JSON 输出路径")
-    args = parser.parse_args()
+import torch
+from sklearn.metrics import accuracy_score, confusion_matrix, f1_score
+from torch.utils.data import DataLoader, Subset
 
-    print(f"数据清单: {args.manifest}")
-    print(f"模型目录: {args.model}")
+from data_pipeline.dataset import MultiModalManifestDataset
+from scene_understanding.experiment import (
+    SceneExperimentConfig,
+    SceneExperimentError,
+    _sha256,
+    load_scene_config,
+    scene_provenance,
+    validate_scene_manifest,
+)
+from scene_understanding.model import build_scene_model, load_scene_weights
+from scene_understanding.preprocessing import build_scene_evaluation_transform
 
-    # 数据预处理（与训练时一致）
-    transform = transforms.Compose([
-        transforms.Grayscale(num_output_channels=1),
-        transforms.Resize((224, 224)),
-        transforms.ToTensor(),
-        transforms.Normalize(mean=[0.5], std=[0.5])
-    ])
 
-    manifest_path = args.manifest
-
-    full_dataset = MultiModalManifestDataset(
-        manifest_path,
+def build_formal_scene_test_loader(config: SceneExperimentConfig) -> DataLoader:
+    """Create the deterministic test loader after validating the frozen manifest."""
+    validate_scene_manifest(config)
+    scene_to_index = {label: index for index, label in enumerate(config.classes)}
+    dataset = MultiModalManifestDataset(
+        config.manifest_path,
         mode="classification",
-        transform=transform
+        transform=build_scene_evaluation_transform(),
+        scene_to_index=scene_to_index,
+    )
+    test_indices = [
+        index for index, row in enumerate(dataset.rows) if row.get("split") == "test"
+    ]
+    if len(test_indices) != config.expected_split_counts["test"]:
+        raise SceneExperimentError("formal scene test split is incomplete")
+    return DataLoader(
+        Subset(dataset, test_indices),
+        batch_size=config.batch_size,
+        shuffle=False,
+        num_workers=config.num_workers,
     )
 
-    test_indices = [
-        i for i, row in enumerate(full_dataset.rows)
-        if row.get("split") == "test"
-    ]
-    print(f"测试集: {len(test_indices)} 张")
 
-    test_dataset = Subset(full_dataset, test_indices)
-    test_loader = DataLoader(test_dataset, batch_size=32, shuffle=False)
-
-    # 加载模型
-    from scene_understanding.model import build_scene_model, load_scene_weights
-    model = build_scene_model(num_classes=4, input_channels=1)
-
-    model_path = os.path.join(args.model, "model.pth")
-    model.load_state_dict(load_scene_weights(model_path, device="cpu"))
+def evaluate_formal_scene(
+    config: SceneExperimentConfig,
+    *,
+    overwrite: bool = False,
+) -> dict[str, object]:
+    """Evaluate only the fixed test split and write a reproducible JSON report."""
+    if not config.weight_path.is_file():
+        raise SceneExperimentError(f"formal scene weight does not exist: {config.weight_path}")
+    if config.metrics_path.exists() and not overwrite:
+        raise SceneExperimentError(f"formal scene metrics already exist: {config.metrics_path}")
+    test_loader = build_formal_scene_test_loader(config)
+    device = torch.device(config.device)
+    model = build_scene_model(num_classes=len(config.classes), input_channels=1).to(device)
+    model.load_state_dict(load_scene_weights(config.weight_path, device=config.device))
     model.eval()
 
-    # 推理
-    all_labels = []
-    all_preds = []
-    sensor_types = []
-    scene_labels = []
-
-    with torch.no_grad():
+    all_labels: list[int] = []
+    all_predictions: list[int] = []
+    sensors: list[str] = []
+    scenes: list[str] = []
+    with torch.inference_mode():
         for batch in test_loader:
-            images = batch['image']
-            labels = batch['target']
-            outputs = model(images)
-            _, predicted = torch.max(outputs, 1)
+            labels = batch["target"].to(device)
+            predictions = model(batch["image"].to(device)).argmax(dim=1)
+            all_labels.extend(labels.cpu().tolist())
+            all_predictions.extend(predictions.cpu().tolist())
+            sensors.extend(str(value) for value in batch["sensor_type"])
+            scenes.extend(str(value) for value in batch["scene_label"])
 
-            all_labels.extend(labels.numpy().tolist())
-            all_preds.extend(predicted.numpy().tolist())
-            sensor_types.extend(batch.get('sensor_type', ['UNKNOWN'] * len(labels)))
-            scene_labels.extend(batch.get('scene_label', ['UNKNOWN'] * len(labels)))
-
-    # 计算指标
-    accuracy = accuracy_score(all_labels, all_preds)
-    macro_f1 = f1_score(all_labels, all_preds, average='macro')
-    conf_matrix = confusion_matrix(all_labels, all_preds)
-
-    print(f"\n测试集准确率: {accuracy:.4f}")
-    print(f"Macro-F1: {macro_f1:.4f}")
-    print("混淆矩阵:")
-    print(conf_matrix)
-
-    # 按 sensor×scene 分组统计（含准确率）
-    sensor_scene_metrics = {}
-    sensor_scene_data = defaultdict(lambda: {"correct": 0, "total": 0})
-
-    for i, (sensor, scene) in enumerate(zip(sensor_types, scene_labels)):
-        if i < len(all_preds):
-            key = f"{sensor}_{scene}"
-            sensor_scene_data[key]["total"] += 1
-            if all_labels[i] == all_preds[i]:
-                sensor_scene_data[key]["correct"] += 1
-
-    print("\n按 sensor×scene 分组指标:")
-    for key, stats in sorted(sensor_scene_data.items()):
-        acc = stats["correct"] / stats["total"] if stats["total"] > 0 else 0.0
-        sensor_scene_metrics[key] = {
-            "support": stats["total"],
-            "accuracy": acc
+    if len(all_labels) != config.expected_split_counts["test"]:
+        raise SceneExperimentError("formal scene evaluation did not consume the complete test split")
+    grouped = defaultdict(lambda: {"correct": 0, "total": 0})
+    for label, prediction, sensor, scene in zip(all_labels, all_predictions, sensors, scenes):
+        group = grouped[f"{sensor}_{scene}"]
+        group["total"] += 1
+        group["correct"] += int(label == prediction)
+    sensor_scene_metrics = {
+        name: {
+            "support": values["total"],
+            "accuracy": values["correct"] / values["total"],
         }
-        print(f"  {key}: support={stats['total']}, accuracy={acc:.4f}")
-
-    # 保存评估结果
-    # 在保存 JSON 之前，动态计算 SHA256
-    model_path = os.path.join(args.model, "model.pth")
-    with open(model_path, "rb") as f:
-        file_bytes = f.read()
-        sha256_hash = hashlib.sha256(file_bytes).hexdigest()
-    print(f"实际权重 SHA256: {sha256_hash}")
-    
-    results = {
-        "accuracy": accuracy,
-        "macro_f1": macro_f1,
-        "confusion_matrix": conf_matrix.tolist(),
-        "sensor_scene_metrics": sensor_scene_metrics,
-        "model_version": "scene_v1",
-        "data_version": "base_split_v1",
-        "sha256": sha256_hash,
-        "test_samples": len(all_labels),
-        "classes": ["air", "sea", "urban", "forest"]
+        for name, values in sorted(grouped.items())
     }
+    report: dict[str, object] = {
+        "model_id": config.model_id,
+        "model_version": config.model_version,
+        "status": "formal_tested",
+        "split": "test",
+        "test_samples": len(all_labels),
+        "dataset_version": config.data_version,
+        "native_image_size": list(config.native_image_size),
+        "model_input_size": list(config.input_size),
+        "seed": config.seed,
+        "classes": list(config.classes),
+        "metrics": {
+            "accuracy": float(accuracy_score(all_labels, all_predictions)),
+            "macro_f1": float(f1_score(all_labels, all_predictions, average="macro")),
+        },
+        "confusion_matrix": confusion_matrix(
+            all_labels,
+            all_predictions,
+            labels=list(range(len(config.classes))),
+        ).tolist(),
+        "sensor_scene_metrics": sensor_scene_metrics,
+        "weight_sha256": _sha256(config.weight_path),
+        "provenance": scene_provenance(config),
+    }
+    config.output_root.mkdir(parents=True, exist_ok=True)
+    config.metrics_path.write_text(
+        json.dumps(report, indent=2, allow_nan=False) + "\n",
+        encoding="utf-8",
+    )
+    return report
 
-    output_path = args.output
-    output_dir = os.path.dirname(output_path)
-    if output_dir:
-        os.makedirs(output_dir, exist_ok=True)
-    with open(output_path, "w", encoding="utf-8") as f:
-        json.dump(results, f, indent=2, ensure_ascii=False, allow_nan=False)
 
-    print(f"\n评估结果已保存到 {output_path}")
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Evaluate the frozen formal scene classifier.")
+    parser.add_argument(
+        "--config",
+        default="scene_understanding/configs/scene_v1.yaml",
+        help="Formal scene configuration path.",
+    )
+    parser.add_argument(
+        "--overwrite-artifacts",
+        action="store_true",
+        help="Explicitly replace the canonical test metrics report.",
+    )
+    args = parser.parse_args()
+    report = evaluate_formal_scene(
+        load_scene_config(args.config),
+        overwrite=args.overwrite_artifacts,
+    )
+    print(json.dumps(report, indent=2, allow_nan=False))
+
 
 if __name__ == "__main__":
     main()

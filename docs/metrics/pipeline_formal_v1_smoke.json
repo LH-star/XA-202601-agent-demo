@@ -1,0 +1,58 @@
+{
+  "pipeline_id": "formal_v1",
+  "status": "local_formal_smoke_passed",
+  "scope": "single-frame execution smoke only; not a detection or scene evaluation",
+  "backend": "cpu_pytorch",
+  "components": {
+    "scene": "scene_v1@1.0.0",
+    "quality": "quality_baseline_v1",
+    "decision": "decision_v1@1.0.0",
+    "det_ir": "det_ir_v1@1.0.0",
+    "det_sar": "det_sar_v1@1.0.0",
+    "incremental_selector": "incremental_buffer_v1"
+  },
+  "registry_weight_sha256": {
+    "scene_v1": "93e06415ddbb7f24b3d942135d66f01b2d0d6a3e0110f228bc1f95a9e961ba38",
+    "decision_v1": "ac89d342c0337f9fa7517bb01ecef467042536723161f6e9ba330f2790ed2510",
+    "det_ir_v1": "5d2ac8e5876c127eb1d3d4e87ed6360d9ea5ba4e254cf7839f8d0f352c7eb8e1",
+    "det_sar_v1": "cb000c7757f49175890fe263b8f0628fca3c324306ad9c205eac366309eeb568"
+  },
+  "runs": [
+    {
+      "filename": "ir_r1_base_air_000016.png",
+      "sensor_argument": "IR",
+      "requested_detector_id": "det_ir",
+      "resolved_detector_id": "det_ir",
+      "pipeline_fallback_used": false,
+      "detection_count": 4,
+      "coordinate_format": "xyxy_pixels"
+    },
+    {
+      "filename": "sar_r1_base_forest_000002.png",
+      "sensor_argument": "SAR",
+      "requested_detector_id": "det_sar",
+      "resolved_detector_id": "det_sar",
+      "pipeline_fallback_used": false,
+      "detection_count": 2,
+      "coordinate_format": "xyxy_pixels"
+    },
+    {
+      "filename": "ir_r1_base_air_000016.png",
+      "sensor_argument": "UNKNOWN",
+      "strategy_fallback_used": true,
+      "requested_detector_id": "baseline",
+      "resolved_detector_id": "baseline",
+      "pipeline_fallback_used": false,
+      "pipeline_fallback_reason": null,
+      "strategy_warning": "unknown_sensor"
+    }
+  ],
+  "reproduce_command": "python -m tools.run_formal_pipeline --image <local_IR_or_SAR_image> --sensor IR",
+  "limitations": [
+    "The scene labels and detection counts above are smoke observations, not aggregate test metrics.",
+    "Pipeline fallback fields describe Router or detector fallback. A strategy that directly requests baseline is recorded in StrategyResult.fallback_used instead.",
+    "The quality estimator and incremental selector are still reference/proxy components.",
+    "No official incremental data, ONNX Runtime end-to-end backend, OM, ACL, or Ascend 310B measurement is claimed.",
+    "Weights and run JSON files are local artifacts and are not tracked by Git."
+  ]
+}

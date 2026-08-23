@@ -9,7 +9,7 @@ experiment:
   name: "official_incremental_round_1_template"
   method: "kd_lwf"
   seed: 20260705
-  data_version: "official_incremental_round_1_pending"
+  data_version: "proxy_class_split_v1"
   proxy_split:
     old_class_ids: [0, 1, 2]
     new_class_ids: [3]
@@ -27,6 +27,9 @@ training:
 
 incremental_data:
   manifest: "docs/incremental_split_manifest.csv"
+  # Set to the official release classes.txt before any real round.  Do not
+  # hand-write future category names in Python or YAML.
+  classes_path: null
   class_filter: [3]
   stage_filter: ["incremental_round_1"]
 

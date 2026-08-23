@@ -1,0 +1,179 @@
+"""Official Round 1 preflight guards for incremental detector training."""
+
+from __future__ import annotations
+
+import csv
+from pathlib import Path
+
+import pytest
+import yaml
+
+from incremental.train_incremental import (
+    _candidate_artifact_name,
+    _save_metadata,
+    main,
+    validate_official_incremental_preflight,
+)
+
+
+_CLASS_NAMES = (
+    "soldier",
+    "small_aircraft",
+    "warship",
+    "tank",
+    "patrol_boat",
+    "armored_vehicle",
+)
+
+
+def _official_config(
+    tmp_path: Path,
+    *,
+    detector_id: str = "det_ir",
+    sensor_type: str = "IR",
+    manifest_sensor: str = "IR",
+) -> dict:
+    root = tmp_path / "round_1"
+    (root / "images" / "incremental").mkdir(parents=True)
+    (root / "labels" / "incremental").mkdir(parents=True)
+    (root / "classes.txt").write_text("\n".join(_CLASS_NAMES) + "\n", encoding="utf-8")
+    (root / "images" / "incremental" / "sample.png").write_bytes(b"png")
+    (root / "labels" / "incremental" / "sample.txt").write_text(
+        "4 0.50 0.50 0.10 0.10\n", encoding="utf-8"
+    )
+    manifest = root / "incremental_manifest.csv"
+    with manifest.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(
+            handle,
+            fieldnames=(
+                "image_path",
+                "label_path",
+                "split",
+                "stage",
+                "class_ids",
+                "sensor_type",
+                "scene_label",
+            ),
+        )
+        writer.writeheader()
+        writer.writerow(
+            {
+                "image_path": "images/incremental/sample.png",
+                "label_path": "labels/incremental/sample.txt",
+                "split": "incremental",
+                "stage": "incremental_round_1",
+                "class_ids": "2|4",
+                "sensor_type": manifest_sensor,
+                "scene_label": "sea",
+            }
+        )
+    return {
+        "experiment": {
+            "proxy_split": {"old_class_ids": [0, 1, 2, 3], "new_class_ids": [4, 5]},
+        },
+        "official_round": {"stage": "incremental_round_1", "sensor_type": sensor_type},
+        "incremental_data": {
+            "manifest": str(manifest),
+            "classes_path": str(root / "classes.txt"),
+            "class_filter": [4, 5],
+            "stage_filter": ["incremental_round_1"],
+        },
+        "base_model": {"detector_id": detector_id, "class_count": 4},
+    }
+
+
+def test_official_preflight_accepts_matching_ir_manifest_and_detector(tmp_path: Path) -> None:
+    result = validate_official_incremental_preflight(_official_config(tmp_path))
+
+    assert result == {
+        "stage": "incremental_round_1",
+        "sensor_type": "IR",
+        "detector_id": "det_ir",
+        "sample_count": 1,
+        "new_class_ids": [4, 5],
+    }
+
+
+def test_official_preflight_rejects_sar_row_in_ir_manifest(tmp_path: Path) -> None:
+    config = _official_config(tmp_path, manifest_sensor="SAR")
+
+    with pytest.raises(SystemExit, match="sensor"):
+        validate_official_incremental_preflight(config)
+
+
+def test_official_preflight_rejects_wrong_detector_for_sensor(tmp_path: Path) -> None:
+    config = _official_config(tmp_path, detector_id="det_sar")
+
+    with pytest.raises(SystemExit, match="detector"):
+        validate_official_incremental_preflight(config)
+
+
+def test_official_dry_run_preflights_without_creating_training_output(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    config = _official_config(tmp_path)
+    output_dir = tmp_path / "candidate_output"
+    config.update(
+        {
+            "experiment": {
+                **config["experiment"],
+                "name": "official_incremental_round_1_ir",
+                "method": "kd_lwf",
+                "seed": 20260705,
+                "data_version": "datasets_r2_inc_train",
+            },
+            "base_model": {**config["base_model"], "model_version": "det_ir_v1", "checkpoint": None},
+            "output": {"dir": str(output_dir)},
+        }
+    )
+    config_path = tmp_path / "official.yaml"
+    config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+
+    main(["--config", str(config_path), "--dry-run"])
+
+    assert not output_dir.exists()
+    assert '"sample_count": 1' in capsys.readouterr().out
+
+
+def test_official_round_metadata_does_not_use_proxy_candidate_identity(tmp_path: Path) -> None:
+    config = _official_config(tmp_path)
+    config["experiment"].update({"name": "official_incremental_round_1_ir", "method": "kd_lwf"})
+    config["base_model"].update({"model_version": "det_ir_v1", "checkpoint": None})
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+    checkpoint = output_dir / _candidate_artifact_name(config)
+    checkpoint.write_bytes(b"checkpoint")
+
+    metadata = _save_metadata(
+        output_dir,
+        config,
+        checkpoint,
+        training_time_ms=1.0,
+        convergence_log=[],
+        total_iterations=0,
+        official_eligible=True,
+    )
+
+    assert checkpoint.name == "candidate_round_1.pt"
+    assert metadata["candidate_model_version"] == "det_ir_v1_inc_r2_round_1"
+    assert "proxy" not in metadata["candidate_model_version"]
+
+
+def test_official_config_rejects_synthetic_smoke_mode(tmp_path: Path) -> None:
+    config = _official_config(tmp_path)
+    config.update(
+        {
+            "experiment": {
+                **config["experiment"],
+                "name": "official_incremental_round_1_ir",
+                "method": "kd_lwf",
+                "seed": 20260705,
+                "data_version": "datasets_r2_inc_train",
+            },
+            "base_model": {**config["base_model"], "checkpoint": None},
+            "output": {"dir": str(tmp_path / "output")},
+        }
+    )
+    config_path = tmp_path / "official.yaml"
+    config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+
+    with pytest.raises(SystemExit, match="synthetic-smoke"):
+        main(["--config", str(config_path), "--synthetic-smoke"])

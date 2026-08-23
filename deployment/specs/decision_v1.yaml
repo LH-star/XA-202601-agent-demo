@@ -1,0 +1,34 @@
+spec_version: "1.0"
+model_id: decision_v1
+registry_model_id: decision_v1_onnx
+model_version: "1.0.0"
+role: decision
+artifact_path: artifacts/models/decision/decision_v1/decision_v1.onnx
+sha256: 9fc586dc358b53280517ee5f24d8961b68f16d7c2c1afcc63f906217bb1bf8db
+opset_version: 17
+inputs:
+  - name: features
+    shape: [1, 11]
+    dtype: float32
+outputs:
+  - name: logits
+    shape: [1, 2]
+    dtype: float32
+runtime_check:
+  enabled: true
+  reference_backend: pytorch
+  input: artifacts/models/decision/decision_v1/reference_input.npy
+  output: artifacts/models/decision/decision_v1/reference_output.npy
+  atol: 1.0e-5
+  rtol: 1.0e-3
+preprocess:
+  source: SceneResult_and_QualityResult
+  layout: NC
+  dtype: float32
+postprocess:
+  type: argmax
+  classes: [det_ir, det_sar]
+atc:
+  framework: 5
+  input_format: ND
+

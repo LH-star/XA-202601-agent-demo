@@ -37,11 +37,15 @@ python -m pip install -r incremental/requirements.txt
 
 ## 当前状态
 
-> **正式训练尚未开始。** 当前仓库没有官方 `incremental_round_N` 数据；`base_train`、`base_val`、`base_test` 和 `test` 全部被训练入口拒绝。拿到官方增量包后，先由同学 2 审计并生成该轮 manifest，再填写本模块配置中的新旧类别 ID、数据版本和基础检测器权重。
+> **官方 Round 1 数据准备已交付，正式 GPU 训练尚未开始。** 已收到 `datasets_r2_inc_train`，并通过只读审计：140 张图像、140 个标签、1006 个框，IR 100、SAR 40，尺寸均为 640x512。`base_train`、`base_val`、`base_test` 和 `test` 全部被训练入口拒绝；正式轮次不得使用 base 图像或标签。
+
+官方 `classes.txt` 固定六类：`0 soldier`、`1 small_aircraft`、`2 warship`、`3 tank`、`4 patrol_boat`、`5 armored_vehicle`。旧类 ID 0-3 不变，Round 1 只用新类 ID 4-5 的标注训练；类别名从复制到本地 artifact 的官方 `classes.txt` 读取，代码和 YAML 不重复手写未来类别名。
+
+`tools.prepare_incremental_round` 会在 `artifacts/incremental_round_1/` 中建立 IR/SAR 独立视图、过滤后的新类标签、审计报告和可移植 manifest。它只读原始包，不覆盖标签或图片。IR 配置只能路由到 `det_ir`，SAR 配置只能路由到 `det_sar`；`--dry-run` 会先验证该边界且不会创建训练输出。
 
 > **代理阶段已交付（v1 proxy）。** 输出头扩展、KD/LwF、Evaluator、指标计算链路、代理 smoke 测试全部完成。
 > ⚠️ 代理结果只能证明算法链路可以运行，**不得登记为比赛正式 New-mAP50/KRR**。
-> 正式官方增量指标待 8 月官方数据到达后按正式轮次重新训练。
+> 正式官方增量指标待使用已审计 Round 1 数据完成 GPU 训练，并在后续官方测试集上评估后登记。
 
 ### 已完成
 
@@ -55,6 +59,8 @@ python -m pip install -r incremental/requirements.txt
 | 离线 Evaluator | `evaluator.py` | ✅ `IncrementalEvaluatorImpl` + KRR/New-mAP 计算 |
 | 评估 CLI | `evaluate.py` | ✅ `--config` / `--from-training-dir` / 自动晋级逻辑 |
 | 代理数据 YAML 生成 | `data_config.py` | ✅ 从 manifest 过滤 new-class 样本生成 YOLO data.yaml |
+| 正式 Round 1 数据准备 | `official_round.py`、`tools/prepare_incremental_round.py` | ✅ IR/SAR 独立 artifact view、标签新类过滤、SHA256 snapshot |
+| 正式 Round 1 配置 | `configs/official_round_1_ir.yaml`、`configs/official_round_1_sar.yaml` | ✅ IR/SAR 路由与 manifest 预检；待 GPU 训练 |
 | 配置 | `configs/no_old_data_v1.yaml` | ✅ 代理 old/new 类别划分 + 训练超参 |
 | 测试 | `tests/test_incremental_*.py` | ✅ 135 测试覆盖 manifest/training/evaluator/pipeline |
 
@@ -136,19 +142,26 @@ print(buffer.size)              # 候选数量
 print(buffer.snapshot())        # 可复现摘要
 ```
 
-### 训练（官方数据到达后）
+### 训练（官方 Round 1）
 
-```bash
-# 官方增量训练（必须先完成该轮数据审计）
-python -m incremental.train_incremental \
-  --config incremental/configs/no_old_data_v1.yaml \
-  --base-checkpoint artifacts/models/detection/det_ir_v1/model.pt \
-  --output-dir artifacts/models/incremental/round_1/
+```powershell
+# 1. 只读审计并建立本机 Round 1 数据视图；替换 source 为本机官方包位置。
+& .\.venv\Scripts\python.exe -m tools.prepare_incremental_round `
+  --source "D:\path\to\datasets_r2_inc_train" `
+  --output artifacts\incremental_round_1
 
-# 仅校验配置和 stage 守卫（不训练）
-python -m incremental.train_incremental \
-  --config incremental/configs/no_old_data_v1.yaml \
-  --dry-run
+# 2. 训练前正式预检：IR 100 样本只匹配 det_ir；不加载权重、不创建输出目录。
+& .\.venv\Scripts\python.exe -m incremental.train_incremental `
+  --config incremental\configs\official_round_1_ir.yaml --dry-run
+
+# 3. GPU 正式训练：替换为已登记的四类 IR 基础检测器权重。
+& .\.venv\Scripts\python.exe -m incremental.train_incremental `
+  --config incremental\configs\official_round_1_ir.yaml `
+  --base-checkpoint artifacts\models\detection\det_ir_v1\model.pt
+
+# SAR 使用同样流程，但必须传 SAR 配置和 det_sar 基础权重。
+& .\.venv\Scripts\python.exe -m incremental.train_incremental `
+  --config incremental\configs\official_round_1_sar.yaml --dry-run
 ```
 
 ### 训练输出
@@ -194,8 +207,9 @@ python -m pytest -q
 
 - 在线 `IncrementalSelector` 只选样，不训练——它是 metadata-only selector，不存储、复制或重建旧基础图像或标签。
 - 离线训练不得读取旧基础样本：`train_incremental.py` 和 `data_config.py` 内置 stage/class 守卫，拒绝 `base_train`、`base_test`、`base_val` 和未登记增量 stage 进入训练数据。
+- 基础类别名从 `configs/data_split_v1.yaml` 读取；未来类别名只能由 `incremental_data.classes_path` 加载官方 `classes.txt`，并拒绝重映射已有类别 ID 或重复类别名。
 - proxy 实验不代表正式比赛指标：所有代理配置、版本号、CLI 输出和元数据均含 `proxy` 标记，不得登记为正式 New-mAP50/KRR。
-- 官方增量数据审计完成后，才启动正式轮次训练和评估（待 8 月官方数据到达并由同学 2 审计）。
+- Round 1 数据准备和预检完成后，才允许启动正式 GPU 训练；正式测试集尚未发放，候选权重仍不可登记为比赛最终结果。
 - 离线 `IncrementalEvaluator` 根据 old/before、old/after、New-mAP50 和 KRR 做出 promote/reject 决策，不能退回 `bool consider()`。
 
 **退役条件：**正式增量训练完成固定 test split 评估、登记正式模型版本、通过契约测试并记录官方 New-mAP50/KRR 后，proxy 配置和代理实验权重停止使用。仍需保留的算法烟雾测试逻辑应迁入测试夹具或明确的 reference 区。

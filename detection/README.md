@@ -22,7 +22,7 @@
 python -m pip install -r detection/requirements.txt
 ```
 
-该入口先安装公共依赖，再安装检测训练和适配所需的 PyTorch、Ultralytics 与无界面 OpenCV。PyTorch 的 CPU/CUDA/Ascend 构建必须与实际机器匹配；正式训练 PR 还要记录 Python、PyTorch、Ultralytics 和加速环境的精确版本。
+该入口先安装公共依赖，再安装检测训练和适配所需的 PyTorch、Ultralytics 与其兼容的 OpenCV。不要在同一环境额外安装 `opencv-python-headless`，否则会出现两个 `cv2` 提供者；若门禁报告冲突，先执行 `python -m pip uninstall opencv-python-headless`，再重新执行 `python -m pip install -r detection/requirements.txt`。PyTorch 的 CPU/CUDA/Ascend 构建必须与实际机器匹配；正式训练 PR 还要记录 Python、PyTorch、Ultralytics 和加速环境的精确版本。
 
 任务领取、接口交付和验收命令统一见 [同学 4：目标检测交付卡](../docs/issue_backlog.md#同学-4目标检测交付卡)。任务状态只在 backlog 更新，本 README 只说明模块边界和使用方式。
 
@@ -60,8 +60,9 @@ python -m pip install -r detection/requirements.txt
 
 - `baseline.py`：按图像亮度阈值寻找高亮区域，最多生成一个测试框，只用于链路烟雾测试。
 - `postprocess.py`：按阈值过滤 v1 `DetectionResult`，不改变原图坐标。
-- `yolo_backend.py`：可加载 Ultralytics YOLO 权重，消费 v1 `DetectionRequest` 并转换 boxes、scores、labels。
-- 当前三个文件均使用稳定 `common.contracts` 公共入口；`YoloDetector.detect()` 不接收完整 `StrategyResult`。
+- `yolo_backend.py`：可加载 Ultralytics YOLO 权重，固定 `rect=False` 的 640x640 letterbox，消费 v1 `DetectionRequest` 并转换 boxes、scores、labels。
+- `onnx_backend.py`：执行固定 `[1, 8, 8400]` YOLOv8 ONNX 输出的解码、按类 host NMS 和 `xyxy_pixels` 原图坐标恢复。
+- 上述正式 adapter 均使用稳定 `common.contracts` 公共入口；`Detector.detect()` 不接收完整 `StrategyResult`。
 
 当前结论：`det_ir` 和 `det_sar` 正式训练与指标交付已完成，待 PR 合并后更新为正式状态。
 
@@ -72,7 +73,7 @@ python -m pip install -r detection/requirements.txt
 - 当前 reference Pipeline 用同一个亮区算法模拟 `baseline`、`det_ir` 和 `det_sar`，这三个 ID 不代表已有三套正式模型。
 - Detector 只接收 `DetectionRequest`；Router 位于 `pipeline/`，不属于检测模型内部。
 
-**退役条件：**`det_ir`、`det_sar` 和可靠默认检测器分别完成指标评估、模型登记、坐标恢复测试与 fallback 集成后，默认 Pipeline 才能停止使用亮区 reference。测试仍需要的空检测器或固定检测器应迁入测试夹具；YOLO adapter 和后处理不得随之删除。
+**退役条件：**`det_ir`、`det_sar` 已完成指标评估、模型登记和坐标恢复测试；仍需在正式 factory 中完成权重 SHA 校验、Router/fallback 集成、Scene/Decision 的真实接入后，默认 Pipeline 才能停止使用亮区 reference。测试仍需要的空检测器或固定检测器应迁入测试夹具；YOLO adapter 和后处理不得随之删除。
 
 ## 上一版与当前版
 
@@ -104,11 +105,11 @@ registry 条目必须提供 `version` 和 `reproduce_command`；正式资源还�
 
 **兼容性：**Detector Protocol 签名兼容；`YoloDetector` 构造调用和旧 registry 配置需要修改，模块的 `partial` 状态不变。
 
-**负责人需要操作：**同学 4 应从验证通过的 registry 传入 `resource.artifact_path` 和 `resource.version`，另显式使用稳定路由 ID `det_ir`，不能把 `resource.model_id` 当作路由 ID；同时补齐正式模型的真实资源与复现信息，并把坏标签作为数据修复问题反馈给同学 2。
+**负责人需要操作：**两份检测器已从验证通过的 registry 使用 `resource.artifact_path` 和 `resource.version` 登记，并显式映射稳定路由 ID `det_ir` / `det_sar`。后续正式 Pipeline 仍须完成权重 SHA 校验和 Router 注入，并继续保持这种资源 ID 与路由 ID 分离；若发现坏标签，仍应反馈给数据工程而不是在检测模块内静默跳过。
 
 ### 负责人接下来要完成的事项
 
-- 使用冻结 split 分别训练并评估 `det_ir`、`det_sar`，保存 config、seed、数据版本和 IR/SAR 独立指标。
+- 已使用冻结 split 分别训练并评估 `det_ir`、`det_sar`，保存 config、seed、数据版本和 IR/SAR 独立指标。
 - 比赛检测计分使用 `mAP50`；同时记录 `mAP50-95` 作为辅助诊断，但不得用它替代比赛分档口径。
 - 保持 v1 `Detector.detect(ImageInput, DetectionRequest)`，不能恢复为接收完整 `StrategyResult`。
 - 与同学 1 对齐 `DetectorRouter.resolve(detector_id)` 和 fallback 记录责任。
@@ -155,9 +156,36 @@ class EmptyDetector:
 ## 如何单独运行
 
 ```powershell
-# 使用固定 split 训练 raw 基准；权重和 runs 不提交 Git。
-yolo detect train data=artifacts/yolo_dataset/dataset.yaml model=yolov8n.pt imgsz=640 epochs=10 batch=4 workers=0 name=baseline_raw_10epoch
+# 1. 确认当前机器的训练依赖和 cv2 provider 唯一；失败时不得开始训练。
+python -m tools.check_training_environment
+
+# 2. 先以受限原始数据本机物化 base_split_v1，再生成 sensor-only views。
+python -m tools.bootstrap_local_data --source "D:\path\to\datasets_r1_base_train"
+python -m tools.build_sensor_yolo_views --input artifacts/yolo_dataset --manifest docs/base_split_manifest.csv --output artifacts/yolo_dataset/views
+
+# 3. 训练 raw 主基准。IR 和 SAR 的数据、权重、runs、指标完全分开；产物不提交 Git。
+python -m detection.train --config detection/configs/det_ir_v1.yaml
+python -m detection.train --config detection/configs/det_sar_v1.yaml
+
+# 4. 只在固定 sensor-specific test split 上评估已保存的权重。
+python -m detection.evaluate --config detection/configs/det_ir_v1.yaml
+python -m detection.evaluate --config detection/configs/det_sar_v1.yaml
+
+# 5. 导出 ONNX，并生成正式交付所需的 SHA256、model_spec 与固定参考输入/输出。
+python -m detection.export_onnx --config detection/configs/det_ir_v1.yaml
+python -m detection.export_onnx --config detection/configs/det_sar_v1.yaml
+
+# 6. 部署端先在 CPU 上验收同一份 ONNX 和固定参考张量；未拿到 310B 时不运行 ATC/ACL。
+python -m deployment.check_onnx `
+  --model artifacts/models/detection/det_ir_v1/model.onnx `
+  --spec artifacts/models/detection/det_ir_v1/model_spec.yaml `
+  --artifact-kind formal `
+  --report artifacts/models/deployment/det_ir_v1/onnx_check_report.json
 ```
+
+两份配置是唯一的训练参数来源：`det_ir_v1.yaml` 固定读取 IR `380 / 77 / 83` 视图，`det_sar_v1.yaml` 固定读取 SAR `160 / 27 / 23` 视图，均使用 `base_split_v1`、raw、seed `20260705` 和十个 epoch。两种模态的原图尺寸为 `640x512`，YOLO 的实际模型输入固定为 `640x640`，通过 letterbox 填充后推理，最终 `DetectionResult` 的框仍恢复为原图 `xyxy_pixels`。命令拒绝空缺的 sensor view、非 raw 版本和非 `base_split_v1`，避免从错误数据版本产出“正式”权重。训练输出的 `model.pt`、`metrics.json`、`metrics_test.json`、`model.onnx`、`model_spec.yaml`、`reference_input.npy` 和 `reference_output.npy` 位于各自的 `artifacts/models/detection/<model_id>/`；所有 JSON 禁止 NaN/Infinity。
+
+`model_spec.yaml` 以实际 ONNX Runtime session 的输入名、输出名、shape 和 dtype 为准，而不是手写假定；两个 `.npy` 文件来自同一份冻结 test 图像，`formal` 检查会拒绝缺失或不一致的参考文件。它们是本地受限交付物，不提交 Git。`reference_source` 只记录该 test 图像的仓库相对位置，不替代测试集 manifest，也不代表模型在该单张图上的比赛指标。
 
 ## 模型预处理交接规范
 

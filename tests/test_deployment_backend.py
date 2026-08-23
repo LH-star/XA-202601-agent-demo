@@ -75,6 +75,18 @@ def test_cpu_inference(toy_model):
     assert result["status"] == "PASS"
 
 
+def test_runtime_backend_runs_the_callers_exact_finite_input(toy_model):
+    """Typed adapters must not be forced through random smoke input generation."""
+    backend = ONNXRuntimeBackend(toy_model)
+    value = np.full((1, 3, 224, 224), 0.25, dtype=np.float32)
+
+    outputs = backend.run(value)
+
+    assert len(outputs) == 1
+    assert outputs[0].shape == value.shape
+    assert np.allclose(outputs[0], value)
+
+
 def test_output_finite(toy_model):
     backend = ONNXRuntimeBackend(toy_model)
     result = backend.inference()

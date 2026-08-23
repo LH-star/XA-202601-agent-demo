@@ -1,0 +1,35 @@
+spec_version: "1.0"
+model_id: scene_v1
+registry_model_id: scene_v1_onnx
+model_version: "1.0.0"
+role: scene
+artifact_path: artifacts/models/scene/scene_v1/scene_v1.onnx
+sha256: 77086ce3ee23b954dc37bb91484475be322d26b7d8c7b9705e6383d9fcf015a0
+opset_version: 17
+inputs:
+  - name: input
+    shape: [1, 1, 224, 224]
+    dtype: float32
+outputs:
+  - name: output
+    shape: [1, 4]
+    dtype: float32
+runtime_check:
+  enabled: true
+  reference_backend: pytorch
+  input: artifacts/models/scene/scene_v1/reference_input.npy
+  output: artifacts/models/scene/scene_v1/reference_output.npy
+  atol: 1.0e-5
+  rtol: 1.0e-3
+preprocess:
+  color: grayscale
+  resize: [224, 224]
+  layout: NCHW
+  scale: divide_by_255_then_normalize_mean_0.5_std_0.5
+postprocess:
+  type: argmax_softmax
+  classes: [air, sea, urban, forest]
+atc:
+  framework: 5
+  input_format: NCHW
+

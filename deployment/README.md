@@ -28,16 +28,20 @@ python -m pip install -r deployment/requirements.txt
 
 ## 当前状态
 
-`todo`：
+`partial`：
 
-当前已完成 W1 ONNX 交付规范、ONNX 文件检查、ONNX Graph 验证、输入输出规格检查、SHA256 校验、Opset 检查、动态轴检查、ONNX Runtime CPU 推理验证、参考输出比较、CPU Benchmark 和报告生成。
+当前已完成 W1 ONNX 交付规范、四个正式模型的固定部署 spec、ONNX 文件检查、ONNX Graph 验证、输入输出规格检查、SHA256 校验、Opset 检查、动态轴检查、ONNX Runtime CPU 推理验证、参考输出比较、CPU Benchmark 和报告生成；`OnnxSceneAnalyzer`、`OnnxDecisionEngine` 与 `OnnxYoloDetector` 已通过 `pipeline.formal` 的 `onnx` 入口真实接入。ATC 命令生成器已完成无设备 dry-run，尚未执行真实 ATC 转换。
 
 当前实现支持在普通 CPU 环境下完成 ONNX 模型交付验收和性能参考，包括：
 
 - ONNX 模型检查 CLI
 - ONNX Runtime CPU backend
+- Scene/Decision/Detector 的 typed CPU ONNX adapter 与全 ONNX Pipeline 装配
 - CPU benchmark（warmup、平均耗时、P95、FPS）
 - JSON/Markdown 报告生成
+- 四个正式模型的 `deployment/specs/*.yaml`
+- ATC 转换前的 registry、模型文件、SHA256、静态 shape 和 SoC 参数门禁
+- 默认只生成命令与审计报告、必须显式 `--execute` 才调用 ATC 的转换入口
 
 真实 Ascend 310B 环境相关的 ATC 转换、OM 推理、CANN/ACL backend、量化和板端 FPS/mAP 实测仍待设备到位后完成。
 
@@ -65,9 +69,18 @@ python -m pip install -r deployment/requirements.txt
   - 报告生成器。
   - 输出 JSON 和 Markdown 格式验证报告。
 
+- `specs/`
+  - 固定 `scene_v1`、`decision_v1`、`det_ir_v1`、`det_sar_v1` 的 ONNX I/O、opset、参考张量和 ATC 输入格式。
+  - `registry_model_id` 必须与 `configs/model_registry.yaml` 中对应 ONNX 资源一致。
+
+- `ascend/convert_atc.py`
+  - 校验正式 spec、registry、模型文件和 SHA256，并根据显式 `soc_version` 生成参数列表。
+  - 默认只写 `prepared` 报告；`executed=false`、`atc_verified=false` 不表示 OM 已生成。
+  - 只有在真实 CANN/ATC 环境中显式添加 `--execute` 才执行转换。
+
 Contracts v1 已定义 `DeploymentTimingResult` 和 `DeploymentBenchmarkResult`，当前部署模块已完成 CPU/mock 验证闭环，可用于模型交付前检查和性能参考。
 
-当前结论：部署模块已具备 ONNX 检查、CPU backend 和 benchmark 的可运行实现；真实 Ascend 310B 环境下的 OM 转换、CANN/ACL 推理和板端性能结果仍待设备到位后完成。
+当前结论：部署模块已具备 ONNX 检查、CPU backend、benchmark、全模型 CPU ONNX Pipeline 接入和可审计 ATC 转换前门禁；IR/SAR Detector 的 ONNX 解码、host NMS、原图坐标恢复与 PT 对齐已完成。真实 Ascend 310B 环境下的 ATC 执行、OM 转换、CANN/ACL 推理和板端性能结果仍待设备到位后完成。
 
 ## MVP/reference 边界
 
@@ -76,6 +89,7 @@ Contracts v1 已定义 `DeploymentTimingResult` 和 `DeploymentBenchmarkResult`�
 - CPU/mock 测试只能验证接口、推理流程和统计口径，不能替代昇腾 310B 实测。
 - 部署 backend 应封装在对应 `SceneAnalyzer`、`DecisionEngine` 或 `Detector` 适配器内部，不能把设备私有输出泄露给 Pipeline。
 - `--artifact-kind toy` 用于开发和 CI 验证，`formal` 用于正式模型验收，toy 结果不得登记为正式模型结果。
+- `hybrid_onnx` 明确表示 Scene/Decision 走 CPU ONNX Runtime、Detector 走 PyTorch；`onnx` 表示三类模型都走 CPU ONNX Runtime。二者都不是 OM、ACL 或 310B 成果。
 
 **退役条件：**当前 CPU/mock reference 用于开发验证和 CI，不作为最终部署路径。未来若真实 Ascend backend 完成一致性测试、设备实测和模型资源登记，并且 Pipeline 不再依赖 mock 时，才能从默认运行路径移除；仍用于 CI 的 mock 应保留在测试夹具中。
 
@@ -121,7 +135,7 @@ def empty_timing(frame_id, trace_id):
 
 ## 如何单独运行
 
-当前已提供 ONNX 检查 CLI，可在普通 CPU 环境下独立运行模型检查和 CPU 验证流程。
+当前已提供 ONNX 检查 CLI 和 ATC 转换前预检 CLI，可在普通 CPU 环境下独立验证模型交付并生成命令。
 
 ### 检查 ONNX 模型
 
@@ -147,6 +161,22 @@ python -m deployment.check_onnx \
 
 当前 CLI 支持 ONNX 文件检查、Graph 验证、输入输出规格检查、SHA256 校验、Opset 检查、动态轴检查等功能。
 
+### 生成 ATC 命令与预检报告
+
+下面的命令会核对 registry、模型文件、SHA256、静态输入和 SoC 参数，只生成报告，不调用 ATC。`Ascend310B1` 只是命令示例，必须替换为目标设备和 CANN 实际支持的 `soc_version`。
+
+```bash
+python -m deployment.ascend.convert_atc \
+    --spec deployment/specs/det_ir_v1.yaml \
+    --soc-version Ascend310B1 \
+    --repository-root . \
+    --report artifacts/deployment/det_ir_v1/atc_preflight.json
+```
+
+拿到真实环境并确认 CANN/ATC 版本后才可以添加 `--cann-version <version> --execute`。执行成功后还必须验证生成的 OM、ACL 输出和板端指标；dry-run 报告不能登记为硬件成果。
+
+ATC 参数格式参考华为官方 [CANN 8.5 ATC 命令行参数](https://www.hiascend.com/document/detail/en/canncommercial/850/devaids/atctool/atlasatc_16_0039.html) 与 [`--input_format` 说明](https://www.hiascend.com/document/detail/en/canncommercial/850/devaids/atctool/atlasatcparam_16_0015.html)。ONNX 图像输入使用 `NCHW`；二维决策特征使用官方支持的 `ND`。
+
 真实 Ascend 310B 的 ATC 转换、OM 推理和 ACL 后端运行需在设备环境到位后接入。
 
 ## 测试
@@ -163,7 +193,7 @@ python -m deployment.check_onnx \
 运行：
 
 ```bash
-pytest -q tests/test_deployment_backend.py tests/test_deployment_benchmark.py
+pytest -q tests/test_deployment_backend.py tests/test_deployment_benchmark.py tests/test_deployment_formal_models.py tests/test_ascend_command_builder.py
 ```
 
 ## 禁止事项
