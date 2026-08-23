@@ -127,18 +127,25 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="emit the diagnostic report without failing on unavailable dependencies",
     )
+    parser.add_argument(
+        "--require-cuda",
+        action="store_true",
+        help="exit 2 unless a CUDA accelerator is available",
+    )
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     report = inspect_training_environment()
-    if not args.report_only and not report["ok"]:
+    cuda_available = bool(report["accelerator"]["cuda_available"])
+    if not args.report_only and (not report["ok"] or (args.require_cuda and not cuda_available)):
+        status = "training_dependencies_missing" if not report["ok"] else "cuda_unavailable"
         print(
             json.dumps(
                 {
                     "ok": False,
-                    "status": "training_dependencies_missing",
+                    "status": status,
                     "missing": _missing_training_dependencies(report),
                     "environment": report,
                 },

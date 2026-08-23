@@ -8,6 +8,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from common.errors import ConfigError
+
 from incremental.train_incremental import (
     _candidate_artifact_name,
     _save_metadata,
@@ -177,3 +179,76 @@ def test_official_config_rejects_synthetic_smoke_mode(tmp_path: Path) -> None:
 
     with pytest.raises(SystemExit, match="synthetic-smoke"):
         main(["--config", str(config_path), "--synthetic-smoke"])
+
+
+def test_official_training_verifies_registry_before_creating_output(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = _official_config(tmp_path)
+    output_dir = tmp_path / "candidate_output"
+    config.update(
+        {
+            "experiment": {
+                **config["experiment"],
+                "name": "official_incremental_round_1_ir",
+                "method": "kd_lwf",
+                "seed": 20260705,
+                "data_version": "datasets_r2_inc_train",
+            },
+            "training": {
+                "epochs": 1,
+                "batch_size": 1,
+                "learning_rate": 0.001,
+                "weight_decay": 0.0005,
+                "distillation_backend": "ultralytics_feature_distillation",
+                "distillation_weight": 0.5,
+                "device": "cpu",
+                "imgsz": 64,
+            },
+            "base_model": {
+                **config["base_model"],
+                "model_version": "det_ir_v1",
+                "checkpoint": None,
+            },
+            "output": {"dir": str(output_dir)},
+        }
+    )
+    config_path = tmp_path / "official.yaml"
+    config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    checkpoint = tmp_path / "base.pt"
+    checkpoint.write_bytes(b"base")
+    registry = tmp_path / "registry.yaml"
+    registry.write_text("registry_version: '1.0'\nmodels: []\n", encoding="utf-8")
+    calls = []
+
+    def reject_checkpoint(**kwargs):
+        calls.append(kwargs)
+        raise ConfigError("sha256 mismatch for registered base model det_ir_v1")
+
+    monkeypatch.setattr(
+        "incremental.train_incremental.verify_registered_checkpoint",
+        reject_checkpoint,
+        raising=False,
+    )
+
+    with pytest.raises(ConfigError, match="sha256 mismatch"):
+        main(
+            [
+                "--config",
+                str(config_path),
+                "--base-checkpoint",
+                str(checkpoint),
+                "--registry",
+                str(registry),
+            ]
+        )
+
+    assert calls == [
+        {
+            "model_version": "det_ir_v1",
+            "checkpoint_path": checkpoint,
+            "registry_path": registry,
+        }
+    ]
+    assert not output_dir.exists()

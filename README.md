@@ -49,7 +49,7 @@ Git pull 不会分发受限图片，也不会包含被忽略的 `artifacts/`。�
 
 ## 公共运行与验收入口
 
-下面六条命令分别验证公共代码、训练环境、固定数据划分、reference 链路、本地正式模型链路和冻结策略评估。命令中的示例路径必须替换为本机实际路径；正式模型命令需要本机已生成的权重与 ONNX 制品。
+下面的命令分别验证公共代码、训练环境、固定数据划分、reference 链路、本地正式模型链路和冻结策略评估。命令中的示例路径必须替换为本机实际路径；正式模型命令需要本机已生成的权重与 ONNX 制品。
 
 ```powershell
 # 公共契约、数据工具和集成测试
@@ -95,6 +95,8 @@ Git pull 不会分发受限图片，也不会包含被忽略的 `artifacts/`。�
 
 训练环境门禁成功只证明本机可导入训练依赖，不替代模型训练与评估。reference Pipeline 命令只证明数据对象、场景/质量/决策 reference、路由、检测 reference、候选选择、计时和最终 JSON 可以按统一接口串通。`run_formal_pipeline` 会先校验 registry SHA256，再实际装配 `scene_v1`、`decision_v1`、`det_ir_v1`、`det_sar_v1`；默认是 `cpu_pytorch`，`--runtime hybrid_onnx` 仅把 Scene/Decision 切换为 CPU ONNX Runtime，`--runtime onnx` 则将三类正式模型都切换为 `ONNX Runtime CPU`。`strategy_ablation_v1` 已在同一 test、同一权重下完成，规则 `rule_decision_v1` 的本地 mAP50 为 `0.720158`，学习 `decision_v1` 为 `0.704986`。因此学习策略不晋级，也不在 test 上调参。所有 CPU 路径都不证明官方增量 New-mAP/KRR 或 Ascend FPS。本地正式 Pipeline smoke 见 [PyTorch 链路记录](docs/metrics/pipeline_formal_v1_smoke.json)、[hybrid ONNX 链路记录](docs/metrics/pipeline_hybrid_onnx_v1_smoke.json) 与 [全 ONNX 链路记录](docs/metrics/pipeline_onnx_v1_smoke.json)。各岗位的正式验收命令和交付物见 [模块接口契约](docs/module_contracts.md) 与 [任务清单](docs/issue_backlog.md)。
 
+GPU 电脑产生的 Decision v2 或 R2 Round 1 结果统一使用 `python -m tools.gpu_handoff pack` 生成私有交接包，负责人使用 `python -m tools.gpu_handoff verify` 校验并导入。完整操作手册只通过受限渠道分发，不进入 Git；权重、原始数据、训练输出和交接 ZIP 同样不得提交。
+
 已经激活 `.venv` 时，reference 入口是 `python -m tools.run_pipeline_v1 --image "D:\path\to\one_ir_or_sar_image.png"`；本地正式入口是 `python -m tools.run_formal_pipeline --image "D:\path\to\one_ir_or_sar_image.png" --sensor IR`。
 
 ## 模块作用与当前状态
@@ -114,7 +116,7 @@ Git pull 不会分发受限图片，也不会包含被忽略的 `artifacts/`。�
 | `scene_understanding/` | 场景识别与传感器信息输出 | **本地正式模型 + reference**：`scene_v1` 已有冻结 test、PT/ONNX、SHA256 与 CPU ONNX Runtime 对齐，可由 formal Pipeline 的 PyTorch、hybrid 或全 ONNX 路径调用；reference 保留给 CI/Demo | 同学 3 |
 | `decision/` | 图像质量评估和检测策略生成 | **本地正式模型 + reference fallback**：`decision_v1` 已有 train/val 路由权重、PT/ONNX、SHA256 与 CPU ONNX Runtime 对齐，可由 formal Pipeline 的 PyTorch、hybrid 或全 ONNX 路径调用；`strategy_ablation_v1` 显示它低于 `rule_decision_v1`，所以不晋级且不在 test 上调参 | 同学 3 |
 | `detection/` | IR/SAR 检测、后处理、坐标恢复和 ONNX 交接 | **本地正式检测已交付**：`det_ir_v1`、`det_sar_v1` 已有冻结 test、PT/ONNX、SHA256、CPU ONNX Runtime 对齐和最终结果坐标恢复，可由 formal Pipeline 的全 ONNX 路径实际调用；亮区检测器仍仅供 reference fallback/联调 | 同学 4 |
-| `incremental/` | 在线候选选择和离线增量训练/评估 | **实现骨架 + proxy**：Selector、无旧基础样本类别增量门禁、KD/LwF 和 Evaluator 已有；正式增量数据与基础检测器未到位 | 同学 5 |
+| `incremental/` | 在线候选选择和离线增量训练/评估 | **正式增量数据准备 + 待 GPU 训练**：Selector、无旧基础样本类别增量门禁、KD/LwF 和 Evaluator 已有；R2 Round 1 数据准备与正式预检已完成，等待 IR/SAR GPU 训练和后续官方测试集 | 同学 5 |
 | `pipeline/` | 跨模块编排、路由、fallback、计时和最终 JSON | **正式基础 + 本地正式装配**：V1 编排、SHA 校验和 `cpu_pytorch` / `hybrid_onnx` / `onnx` formal 入口已完成；default Demo 仍是 reference，增量/硬件仍未正式接入 | 同学 1 |
 | `deployment/` | ONNX/OM、CANN/ACL、昇腾推理和性能评测 | **全模型 CPU ONNX 接入**：检查、对齐、benchmark 和 Scene/Decision/Detector typed adapter 已实现；OM、ACL 和 310B 实测仍未完成 | 同学 6 |
 | `tools/` | 数据命令、训练环境门禁和 Pipeline/Demo CLI | **可用**：`run_pipeline_v1` 为 reference，`run_formal_pipeline` 装配本地正式模型，`evaluate_strategy_ablation` 输出冻结 test 的策略对比 | 同学 1、2 |
@@ -135,7 +137,7 @@ PR2 已完成参考运行时迁移：可处理单张真实图像并输出标准 
 | 同学 2：多模态数据工程 | `data_pipeline/`、数据类 `tools/` | 受限原始 IR/SAR、YOLO 标签、classes | 同学 3 场景、同学 4 检测、同学 5 增量 | 原始图像、标签、`classes.txt`、canonical split 配置 | `base_split_v1`、manifest、Dataset、`dataset.yaml` | **正式基础** | `python -m tools.bootstrap_local_data --source "D:\path\to\datasets_r1_base_train"` |
 | 同学 3：场景认知与决策 | `scene_understanding/`、`decision/` | 在线 Pipeline | `DetectorRouter`（仅通过 `detector_id` 请求） | `ImageInput`、`SceneResult`、`QualityResult` | `SceneResult`、`QualityResult`、`StrategyResult` | **scene/decision 本地正式模型 + reference fallback**：formal Pipeline 已可调用两者；`strategy_ablation_v1` 中 `decision_v1` 未超过 `rule_decision_v1`，不在 test 上调参 | `python -m pytest -q tests/test_scene_experiment.py tests/test_scene_model.py tests/test_decision_model.py tests/test_strategy_ablation.py tests/test_interfaces.py` |
 | 同学 4：目标检测 | `detection/` | `DetectorRouter`、在线 Pipeline | `IncrementalSelector`、同学 6 导出/部署 | `ImageInput`、`DetectionRequest` | `DetectionResult`、模型资源、ONNX | **IR/SAR 本地正式模型已交付并由 formal Pipeline 执行** | `python -m pytest -q tests/test_detection_experiment.py tests/test_yolo_backend.py tests/test_formal_pipeline.py` |
-| 同学 5：增量学习 | `incremental/` | 在线 Pipeline；离线模型晋级流程 | 模型注册与同学 1 集成 | `ImageInput`、`DetectionResult`、基础/候选模型版本 | `IncrementalSelectionResult`、`IncrementalEvaluationResult` | **proxy 实现，正式数据阻塞** | `python -m pytest -q tests/test_incremental_training.py tests/test_incremental_evaluator.py` |
+| 同学 5：增量学习 | `incremental/` | 在线 Pipeline；离线模型晋级流程 | 模型注册与同学 1 集成 | `ImageInput`、`DetectionResult`、基础/候选模型版本 | `IncrementalSelectionResult`、`IncrementalEvaluationResult` | **R2 Round 1 已准备**：正式预检可运行，等待 IR/SAR GPU 训练、自动评估闭环和后续官方测试集 | `python -m pytest -q tests/test_incremental_training.py tests/test_incremental_evaluator.py` |
 | 同学 6：部署与性能 | `deployment/` | 已登记的场景、决策、检测和增量候选 ONNX/OM、测试输入 | 同学 1 集成与比赛报告 | 模型资源、输入输出规范、设备环境 | 模块 Contract、`DeploymentTimingResult`、`DeploymentBenchmarkResult` | **Scene/Decision/Detector 已接入全 CPU ONNX；四模型 spec 与 ATC dry-run 门禁已完成；无 OM/ACL 或真实 Ascend 实测** | `python -m pytest -q tests/test_deployment_backend.py tests/test_deployment_benchmark.py tests/test_deployment_formal_models.py tests/test_ascend_command_builder.py tests/test_formal_pipeline.py` |
 
 评分责任不因接口分层而改变：同学 4 对检测 mAP50 负责，同学 5 对 New-mAP50/KRR 负责，同学 6 对真实板端 FPS 负责；同学 1 负责统一集成但不代替其他岗位训练模型。

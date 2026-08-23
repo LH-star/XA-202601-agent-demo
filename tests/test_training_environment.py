@@ -135,3 +135,49 @@ def test_main_report_only_is_explicit_non_blocking_diagnostic(
 
     assert main(["--report-only"]) == 0
     assert '"ok": false' in capsys.readouterr().out
+
+
+def test_main_require_cuda_fails_when_dependencies_are_available_on_cpu_only(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(
+        "tools.check_training_environment.inspect_training_environment",
+        lambda: {
+            "ok": True,
+            "python_version": "3.11.9",
+            "accelerator": {"cuda_available": False},
+            "modules": {
+                "torch": {"available": True, "version": "2.5.1+cpu"},
+                "ultralytics": {"available": True, "version": "8.4.120"},
+                "opencv": {"available": True, "version": "4.10.0"},
+            },
+        },
+    )
+
+    assert main(["--require-cuda"]) == 2
+    output = capsys.readouterr().out
+    assert '"status": "cuda_unavailable"' in output
+    assert '"cuda_available": false' in output
+
+
+def test_main_require_cuda_accepts_available_cuda(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(
+        "tools.check_training_environment.inspect_training_environment",
+        lambda: {
+            "ok": True,
+            "python_version": "3.11.9",
+            "accelerator": {"cuda_available": True},
+            "modules": {
+                "torch": {"available": True, "version": "2.5.1+cu124"},
+                "ultralytics": {"available": True, "version": "8.4.120"},
+                "opencv": {"available": True, "version": "4.10.0"},
+            },
+        },
+    )
+
+    assert main(["--require-cuda"]) == 0
+    assert '"cuda_available": true' in capsys.readouterr().out
