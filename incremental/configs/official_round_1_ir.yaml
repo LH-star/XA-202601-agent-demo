@@ -19,8 +19,8 @@ training:
   batch_size: 4
   learning_rate: 0.001
   weight_decay: 0.0005
-  kd_temperature: 3.0
-  kd_alpha: 0.5
+  distillation_backend: "ultralytics_feature_distillation"
+  distillation_weight: 0.5
   device: "cuda:0"
   imgsz: 640
 

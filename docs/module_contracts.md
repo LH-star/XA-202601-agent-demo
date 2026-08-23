@@ -224,7 +224,7 @@ Markdown 用于解释如何使用，不得重新创造字段；业务代码统�
 
 ### 调用关系
 
-CLI 或上层应用创建 `ImageInput` 并调用 Pipeline。Pipeline 依次调用 Preprocessor、SceneAnalyzer、QualityEstimator、DecisionEngine、DetectorRouter、Detector 和 IncrementalSelector，最后返回一个结构化结果。正式组件由各岗位实现并通过 `PipelineComponents` 注入。
+CLI 或上层应用创建 `ImageInput` 并调用 Pipeline。Pipeline 依次调用 SceneAnalyzer、QualityEstimator、DecisionEngine、Preprocessor、DetectorRouter、Detector 和 IncrementalSelector，最后返回一个结构化结果。DecisionEngine 先根据场景与质量生成有序 `preprocess_ops`，Preprocessor 再执行这些候选操作。正式组件由各岗位实现并通过 `PipelineComponents` 注入。
 
 ### Protocol / 方法签名
 

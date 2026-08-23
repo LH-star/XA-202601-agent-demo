@@ -2,7 +2,8 @@
 
 # Select a PyTorch build compatible with the target CPU/CUDA/Ascend environment.
 torch>=2.1,<3
-ultralytics>=8.2,<9
+# Formal incremental distillation depends on the 8.4.120 Trainer/DistillationModel API.
+ultralytics==8.4.120
 # Ultralytics requires opencv-python; do not install a second headless cv2 provider.
 opencv-python>=4.8,<6
 # PT -> ONNX is a detector-model-owner deliverable. Keep the CPU verifier aligned

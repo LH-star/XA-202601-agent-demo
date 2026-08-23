@@ -22,6 +22,8 @@ from typing import Any
 
 import yaml
 
+from incremental.base_checkpoint import verify_registered_checkpoint
+
 # ---------------------------------------------------------------------------
 # helpers
 # ---------------------------------------------------------------------------
@@ -207,6 +209,7 @@ def _save_metadata(
     backend: str = "ultralytics",
     official_eligible: bool = False,
     promotable: bool = False,
+    training_evidence: Any | None = None,
 ) -> dict[str, Any]:
     exp = config.get("experiment", {})
     base_cfg = config.get("base_model", {})
@@ -235,8 +238,13 @@ def _save_metadata(
         "saved_at_utc": _now_utc_iso(),
         "config_snapshot": config,
     }
+    if training_evidence is not None:
+        meta.update(training_evidence.to_metadata())
     meta_path = output_dir / "training_metadata.json"
-    meta_path.write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
+    meta_path.write_text(
+        json.dumps(meta, indent=2, ensure_ascii=False, allow_nan=False),
+        encoding="utf-8",
+    )
     print(f"Metadata saved to {meta_path}")
     return meta
 
@@ -250,7 +258,9 @@ def _train_with_ultralytics(
     config: dict[str, Any],
     output_dir: Path,
     base_model: Any,
-) -> tuple[Path, list[dict[str, Any]], int, float]:
+    *,
+    verified_checkpoint: Any | None = None,
+) -> tuple[Path, list[dict[str, Any]], int, float, Any]:
     """Run incremental KD/LwF training via ultralytics engine.
 
     Returns ``(checkpoint_path, convergence_log, total_iterations, training_time_ms)``.
@@ -304,14 +314,6 @@ def _train_with_ultralytics(
 
     nn_module = getattr(base_model, "model", base_model)
 
-    # Clone BEFORE extension for teacher
-    import copy
-
-    teacher_nn = copy.deepcopy(nn_module)
-    for p in teacher_nn.parameters():
-        p.requires_grad = False
-    teacher_nn.eval()
-
     print(f"Extending head: {old_class_count} → {total_classes} classes")
     extend_yolo_head(
         nn_module, old_class_count=old_class_count, added_class_count=new_class_count
@@ -324,176 +326,77 @@ def _train_with_ultralytics(
 
     set_seed(exp["seed"])
 
-    # --- Device ------------------------------------------------------------
-    device_str = train_cfg.get("device", "cpu")
-    try:
-        import torch
-
-        if device_str == "cuda" and torch.cuda.is_available():
-            device = torch.device("cuda")
-        elif device_str == "mps" and torch.backends.mps.is_available():
-            device = torch.device("mps")
-        else:
-            device = torch.device("cpu")
-    except ImportError:
-        device = None  # ultralytics will pick
-
-    print(f"Device: {device_str}")
-
-    # --- Training via ultralytics API --------------------------------------
-    try:
-        from ultralytics import YOLO
-    except ImportError:
-        raise RuntimeError(
-            "ultralytics is required for training. Install with: "
-            "pip install ultralytics"
-        )
-
     # Wrap the student nn.Module back into a YOLO object for training
     base_model.model = student_nn
     student = base_model
 
-    # --- Register KD callback ---------------------------------------------
-    convergence_log: list[dict[str, Any]] = []
-    epoch_losses: list[dict[str, float]] = []
-    total_iterations = 0
-
-    kd_alpha = train_cfg.get("kd_alpha", 0.5)
-    kd_temperature = train_cfg.get("kd_temperature", 3.0)
-
-    # The KD loss is injected by overriding the model's train step.
-    # We use _predict_once + criterion to get both loss and predictions.
-    _original_predict_once = student_nn.__class__._predict_once
-
-    def _kd_injected_train_forward(model_self, x, *args, **kwargs):
-        """Custom forward that adds KD loss during training."""
-        if not model_self.training:
-            # Inference: use original behaviour
-            # model_self is the student model; call the original forward
-            return _kd_injected_train_forward._original_forward(
-                model_self, x, *args, **kwargs
-            )
-
-        # Training: compute detection loss + KD loss
-        is_dict = isinstance(x, dict)
-        img = x["img"] if is_dict else x
-
-        # Get student raw predictions
-        student_preds = _original_predict_once(model_self, img)
-
-        # Get teacher raw predictions
-        with torch.no_grad():
-            teacher_preds = _original_predict_once(teacher_nn, img)
-
-        # Compute detection loss via the model's criterion
-        if hasattr(model_self, "criterion"):
-            det_loss, loss_items = model_self.criterion(student_preds, x)
-        elif hasattr(model_self, "loss"):
-            det_loss, loss_items = model_self.loss(x, student_preds)
-        else:
-            det_loss, loss_items = model_self.compute_loss(student_preds, x)
-
-        # Compute KD loss on old-class classification channels
-        kd_loss = _compute_yolo_kd_loss(
-            student_preds,
-            teacher_preds,
-            old_class_count=old_class_count,
-            temperature=kd_temperature,
-        )
-
-        total_loss = det_loss + kd_alpha * kd_loss
-
-        # Track per-step metrics
-        epoch_losses.append(
-            {
-                "detection": float(det_loss.detach().cpu()),
-                "kd": float(kd_loss.detach().cpu()),
-                "total": float(total_loss.detach().cpu()),
-            }
-        )
-
-        # Append kd_loss to loss_items for logging
-        try:
-            import torch as _t
-
-            kd_item = kd_loss.detach().cpu().unsqueeze(0)
-            loss_items = _t.cat([loss_items.detach().cpu(), kd_item])
-        except Exception:
-            pass
-
-        return total_loss, loss_items
-
-    # Store original forward so we can reference it in the injected function
-    # and then restore it afterward
-    _original_forward = student_nn.forward
+    from incremental.ultralytics_kd import run_distillation_training
 
     try:
-        # Inject KD forward
-        _kd_injected_train_forward._original_forward = _original_forward
-        student_nn.forward = _kd_injected_train_forward.__get__(
-            student_nn, student_nn.__class__
-        )
+        import ultralytics
+    except ImportError as exc:
+        raise RuntimeError(
+            "ultralytics is required for training. Install detection/requirements.txt"
+        ) from exc
 
-        # --- Run training --------------------------------------------------
-        epochs = train_cfg.get("epochs", 50)
-        batch_size = train_cfg.get("batch_size", 8)
-        lr = train_cfg.get("learning_rate", 0.001)
-        weight_decay = train_cfg.get("weight_decay", 0.0005)
-        imgsz = train_cfg.get("imgsz", 640)
+    device_str = str(train_cfg.get("device", "cpu"))
+    epochs = int(train_cfg.get("epochs", 50))
+    batch_size = int(train_cfg.get("batch_size", 8))
+    lr = float(train_cfg.get("learning_rate", 0.001))
+    weight_decay = float(train_cfg.get("weight_decay", 0.0005))
+    imgsz = int(train_cfg.get("imgsz", 640))
+    distillation_backend = train_cfg.get(
+        "distillation_backend", "ultralytics_feature_distillation"
+    )
+    if distillation_backend != "ultralytics_feature_distillation":
+        raise RuntimeError(f"unsupported formal distillation backend: {distillation_backend}")
+    distillation_weight = float(
+        train_cfg.get("distillation_weight", train_cfg.get("kd_alpha", 0.5))
+    )
+    checkpoint_value = config.get("base_model", {}).get("checkpoint")
+    teacher_checkpoint = (
+        verified_checkpoint.path
+        if verified_checkpoint is not None
+        else Path(str(checkpoint_value)).resolve()
+    )
 
-        print(f"Starting training: {epochs} epochs, batch={batch_size}, lr={lr}")
-
-        # ultralytics model.train()
-        train_results = student.train(
-            data=str(data_yaml_path),
-            epochs=epochs,
-            batch=batch_size,
-            lr0=lr,
-            weight_decay=weight_decay,
-            imgsz=imgsz,
-            device=device_str,
-            workers=0,  # safe default for Windows
-            verbose=True,
-            exist_ok=True,
-            project=str(output_dir.parent),
-            name=output_dir.name,
-            # Disable heavy augmentations for proxy
-            mosaic=0.0,
-            mixup=0.0,
-            copy_paste=0.0,
-        )
-
-        total_iterations = epochs * max(1, data_summary["train_images"] // batch_size)
-
-    finally:
-        # Restore original forward
-        student_nn.forward = _original_forward
-
-    # --- Build convergence log from epoch summaries ------------------------
-    # Aggregate per-step losses into per-epoch averages
-    steps_per_epoch = max(1, data_summary["train_images"] // batch_size)
-    for i in range(0, len(epoch_losses), steps_per_epoch):
-        chunk = epoch_losses[i : i + steps_per_epoch]
-        if not chunk:
-            continue
-        avg = {
-            "epoch": len(convergence_log) + 1,
-            "detection": sum(d["detection"] for d in chunk) / len(chunk),
-            "kd": sum(d["kd"] for d in chunk) / len(chunk),
-            "total": sum(d["total"] for d in chunk) / len(chunk),
-        }
-        convergence_log.append(avg)
+    print(f"Device: {device_str}")
+    print(f"Starting training: {epochs} epochs, batch={batch_size}, lr={lr}")
+    evidence = run_distillation_training(
+        yolo_model=student,
+        student_model=student_nn,
+        teacher_checkpoint=teacher_checkpoint,
+        distillation_weight=distillation_weight,
+        train_kwargs={
+            "data": str(data_yaml_path),
+            "epochs": epochs,
+            "batch": batch_size,
+            "lr0": lr,
+            "weight_decay": weight_decay,
+            "imgsz": imgsz,
+            "device": device_str,
+            "workers": 0,
+            "verbose": True,
+            "exist_ok": True,
+            "project": str(output_dir.parent),
+            "name": output_dir.name,
+            "mosaic": 0.0,
+            "mixup": 0.0,
+            "copy_paste": 0.0,
+        },
+        ultralytics_version=ultralytics.__version__,
+    )
+    convergence_log = evidence.convergence_log()
+    total_iterations = evidence.kd_step_count
 
     # --- Save checkpoint ---------------------------------------------------
     checkpoint_path = output_dir / _candidate_artifact_name(config)
 
-    # Restore original model forward before saving
-    student_nn.forward = _original_forward
     student.save(str(checkpoint_path))
 
     training_time_ms = (time.perf_counter() - t_start) * 1000.0
 
-    return checkpoint_path, convergence_log, total_iterations, training_time_ms
+    return checkpoint_path, convergence_log, total_iterations, training_time_ms, evidence
 
 
 def _compute_yolo_kd_loss(
@@ -784,6 +687,12 @@ def main(argv: list[str] | None = None) -> None:
         help="Run synthetic smoke training with random data "
         "(ONLY for pipeline validation; results are NOT official)",
     )
+    parser.add_argument(
+        "--registry",
+        type=Path,
+        default=Path("configs/model_registry.yaml"),
+        help="Model registry used to verify formal base checkpoint identity",
+    )
     args = parser.parse_args(argv)
 
     # --- Load config --------------------------------------------------------
@@ -834,8 +743,6 @@ def main(argv: list[str] | None = None) -> None:
             "--synthetic-smoke cannot be used with an official_round configuration"
         )
 
-    output_dir.mkdir(parents=True, exist_ok=True)
-
     # --- Load base model ----------------------------------------------------
     checkpoint = base_cfg.get("checkpoint")
     if not checkpoint:
@@ -847,6 +754,14 @@ def main(argv: list[str] | None = None) -> None:
     checkpoint_path = Path(checkpoint)
     if not checkpoint_path.is_file():
         raise SystemExit(f"Base checkpoint not found: {checkpoint_path}")
+
+    verified_checkpoint = None
+    if official_preflight is not None:
+        verified_checkpoint = verify_registered_checkpoint(
+            model_version=str(base_cfg.get("model_version", "")),
+            checkpoint_path=checkpoint_path,
+            registry_path=args.registry,
+        )
 
     print(f"Base checkpoint: {checkpoint_path}")
     print(f"  SHA256: {_sha256_hex(checkpoint_path)}")
@@ -863,6 +778,8 @@ def main(argv: list[str] | None = None) -> None:
     except Exception as exc:
         raise SystemExit(f"Failed to load base checkpoint: {exc}")
 
+    output_dir.mkdir(parents=True, exist_ok=True)
+
     # --- Train --------------------------------------------------------------
     checkpoint_path_out: Path
     convergence_log: list[dict[str, Any]]
@@ -871,6 +788,7 @@ def main(argv: list[str] | None = None) -> None:
     backend: str
     official_eligible: bool
     promotable: bool
+    training_evidence: Any | None = None
 
     if args.synthetic_smoke:
         # ---- Explicit synthetic smoke path ----------------------------------
@@ -897,7 +815,13 @@ def main(argv: list[str] | None = None) -> None:
                 convergence_log,
                 total_iterations,
                 training_time_ms,
-            ) = _train_with_ultralytics(config, output_dir, base_model)
+                training_evidence,
+            ) = _train_with_ultralytics(
+                config,
+                output_dir,
+                base_model,
+                verified_checkpoint=verified_checkpoint,
+            )
         except Exception as exc:
             print(f"Real training failed: {exc}", file=sys.stderr)
             print(
@@ -918,6 +842,7 @@ def main(argv: list[str] | None = None) -> None:
         backend=backend,
         official_eligible=official_eligible,
         promotable=promotable,
+        training_evidence=training_evidence,
     )
 
     print()

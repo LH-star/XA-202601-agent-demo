@@ -1522,26 +1522,38 @@ def test_decision_readme_explains_v2_reward_evidence_boundary():
     assert "--execute" in decision
     assert "promotion_review_required" in decision
     assert "CUDA" in decision
-def test_gpu_machine_runbook_covers_the_decision_v2_execution_boundary():
-    """Keep the GPU handoff runnable without turning the root README into a runbook."""
-    guide = (ROOT / "docs" / "gpu_machine_runbook.md").read_text(encoding="utf-8")
+def test_gpu_operator_manual_stays_private_and_public_handoff_is_executable():
+    """Keep the operator runbook outside Git while preserving public interfaces."""
+    root_readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    incremental = (ROOT / "incremental" / "README.md").read_text(encoding="utf-8")
 
+    assert not (ROOT / "docs" / "gpu_machine_runbook.md").exists()
+    assert "docs/gpu_machine_runbook.md" not in root_readme
     for text in (
-        "tools.bootstrap_local_data",
-        "tools.check_training_environment",
-        "scene_understanding.train",
-        "tools.run_decision_v2_experiment",
-        "--dry-run",
-        "--execute",
-        "tools.evaluate_decision_v2",
-        "540",
-        "104",
-        "8 jobs",
-        "test_used: false",
-        "promotion_review_required",
-        "不得提交",
+        "candidate_round_1.pt",
+        "incremental_data.yaml",
+        "training_metadata.json",
+        "--require-cuda",
+        "accelerator.cuda_available",
+        "tools.gpu_handoff pack",
+        "tools.gpu_handoff verify",
+        "不得提交到 Git",
     ):
-        assert text in guide
+        assert text in incremental
+
+
+def test_root_status_and_contract_order_match_official_round_one_runtime():
+    """Prevent the onboarding summary from drifting behind merged delivery state."""
+    root_readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    contracts = (ROOT / "docs" / "module_contracts.md").read_text(encoding="utf-8")
+
+    assert "R2 Round 1 数据准备与正式预检已完成" in root_readme
+    assert "正式增量数据与基础检测器未到位" not in root_readme
+    assert "proxy 实现，正式数据阻塞" not in root_readme
+    assert (
+        "Pipeline 依次调用 SceneAnalyzer、QualityEstimator、DecisionEngine、"
+        "Preprocessor、DetectorRouter、Detector 和 IncrementalSelector"
+    ) in contracts
 
 
 def test_docs_record_strategy_ablation_result_and_official_incremental_class_source():

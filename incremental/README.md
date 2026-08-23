@@ -145,30 +145,67 @@ print(buffer.snapshot())        # 可复现摘要
 ### 训练（官方 Round 1）
 
 ```powershell
+# 0. 正式 GPU 路径必须通过 CUDA 门禁；输出中的 accelerator.cuda_available 必须为 true。
+& .\.venv\Scripts\python.exe -m tools.check_training_environment --require-cuda
+
 # 1. 只读审计并建立本机 Round 1 数据视图；替换 source 为本机官方包位置。
 & .\.venv\Scripts\python.exe -m tools.prepare_incremental_round `
   --source "D:\path\to\datasets_r2_inc_train" `
   --output artifacts\incremental_round_1
 
-# 2. 训练前正式预检：IR 100 样本只匹配 det_ir；不加载权重、不创建输出目录。
-& .\.venv\Scripts\python.exe -m incremental.train_incremental `
-  --config incremental\configs\official_round_1_ir.yaml --dry-run
-
-# 3. GPU 正式训练：替换为已登记的四类 IR 基础检测器权重。
+# 2. 训练前正式预检：IR 100 样本只匹配已登记 det_ir 权重。
 & .\.venv\Scripts\python.exe -m incremental.train_incremental `
   --config incremental\configs\official_round_1_ir.yaml `
-  --base-checkpoint artifacts\models\detection\det_ir_v1\model.pt
+  --base-checkpoint artifacts\models\detection\det_ir_v1\model.pt `
+  --registry configs\model_registry.yaml `
+  --dry-run
+
+# 3. GPU 正式训练：基础权重 SHA256 必须与 registry 完全一致。
+& .\.venv\Scripts\python.exe -m incremental.train_incremental `
+  --config incremental\configs\official_round_1_ir.yaml `
+  --base-checkpoint artifacts\models\detection\det_ir_v1\model.pt `
+  --registry configs\model_registry.yaml `
+  --output-dir artifacts\models\incremental\round_1\ir
 
 # SAR 使用同样流程，但必须传 SAR 配置和 det_sar 基础权重。
 & .\.venv\Scripts\python.exe -m incremental.train_incremental `
-  --config incremental\configs\official_round_1_sar.yaml --dry-run
+  --config incremental\configs\official_round_1_sar.yaml `
+  --base-checkpoint artifacts\models\detection\det_sar_v1\model.pt `
+  --registry configs\model_registry.yaml `
+  --output-dir artifacts\models\incremental\round_1\sar
 ```
 
 ### 训练输出
 
-- `candidate_proxy_v1.pt` — 代理候选权重（⚠️ 不得作为比赛正式模型）
-- `training_metadata.json` — SHA256、seed、收敛日志、训练耗时、版本信息
-- `proxy_data.yaml` — 生成的 YOLO 格式代理增量数据配置
+- `candidate_round_1.pt` — 当前模态的六类正式数据候选权重，尚未经过官方增量测试集晋级。
+- `incremental_data.yaml` — 从当前 Round 1 manifest 生成的 YOLO 训练数据配置。
+- `training_metadata.json` — 基础/候选 SHA256、seed、KD step、teacher/student device、收敛日志、训练耗时和版本信息。
+
+正式元数据必须包含正数 `kd_step_count`、`distillation_backend=ultralytics_feature_distillation`，且 teacher/student 位于同一 CUDA device；证据不完整时训练入口不会生成可交接候选。
+
+### GPU 结果交接
+
+GPU 电脑把 IR/SAR 输出放在同一个 `round_1` 根目录后，用公共工具生成带 SHA256 清单的私有 ZIP：
+
+```powershell
+& .\.venv\Scripts\python.exe -m tools.gpu_handoff pack `
+  --profile incremental_round_1 `
+  --source artifacts\models\incremental\round_1 `
+  --commands-file artifacts\runs\gpu_commands.txt `
+  --registry configs\model_registry.yaml `
+  --output D:\transfer\incremental_round_1_handoff.zip
+```
+
+负责人电脑只通过验证器导入，不手工解压：
+
+```powershell
+& .\.venv\Scripts\python.exe -m tools.gpu_handoff verify `
+  --archive D:\transfer\incremental_round_1_handoff.zip `
+  --registry configs\model_registry.yaml `
+  --output-root artifacts\imported_gpu_runs
+```
+
+原始数据、基础/候选权重、训练目录、命令记录和交接 ZIP 均不得提交到 Git；通过网盘、移动硬盘或其他受限渠道传递。
 
 ### 评估
 
