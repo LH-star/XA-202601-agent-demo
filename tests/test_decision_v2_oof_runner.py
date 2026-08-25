@@ -6,6 +6,7 @@ import csv
 from hashlib import sha256
 import json
 from pathlib import Path
+import shutil
 
 from PIL import Image
 import pytest
@@ -326,6 +327,58 @@ def test_execute_runs_evidence_and_candidate_training_without_opening_test(
 
     assert plan.test_used is False
     assert (output_root / "detector_predictions.jsonl").is_file()
+    assert (output_root / "decision_v2_evidence.jsonl").is_file()
+    assert (output_root / "decision_v2_candidate" / "model.pth").is_file()
+    report = json.loads((output_root / "run_report.json").read_text(encoding="utf-8"))
+    assert report["status"] == "candidate_not_promoted"
+    assert report["test_used"] is False
+
+
+def test_resume_reuses_complete_predictions_without_running_yolo(tmp_path: Path) -> None:
+    from tools.run_decision_v2_experiment import run_decision_v2_experiment
+
+    dataset_root, manifest = _write_execution_fixture(tmp_path)
+    output_root = tmp_path / "recoverable-run"
+    _FakeYolo.created = []
+    run_decision_v2_experiment(
+        dataset_root,
+        manifest_path=manifest,
+        output_root=output_root,
+        device="0",
+        epochs=1,
+        execute=True,
+        cuda_available=lambda: True,
+        yolo_factory=_FakeYolo,
+        feature_provider=lambda record: torch.zeros(11),
+    )
+    prediction_path = output_root / "detector_predictions.jsonl"
+    prediction_sha256 = sha256(prediction_path.read_bytes()).hexdigest()
+    detector_count = len(_FakeYolo.created)
+    for file_path in (
+        output_root / "decision_v2_evidence.jsonl",
+        output_root / "decision_v2_evidence.report.json",
+        output_root / "decision_v2_candidate.yaml",
+        output_root / "run_report.json",
+    ):
+        file_path.unlink()
+    shutil.rmtree(output_root / "decision_v2_candidate")
+
+    def reject_yolo_creation(source: str):
+        raise AssertionError(f"resume must not construct YOLO from {source}")
+
+    plan = run_decision_v2_experiment(
+        dataset_root,
+        manifest_path=manifest,
+        output_root=output_root,
+        resume_from_predictions=True,
+        cuda_available=lambda: False,
+        yolo_factory=reject_yolo_creation,
+        feature_provider=lambda record: torch.zeros(11),
+    )
+
+    assert plan.test_used is False
+    assert len(_FakeYolo.created) == detector_count
+    assert sha256(prediction_path.read_bytes()).hexdigest() == prediction_sha256
     assert (output_root / "decision_v2_evidence.jsonl").is_file()
     assert (output_root / "decision_v2_candidate" / "model.pth").is_file()
     report = json.loads((output_root / "run_report.json").read_text(encoding="utf-8"))

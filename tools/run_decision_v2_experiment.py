@@ -630,6 +630,24 @@ def execute_decision_v2_workflow(
         epochs=epochs,
         yolo_factory=yolo_factory,
     )
+    return execute_decision_v2_from_predictions(
+        plan,
+        dataset_root,
+        prediction_path,
+        feature_provider=feature_provider,
+    )
+
+
+def execute_decision_v2_from_predictions(
+    plan: DecisionV2OofPlan,
+    dataset_root: str | Path,
+    prediction_path: str | Path,
+    *,
+    feature_provider: FeatureProvider | None = None,
+) -> Path:
+    """Build evidence and train the candidate from validated detector predictions."""
+
+    prediction_path = Path(prediction_path)
     evidence_path = plan.output_root / "decision_v2_evidence.jsonl"
     try:
         build_reward_evidence(prediction_path, plan.manifest_path, dataset_root, evidence_path)
@@ -672,11 +690,17 @@ def run_decision_v2_experiment(
     if resume_from_predictions and execute:
         raise DecisionV2OofError("resume cannot be combined with execute")
     if resume_from_predictions:
-        plan, _ = _load_resume_inputs(
+        plan, prediction_path = _load_resume_inputs(
             root,
             manifest_path,
             fold_count=fold_count,
             seed=seed,
+        )
+        execute_decision_v2_from_predictions(
+            plan,
+            dataset_root,
+            prediction_path,
+            feature_provider=feature_provider,
         )
         return plan
     if execute and not cuda_available():
