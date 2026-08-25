@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import argparse
 import csv
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from hashlib import sha256
 import json
 from pathlib import Path
 import shutil
+from tempfile import TemporaryDirectory
 from typing import Any, Callable, Sequence
 
 import yaml
@@ -251,6 +252,54 @@ def _prepare_output_root(root: Path, *, overwrite_artifacts: bool) -> None:
             )
         shutil.rmtree(root)
     root.mkdir(parents=True, exist_ok=True)
+
+
+def _load_stored_plan(path: Path) -> dict[str, object]:
+    def reject_constant(value: str) -> None:
+        raise ValueError(f"non-standard JSON constant: {value}")
+
+    try:
+        payload = json.loads(
+            path.read_text(encoding="utf-8"),
+            parse_constant=reject_constant,
+        )
+    except FileNotFoundError as exc:
+        raise DecisionV2OofError(f"missing stored OOF plan: {path}") from exc
+    except (OSError, UnicodeError, json.JSONDecodeError, ValueError) as exc:
+        raise DecisionV2OofError(f"cannot read stored OOF plan: {path}") from exc
+    if not isinstance(payload, dict):
+        raise DecisionV2OofError(f"stored OOF plan must be a JSON object: {path}")
+    return payload
+
+
+def _load_resume_inputs(
+    root: Path,
+    manifest_path: str | Path,
+    *,
+    fold_count: int,
+    seed: int,
+) -> tuple[DecisionV2OofPlan, Path]:
+    if not root.is_dir():
+        raise DecisionV2OofError(f"missing experiment output directory: {root}")
+    stored_plan = _load_stored_plan(root / "plan.json")
+    with TemporaryDirectory(prefix="decision-v2-resume-") as temporary_directory:
+        expected_plan = build_oof_experiment_plan(
+            manifest_path,
+            output_root=Path(temporary_directory) / "expected",
+            fold_count=fold_count,
+            seed=seed,
+        )
+    expected_plan = replace(expected_plan, output_root=root)
+    expected_payload = json.loads(
+        json.dumps(expected_plan.to_dict(), ensure_ascii=False, allow_nan=False)
+    )
+    if stored_plan != expected_payload:
+        raise DecisionV2OofError("stored OOF plan does not match current manifest or parameters")
+
+    prediction_path = root / "detector_predictions.jsonl"
+    if not prediction_path.is_file():
+        raise DecisionV2OofError(f"missing detector predictions: {prediction_path}")
+    return expected_plan, prediction_path
 
 
 def _read_class_names() -> list[str]:
@@ -610,6 +659,7 @@ def run_decision_v2_experiment(
     device: str = "0",
     epochs: int = 10,
     execute: bool = False,
+    resume_from_predictions: bool = False,
     overwrite_artifacts: bool = False,
     cuda_available: Callable[[], bool] = _default_cuda_available,
     yolo_factory: Callable[[str], Any] | None = None,
@@ -617,6 +667,18 @@ def run_decision_v2_experiment(
 ) -> DecisionV2OofPlan:
     """Write the plan now; execution is deliberately gated on CUDA availability."""
     root = Path(output_root).resolve()
+    if resume_from_predictions and overwrite_artifacts:
+        raise DecisionV2OofError("resume cannot be combined with overwrite_artifacts")
+    if resume_from_predictions and execute:
+        raise DecisionV2OofError("resume cannot be combined with execute")
+    if resume_from_predictions:
+        plan, _ = _load_resume_inputs(
+            root,
+            manifest_path,
+            fold_count=fold_count,
+            seed=seed,
+        )
+        return plan
     if execute and not cuda_available():
         raise DecisionV2OofError("CUDA is required for Decision v2 OOF execution; dry-run remains available")
     _prepare_output_root(root, overwrite_artifacts=overwrite_artifacts)

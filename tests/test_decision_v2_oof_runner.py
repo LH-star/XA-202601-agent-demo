@@ -105,6 +105,76 @@ def test_dry_run_writes_plan_but_cpu_execute_refuses_before_creating_run(tmp_pat
     assert not execute_root.exists()
 
 
+def test_resume_rejects_missing_predictions_without_requiring_cuda(tmp_path: Path) -> None:
+    from tools.run_decision_v2_experiment import DecisionV2OofError, run_decision_v2_experiment
+
+    manifest = _write_manifest(tmp_path / "base_split_manifest.csv")
+    output_root = tmp_path / "run"
+    run_decision_v2_experiment(
+        tmp_path / "dataset",
+        manifest_path=manifest,
+        output_root=output_root,
+    )
+
+    with pytest.raises(DecisionV2OofError, match="missing detector predictions"):
+        run_decision_v2_experiment(
+            tmp_path / "dataset",
+            manifest_path=manifest,
+            output_root=output_root,
+            resume_from_predictions=True,
+            cuda_available=lambda: False,
+        )
+
+
+def test_resume_rejects_stored_plan_that_differs_from_current_inputs(tmp_path: Path) -> None:
+    from tools.run_decision_v2_experiment import DecisionV2OofError, run_decision_v2_experiment
+
+    manifest = _write_manifest(tmp_path / "base_split_manifest.csv")
+    output_root = tmp_path / "run"
+    run_decision_v2_experiment(
+        tmp_path / "dataset",
+        manifest_path=manifest,
+        output_root=output_root,
+    )
+    plan_path = output_root / "plan.json"
+    stored_plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    stored_plan["seed"] = 7
+    plan_path.write_text(json.dumps(stored_plan, allow_nan=False), encoding="utf-8")
+
+    with pytest.raises(DecisionV2OofError, match="stored OOF plan does not match"):
+        run_decision_v2_experiment(
+            tmp_path / "dataset",
+            manifest_path=manifest,
+            output_root=output_root,
+            resume_from_predictions=True,
+        )
+
+
+def test_resume_rejects_overwrite_without_touching_existing_run(tmp_path: Path) -> None:
+    from tools.run_decision_v2_experiment import DecisionV2OofError, run_decision_v2_experiment
+
+    manifest = _write_manifest(tmp_path / "base_split_manifest.csv")
+    output_root = tmp_path / "run"
+    run_decision_v2_experiment(
+        tmp_path / "dataset",
+        manifest_path=manifest,
+        output_root=output_root,
+    )
+    sentinel = output_root / "keep.txt"
+    sentinel.write_text("keep", encoding="utf-8")
+
+    with pytest.raises(DecisionV2OofError, match="resume cannot be combined with overwrite"):
+        run_decision_v2_experiment(
+            tmp_path / "dataset",
+            manifest_path=manifest,
+            output_root=output_root,
+            resume_from_predictions=True,
+            overwrite_artifacts=True,
+        )
+
+    assert sentinel.read_text(encoding="utf-8") == "keep"
+
+
 class _FakeArray:
     def __init__(self, value) -> None:
         self.value = value
