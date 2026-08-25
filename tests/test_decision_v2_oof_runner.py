@@ -384,3 +384,48 @@ def test_resume_reuses_complete_predictions_without_running_yolo(tmp_path: Path)
     report = json.loads((output_root / "run_report.json").read_text(encoding="utf-8"))
     assert report["status"] == "candidate_not_promoted"
     assert report["test_used"] is False
+
+
+def test_cli_resume_reports_completed_run_without_cuda(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import tools.run_decision_v2_experiment as runner
+
+    output_root = tmp_path / "run"
+    output_root.mkdir()
+    (output_root / "run_report.json").write_text(
+        json.dumps({"status": "candidate_not_promoted"}, allow_nan=False),
+        encoding="utf-8",
+    )
+    received: dict[str, object] = {}
+
+    class FakePlan:
+        def __init__(self, root: Path) -> None:
+            self.output_root = root
+
+        def summary(self) -> dict[str, object]:
+            return {"status": "dry_run_ready", "output_root": str(self.output_root)}
+
+    def fake_run(dataset_root, **kwargs):
+        received["dataset_root"] = dataset_root
+        received.update(kwargs)
+        return FakePlan(output_root)
+
+    monkeypatch.setattr(runner, "run_decision_v2_experiment", fake_run)
+
+    assert runner.main(
+        [
+            "--dataset",
+            str(tmp_path / "dataset"),
+            "--output",
+            str(output_root),
+            "--resume-from-predictions",
+        ]
+    ) == 0
+
+    assert received["resume_from_predictions"] is True
+    assert received["execute"] is False
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["run_report"] == str(output_root / "run_report.json")

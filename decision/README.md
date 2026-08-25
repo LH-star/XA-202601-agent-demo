@@ -113,6 +113,13 @@ strategy = engine.plan(scene_result, quality_result)
   --epochs 10 `
   --execute
 
+# 仅当八个 OOF 检测任务已完成、后续收益证据或候选训练失败时使用：
+# 校验并复用固定目录中的 plan.json 与 detector_predictions.jsonl，不调用 YOLO，也不要求 CUDA
+& ".\.venv\Scripts\python.exe" -m tools.run_decision_v2_experiment `
+  --dataset artifacts\yolo_dataset `
+  --output artifacts\runs\decision_v2_oof `
+  --resume-from-predictions
+
 # 只在固定 val 比较 rule 与 candidate 的本地 mAP50；更高也只写 promotion_review_required，
 # 不自动改 registry 或线上 Pipeline
 & ".\.venv\Scripts\python.exe" -m tools.evaluate_decision_v2 `
@@ -126,6 +133,8 @@ strategy = engine.plan(scene_result, quality_result)
   --output artifacts\runs\strategy_ablation_v1\strategy_ablation.csv `
   --metrics docs\metrics\strategy_ablation_v1.json
 ```
+
+恢复模式会重新生成预期 OOF 计划并与已有 `plan.json` 逐项比较，再检查 `detector_predictions.jsonl` 的 train/val 覆盖、图像与标签哈希、候选来源和 test 隔离。校验通过后，它只继续生成收益证据、Decision v2 候选和 `run_report.json`；不会重新训练八个检测任务，也不会修改预测文件。保留原运行目录，恢复时不要使用 `--overwrite-artifacts`。如果候选目录已有不完整制品，应先保留现场并检查失败原因，不要覆盖整次 OOF 运行。
 
 上述 CPU 对齐与 micro-benchmark 不代表 310B、OM、ACL 或整链路 FPS。那些结果只能由 `deployment/` 在真实设备环境中补充。
 

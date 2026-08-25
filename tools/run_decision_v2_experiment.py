@@ -740,6 +740,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="Write only the immutable OOF plan (default).")
     mode.add_argument("--execute", action="store_true", help="Run GPU detector OOF training and Decision v2 training.")
+    mode.add_argument(
+        "--resume-from-predictions",
+        action="store_true",
+        help="Reuse validated detector_predictions.jsonl and continue after OOF prediction.",
+    )
     parser.add_argument("--overwrite-artifacts", action="store_true")
     args = parser.parse_args(argv)
     try:
@@ -752,6 +757,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             device=args.device,
             epochs=args.epochs,
             execute=args.execute,
+            resume_from_predictions=args.resume_from_predictions,
             overwrite_artifacts=args.overwrite_artifacts,
         )
     except DecisionV2OofError as exc:
@@ -759,7 +765,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     result: dict[str, object] = {"ok": True, "plan": plan.summary()}
     report_path = plan.output_root / "run_report.json"
-    if args.execute and report_path.is_file():
+    if (args.execute or args.resume_from_predictions) and report_path.is_file():
         result["run_report"] = str(report_path)
     print(json.dumps(result, ensure_ascii=False, allow_nan=False))
     return 0
