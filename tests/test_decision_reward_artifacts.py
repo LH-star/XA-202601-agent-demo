@@ -20,6 +20,7 @@ from decision.reward_artifacts import (
 )
 from decision.build_reward_evidence import (
     RewardEvidenceBuildError,
+    _read_targets,
     build_reward_evidence,
     main as build_reward_evidence_main,
 )
@@ -94,6 +95,58 @@ def _write_predictions(path, rows: list[dict[str, object]]) -> None:
         "".join(json.dumps(row, allow_nan=False) + "\n" for row in rows),
         encoding="utf-8",
     )
+
+
+def test_read_targets_clamps_yolo_rounding_tolerance_to_image_bounds(tmp_path) -> None:
+    dataset_root = tmp_path / "dataset"
+    image_path = dataset_root / "images" / "train" / "edge.png"
+    label_path = dataset_root / "labels" / "train" / "edge.txt"
+    image_path.parent.mkdir(parents=True)
+    label_path.parent.mkdir(parents=True)
+    Image.new("L", (640, 512), 64).save(image_path)
+    label_path.write_text(
+        "2 0.382031 0.985352 0.039062 0.029297\n",
+        encoding="utf-8",
+    )
+
+    targets = _read_targets(
+        dataset_root,
+        {
+            "filename": image_path.name,
+            "split": "train",
+            "image_sha256": _file_sha256(image_path),
+            "label_sha256": _file_sha256(label_path),
+        },
+    )
+
+    assert len(targets) == 1
+    assert targets[0].label == 2
+    assert targets[0].box[:3] == pytest.approx((232.0, 497.000192, 256.99968))
+    assert targets[0].box[3] == 512.0
+
+
+def test_read_targets_rejects_tolerance_box_without_image_intersection(tmp_path) -> None:
+    dataset_root = tmp_path / "dataset"
+    image_path = dataset_root / "images" / "train" / "outside.png"
+    label_path = dataset_root / "labels" / "train" / "outside.txt"
+    image_path.parent.mkdir(parents=True)
+    label_path.parent.mkdir(parents=True)
+    Image.new("L", (640, 512), 64).save(image_path)
+    label_path.write_text(
+        "0 -0.0000007 0.5 0.0000004 0.2\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(RewardEvidenceBuildError, match="no positive-area image intersection"):
+        _read_targets(
+            dataset_root,
+            {
+                "filename": image_path.name,
+                "split": "train",
+                "image_sha256": _file_sha256(image_path),
+                "label_sha256": _file_sha256(label_path),
+            },
+        )
 
 
 def _prediction_row(*, frame_id: str, split: str, source: str, fold_id: str | None, matching: bool = True) -> dict[str, object]:

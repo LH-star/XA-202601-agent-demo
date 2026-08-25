@@ -290,21 +290,22 @@ def _read_targets(dataset_root: Path, record: Mapping[str, str]) -> tuple[Detect
 
     targets: list[DetectionBox] = []
     for yolo_box in yolo_boxes:
-        if not (
-            0.0 <= yolo_box.x_center <= 1.0
-            and 0.0 <= yolo_box.y_center <= 1.0
-            and 0.0 < yolo_box.width <= 1.0
-            and 0.0 < yolo_box.height <= 1.0
-            and 0.0 <= yolo_box.x_center - yolo_box.width / 2.0
-            and yolo_box.x_center + yolo_box.width / 2.0 <= 1.0
-            and 0.0 <= yolo_box.y_center - yolo_box.height / 2.0
-            and yolo_box.y_center + yolo_box.height / 2.0 <= 1.0
-        ):
-            raise RewardEvidenceBuildError(f"invalid normalized YOLO box: {label_path}")
-        x1 = (yolo_box.x_center - yolo_box.width / 2.0) * width
-        y1 = (yolo_box.y_center - yolo_box.height / 2.0) * height
-        x2 = (yolo_box.x_center + yolo_box.width / 2.0) * width
-        y2 = (yolo_box.y_center + yolo_box.height / 2.0) * height
+        x1 = min(
+            float(width), max(0.0, (yolo_box.x_center - yolo_box.width / 2.0) * width)
+        )
+        y1 = min(
+            float(height), max(0.0, (yolo_box.y_center - yolo_box.height / 2.0) * height)
+        )
+        x2 = min(
+            float(width), max(0.0, (yolo_box.x_center + yolo_box.width / 2.0) * width)
+        )
+        y2 = min(
+            float(height), max(0.0, (yolo_box.y_center + yolo_box.height / 2.0) * height)
+        )
+        if x2 <= x1 or y2 <= y1:
+            raise RewardEvidenceBuildError(
+                f"canonical YOLO box has no positive-area image intersection: {label_path}"
+            )
         targets.append(DetectionBox(yolo_box.class_id, 1.0, (x1, y1, x2, y2)))
     return tuple(targets)
 
