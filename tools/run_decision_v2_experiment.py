@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import argparse
 import csv
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from hashlib import sha256
 import json
 from pathlib import Path
 import shutil
+from tempfile import TemporaryDirectory
 from typing import Any, Callable, Sequence
 
 import yaml
@@ -251,6 +252,171 @@ def _prepare_output_root(root: Path, *, overwrite_artifacts: bool) -> None:
             )
         shutil.rmtree(root)
     root.mkdir(parents=True, exist_ok=True)
+
+
+def _load_stored_plan(path: Path) -> dict[str, object]:
+    if path.is_symlink():
+        raise DecisionV2OofError(f"stored OOF plan must not be a symbolic link: {path}")
+
+    def reject_constant(value: str) -> None:
+        raise ValueError(f"non-standard JSON constant: {value}")
+
+    def reject_duplicate_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+        payload: dict[str, object] = {}
+        for key, value in pairs:
+            if key in payload:
+                raise ValueError(f"duplicate JSON key: {key}")
+            payload[key] = value
+        return payload
+
+    try:
+        payload = json.loads(
+            path.read_text(encoding="utf-8"),
+            parse_constant=reject_constant,
+            object_pairs_hook=reject_duplicate_keys,
+        )
+    except FileNotFoundError as exc:
+        raise DecisionV2OofError(f"missing stored OOF plan: {path}") from exc
+    except (OSError, UnicodeError, json.JSONDecodeError, ValueError) as exc:
+        raise DecisionV2OofError(f"cannot read stored OOF plan: {path}") from exc
+    if not isinstance(payload, dict):
+        raise DecisionV2OofError(f"stored OOF plan must be a JSON object: {path}")
+    return payload
+
+
+def _strict_json_equal(left: object, right: object) -> bool:
+    """Compare decoded JSON without Python's bool/int equality coercion."""
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, dict):
+        return left.keys() == right.keys() and all(
+            _strict_json_equal(left[key], right[key]) for key in left
+        )
+    if isinstance(left, list):
+        return len(left) == len(right) and all(
+            _strict_json_equal(left_item, right_item)
+            for left_item, right_item in zip(left, right)
+        )
+    return left == right
+
+
+def _load_resume_inputs(
+    root: Path,
+    manifest_path: str | Path,
+    *,
+    fold_count: int,
+    seed: int,
+) -> tuple[DecisionV2OofPlan, Path]:
+    if not root.is_dir():
+        raise DecisionV2OofError(f"missing experiment output directory: {root}")
+    stored_plan = _load_stored_plan(root / "plan.json")
+    with TemporaryDirectory(prefix="decision-v2-resume-") as temporary_directory:
+        expected_plan = build_oof_experiment_plan(
+            manifest_path,
+            output_root=Path(temporary_directory) / "expected",
+            fold_count=fold_count,
+            seed=seed,
+        )
+    expected_plan = replace(expected_plan, output_root=root)
+    expected_payload = json.loads(
+        json.dumps(expected_plan.to_dict(), ensure_ascii=False, allow_nan=False)
+    )
+    if not _strict_json_equal(stored_plan, expected_payload):
+        raise DecisionV2OofError("stored OOF plan does not match current manifest or parameters")
+
+    prediction_path = root / "detector_predictions.jsonl"
+    if prediction_path.is_symlink():
+        raise DecisionV2OofError(
+            f"detector predictions must not be a symbolic link: {prediction_path}"
+        )
+    if not prediction_path.is_file():
+        raise DecisionV2OofError(f"missing detector predictions: {prediction_path}")
+    return expected_plan, prediction_path
+
+
+def _validate_prediction_assignments(
+    plan: DecisionV2OofPlan,
+    prediction_path: Path,
+) -> None:
+    """Bind every prediction row to the exact split/source/fold in the frozen plan."""
+    split_by_filename = {
+        **{filename: "train" for filename in plan.train_filenames},
+        **{filename: "val" for filename in plan.val_filenames},
+    }
+    expected_by_frame: dict[str, tuple[str, str, str | None]] = {}
+    jobs_by_frame: dict[str, dict[str, DetectorOofJob]] = {}
+    provenance_by_job: dict[str, dict[str, str]] = {}
+    for job in plan.jobs:
+        training_manifest = (
+            plan.output_root / "detector_jobs" / job.job_id / "training_manifest.csv"
+        )
+        model_weight = (
+            plan.output_root / "detector_models" / job.job_id / "weights" / "last.pt"
+        )
+        for artifact in (training_manifest, model_weight):
+            if artifact.is_symlink() or not artifact.is_file():
+                raise DecisionV2OofError(f"missing regular OOF job artifact: {artifact}")
+            if not artifact.resolve().is_relative_to(plan.output_root.resolve()):
+                raise DecisionV2OofError(f"OOF job artifact escapes the run root: {artifact}")
+        provenance_by_job[job.job_id] = {
+            "model_id": job.job_id,
+            "model_sha256": _sha256(model_weight),
+            "model_version": _MODEL_VERSION,
+            "training_manifest_sha256": _sha256(training_manifest),
+        }
+        for filename in job.prediction_filenames:
+            frame_id = Path(filename).stem
+            expected = (split_by_filename[filename], job.phase, job.fold_id)
+            existing = expected_by_frame.setdefault(frame_id, expected)
+            if existing != expected:
+                raise DecisionV2OofError(f"OOF plan has inconsistent prediction assignment: {frame_id}")
+            frame_jobs = jobs_by_frame.setdefault(frame_id, {})
+            if job.candidate_id in frame_jobs:
+                raise DecisionV2OofError(f"OOF plan has duplicate candidate assignment: {frame_id}")
+            frame_jobs[job.candidate_id] = job
+
+    seen: set[str] = set()
+    try:
+        with prediction_path.open(encoding="utf-8") as stream:
+            for line_number, raw_line in enumerate(stream, start=1):
+                row = json.loads(raw_line)
+                if not isinstance(row, dict):
+                    raise DecisionV2OofError(
+                        f"prediction JSONL line {line_number} must be an object"
+                    )
+                frame_id = row.get("frame_id")
+                if not isinstance(frame_id, str) or frame_id in seen:
+                    raise DecisionV2OofError(
+                        f"prediction JSONL line {line_number} has invalid or duplicate frame_id"
+                    )
+                seen.add(frame_id)
+                expected = expected_by_frame.get(frame_id)
+                actual = (row.get("split"), row.get("source"), row.get("fold_id"))
+                if expected is None or not _strict_json_equal(actual, expected):
+                    raise DecisionV2OofError(
+                        f"prediction assignment does not match OOF plan: {frame_id}"
+                    )
+                actual_provenance = row.get("candidate_provenance")
+                expected_jobs = jobs_by_frame[frame_id]
+                if not isinstance(actual_provenance, dict) or set(actual_provenance) != set(
+                    expected_jobs
+                ):
+                    raise DecisionV2OofError(
+                        f"prediction provenance does not match OOF job: {frame_id}"
+                    )
+                for candidate_id, job in expected_jobs.items():
+                    if not _strict_json_equal(
+                        actual_provenance[candidate_id], provenance_by_job[job.job_id]
+                    ):
+                        raise DecisionV2OofError(
+                            f"prediction provenance does not match OOF job: "
+                            f"{frame_id}/{candidate_id}"
+                        )
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise DecisionV2OofError(f"cannot validate detector predictions: {prediction_path}") from exc
+
+    if seen != set(expected_by_frame):
+        raise DecisionV2OofError("prediction assignment does not cover the OOF plan exactly")
 
 
 def _read_class_names() -> list[str]:
@@ -532,6 +698,30 @@ def _write_candidate_config(plan: DecisionV2OofPlan) -> Path:
     return config_path
 
 
+def _validate_downstream_output_paths(plan: DecisionV2OofPlan, prediction_path: Path) -> None:
+    """Reject linked outputs before a recovery write can mutate another artifact."""
+    output_files = (
+        plan.output_root / "decision_v2_evidence.jsonl",
+        plan.output_root / "decision_v2_evidence.report.json",
+        plan.output_root / "decision_v2_candidate.yaml",
+        plan.output_root / "run_report.json",
+    )
+    for output_path in output_files:
+        if output_path.is_symlink():
+            raise DecisionV2OofError(f"linked output is not allowed: {output_path}")
+        if not output_path.exists() or not output_path.is_file():
+            continue
+        try:
+            if output_path.samefile(prediction_path) or output_path.stat().st_nlink > 1:
+                raise DecisionV2OofError(f"linked output is not allowed: {output_path}")
+        except OSError as exc:
+            raise DecisionV2OofError(f"cannot validate output file identity: {output_path}") from exc
+
+    candidate_root = plan.output_root / "decision_v2_candidate"
+    if candidate_root.is_symlink():
+        raise DecisionV2OofError(f"linked output is not allowed: {candidate_root}")
+
+
 def _write_run_report(
     plan: DecisionV2OofPlan,
     *,
@@ -581,6 +771,26 @@ def execute_decision_v2_workflow(
         epochs=epochs,
         yolo_factory=yolo_factory,
     )
+    return execute_decision_v2_from_predictions(
+        plan,
+        dataset_root,
+        prediction_path,
+        feature_provider=feature_provider,
+    )
+
+
+def execute_decision_v2_from_predictions(
+    plan: DecisionV2OofPlan,
+    dataset_root: str | Path,
+    prediction_path: str | Path,
+    *,
+    feature_provider: FeatureProvider | None = None,
+) -> Path:
+    """Build evidence and train the candidate from validated detector predictions."""
+
+    prediction_path = Path(prediction_path)
+    _validate_prediction_assignments(plan, prediction_path)
+    _validate_downstream_output_paths(plan, prediction_path)
     evidence_path = plan.output_root / "decision_v2_evidence.jsonl"
     try:
         build_reward_evidence(prediction_path, plan.manifest_path, dataset_root, evidence_path)
@@ -610,13 +820,32 @@ def run_decision_v2_experiment(
     device: str = "0",
     epochs: int = 10,
     execute: bool = False,
+    resume_from_predictions: bool = False,
     overwrite_artifacts: bool = False,
     cuda_available: Callable[[], bool] = _default_cuda_available,
     yolo_factory: Callable[[str], Any] | None = None,
     feature_provider: FeatureProvider | None = None,
 ) -> DecisionV2OofPlan:
-    """Write the plan now; execution is deliberately gated on CUDA availability."""
+    """Plan, execute, or resume the leakage-safe Decision v2 OOF workflow."""
     root = Path(output_root).resolve()
+    if resume_from_predictions and overwrite_artifacts:
+        raise DecisionV2OofError("resume cannot be combined with overwrite_artifacts")
+    if resume_from_predictions and execute:
+        raise DecisionV2OofError("resume cannot be combined with execute")
+    if resume_from_predictions:
+        plan, prediction_path = _load_resume_inputs(
+            root,
+            manifest_path,
+            fold_count=fold_count,
+            seed=seed,
+        )
+        execute_decision_v2_from_predictions(
+            plan,
+            dataset_root,
+            prediction_path,
+            feature_provider=feature_provider,
+        )
+        return plan
     if execute and not cuda_available():
         raise DecisionV2OofError("CUDA is required for Decision v2 OOF execution; dry-run remains available")
     _prepare_output_root(root, overwrite_artifacts=overwrite_artifacts)
@@ -654,6 +883,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="Write only the immutable OOF plan (default).")
     mode.add_argument("--execute", action="store_true", help="Run GPU detector OOF training and Decision v2 training.")
+    mode.add_argument(
+        "--resume-from-predictions",
+        action="store_true",
+        help="Reuse validated detector_predictions.jsonl and continue after OOF prediction.",
+    )
     parser.add_argument("--overwrite-artifacts", action="store_true")
     args = parser.parse_args(argv)
     try:
@@ -666,6 +900,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             device=args.device,
             epochs=args.epochs,
             execute=args.execute,
+            resume_from_predictions=args.resume_from_predictions,
             overwrite_artifacts=args.overwrite_artifacts,
         )
     except DecisionV2OofError as exc:
@@ -673,7 +908,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     result: dict[str, object] = {"ok": True, "plan": plan.summary()}
     report_path = plan.output_root / "run_report.json"
-    if args.execute and report_path.is_file():
+    if (args.execute or args.resume_from_predictions) and report_path.is_file():
         result["run_report"] = str(report_path)
     print(json.dumps(result, ensure_ascii=False, allow_nan=False))
     return 0
