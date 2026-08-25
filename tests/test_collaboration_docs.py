@@ -1522,6 +1522,8 @@ def test_decision_readme_explains_v2_reward_evidence_boundary():
     assert "--execute" in decision
     assert "--resume-from-predictions" in decision
     assert "detector_predictions.jsonl" in decision
+    assert "detector_jobs" in decision
+    assert "detector_models" in decision
     assert "不要使用 `--overwrite-artifacts`" in decision
     assert "promotion_review_required" in decision
     assert "CUDA" in decision

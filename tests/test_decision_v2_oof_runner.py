@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import shutil
 
@@ -127,6 +128,33 @@ def test_resume_rejects_missing_predictions_without_requiring_cuda(tmp_path: Pat
         )
 
 
+def test_resume_rejects_prediction_symbolic_link(tmp_path: Path) -> None:
+    from tools.run_decision_v2_experiment import DecisionV2OofError, run_decision_v2_experiment
+
+    manifest = _write_manifest(tmp_path / "base_split_manifest.csv")
+    output_root = tmp_path / "run"
+    run_decision_v2_experiment(
+        tmp_path / "dataset",
+        manifest_path=manifest,
+        output_root=output_root,
+    )
+    external_prediction = tmp_path / "external_predictions.jsonl"
+    external_prediction.write_text("", encoding="utf-8")
+    prediction_link = output_root / "detector_predictions.jsonl"
+    try:
+        prediction_link.symlink_to(external_prediction)
+    except OSError:
+        pytest.skip("symbolic links are unavailable in this test environment")
+
+    with pytest.raises(DecisionV2OofError, match="must not be a symbolic link"):
+        run_decision_v2_experiment(
+            tmp_path / "dataset",
+            manifest_path=manifest,
+            output_root=output_root,
+            resume_from_predictions=True,
+        )
+
+
 def test_resume_rejects_stored_plan_that_differs_from_current_inputs(tmp_path: Path) -> None:
     from tools.run_decision_v2_experiment import DecisionV2OofError, run_decision_v2_experiment
 
@@ -143,6 +171,60 @@ def test_resume_rejects_stored_plan_that_differs_from_current_inputs(tmp_path: P
     plan_path.write_text(json.dumps(stored_plan, allow_nan=False), encoding="utf-8")
 
     with pytest.raises(DecisionV2OofError, match="stored OOF plan does not match"):
+        run_decision_v2_experiment(
+            tmp_path / "dataset",
+            manifest_path=manifest,
+            output_root=output_root,
+            resume_from_predictions=True,
+        )
+
+
+def test_resume_rejects_stored_plan_with_json_type_drift(tmp_path: Path) -> None:
+    from tools.run_decision_v2_experiment import DecisionV2OofError, run_decision_v2_experiment
+
+    manifest = _write_manifest(tmp_path / "base_split_manifest.csv")
+    output_root = tmp_path / "run"
+    run_decision_v2_experiment(
+        tmp_path / "dataset",
+        manifest_path=manifest,
+        output_root=output_root,
+    )
+    plan_path = output_root / "plan.json"
+    stored_plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    stored_plan["test_used"] = 0
+    plan_path.write_text(json.dumps(stored_plan, allow_nan=False), encoding="utf-8")
+
+    with pytest.raises(DecisionV2OofError, match="stored OOF plan does not match"):
+        run_decision_v2_experiment(
+            tmp_path / "dataset",
+            manifest_path=manifest,
+            output_root=output_root,
+            resume_from_predictions=True,
+        )
+
+
+def test_resume_rejects_stored_plan_with_duplicate_json_key(tmp_path: Path) -> None:
+    from tools.run_decision_v2_experiment import DecisionV2OofError, run_decision_v2_experiment
+
+    manifest = _write_manifest(tmp_path / "base_split_manifest.csv")
+    output_root = tmp_path / "run"
+    run_decision_v2_experiment(
+        tmp_path / "dataset",
+        manifest_path=manifest,
+        output_root=output_root,
+    )
+    plan_path = output_root / "plan.json"
+    stored_text = plan_path.read_text(encoding="utf-8")
+    plan_path.write_text(
+        stored_text.replace(
+            '"test_used": false,',
+            '"test_used": false,\n  "test_used": false,',
+            1,
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(DecisionV2OofError, match="cannot read stored OOF plan"):
         run_decision_v2_experiment(
             tmp_path / "dataset",
             manifest_path=manifest,
@@ -386,6 +468,148 @@ def test_resume_reuses_complete_predictions_without_running_yolo(tmp_path: Path)
     assert report["test_used"] is False
 
 
+def test_resume_rejects_prediction_fold_that_differs_from_plan(tmp_path: Path) -> None:
+    from tools.run_decision_v2_experiment import DecisionV2OofError, run_decision_v2_experiment
+
+    dataset_root, manifest = _write_execution_fixture(tmp_path)
+    output_root = tmp_path / "fold-drift-run"
+    run_decision_v2_experiment(
+        dataset_root,
+        manifest_path=manifest,
+        output_root=output_root,
+        device="0",
+        epochs=1,
+        execute=True,
+        cuda_available=lambda: True,
+        yolo_factory=_FakeYolo,
+        feature_provider=lambda record: torch.zeros(11),
+    )
+    prediction_path = output_root / "detector_predictions.jsonl"
+    rows = [json.loads(line) for line in prediction_path.read_text(encoding="utf-8").splitlines()]
+    train_row = next(row for row in rows if row["split"] == "train")
+    train_row["fold_id"] = "fold_99"
+    prediction_path.write_text(
+        "".join(json.dumps(row, allow_nan=False, sort_keys=True) + "\n" for row in rows),
+        encoding="utf-8",
+    )
+    for file_path in (
+        output_root / "decision_v2_evidence.jsonl",
+        output_root / "decision_v2_evidence.report.json",
+        output_root / "decision_v2_candidate.yaml",
+        output_root / "run_report.json",
+    ):
+        file_path.unlink()
+    shutil.rmtree(output_root / "decision_v2_candidate")
+
+    with pytest.raises(DecisionV2OofError, match="prediction assignment does not match OOF plan"):
+        run_decision_v2_experiment(
+            dataset_root,
+            manifest_path=manifest,
+            output_root=output_root,
+            resume_from_predictions=True,
+            feature_provider=lambda record: torch.zeros(11),
+        )
+
+
+@pytest.mark.parametrize(
+    ("field", "bad_value"),
+    (
+        ("model_id", "det_ir_fold_99"),
+        ("model_version", "forged_version"),
+        ("training_manifest_sha256", "0" * 64),
+        ("model_sha256", "0" * 64),
+    ),
+)
+def test_resume_rejects_prediction_provenance_that_differs_from_job_artifacts(
+    tmp_path: Path,
+    field: str,
+    bad_value: str,
+) -> None:
+    from tools.run_decision_v2_experiment import DecisionV2OofError, run_decision_v2_experiment
+
+    dataset_root, manifest = _write_execution_fixture(tmp_path)
+    output_root = tmp_path / f"provenance-drift-{field}"
+    run_decision_v2_experiment(
+        dataset_root,
+        manifest_path=manifest,
+        output_root=output_root,
+        device="0",
+        epochs=1,
+        execute=True,
+        cuda_available=lambda: True,
+        yolo_factory=_FakeYolo,
+        feature_provider=lambda record: torch.zeros(11),
+    )
+    prediction_path = output_root / "detector_predictions.jsonl"
+    rows = [json.loads(line) for line in prediction_path.read_text(encoding="utf-8").splitlines()]
+    target_fold = next(row["fold_id"] for row in rows if row["split"] == "train")
+    for row in rows:
+        if row["fold_id"] == target_fold:
+            row["candidate_provenance"]["det_ir"][field] = bad_value
+    prediction_path.write_text(
+        "".join(json.dumps(row, allow_nan=False, sort_keys=True) + "\n" for row in rows),
+        encoding="utf-8",
+    )
+    for file_path in (
+        output_root / "decision_v2_evidence.jsonl",
+        output_root / "decision_v2_evidence.report.json",
+        output_root / "decision_v2_candidate.yaml",
+        output_root / "run_report.json",
+    ):
+        file_path.unlink()
+    shutil.rmtree(output_root / "decision_v2_candidate")
+
+    with pytest.raises(DecisionV2OofError, match="prediction provenance does not match OOF job"):
+        run_decision_v2_experiment(
+            dataset_root,
+            manifest_path=manifest,
+            output_root=output_root,
+            resume_from_predictions=True,
+            feature_provider=lambda record: torch.zeros(11),
+        )
+
+
+def test_resume_rejects_hardlinked_output_without_changing_predictions(tmp_path: Path) -> None:
+    from tools.run_decision_v2_experiment import DecisionV2OofError, run_decision_v2_experiment
+
+    dataset_root, manifest = _write_execution_fixture(tmp_path)
+    output_root = tmp_path / "linked-run"
+    run_decision_v2_experiment(
+        dataset_root,
+        manifest_path=manifest,
+        output_root=output_root,
+        device="0",
+        epochs=1,
+        execute=True,
+        cuda_available=lambda: True,
+        yolo_factory=_FakeYolo,
+        feature_provider=lambda record: torch.zeros(11),
+    )
+    prediction_path = output_root / "detector_predictions.jsonl"
+    prediction_sha256 = sha256(prediction_path.read_bytes()).hexdigest()
+    evidence_path = output_root / "decision_v2_evidence.jsonl"
+    evidence_path.unlink()
+    os.link(prediction_path, evidence_path)
+    for file_path in (
+        output_root / "decision_v2_evidence.report.json",
+        output_root / "decision_v2_candidate.yaml",
+        output_root / "run_report.json",
+    ):
+        file_path.unlink()
+    shutil.rmtree(output_root / "decision_v2_candidate")
+
+    with pytest.raises(DecisionV2OofError, match="linked output"):
+        run_decision_v2_experiment(
+            dataset_root,
+            manifest_path=manifest,
+            output_root=output_root,
+            resume_from_predictions=True,
+            feature_provider=lambda record: torch.zeros(11),
+        )
+
+    assert sha256(prediction_path.read_bytes()).hexdigest() == prediction_sha256
+
+
 def test_cli_resume_reports_completed_run_without_cuda(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -429,3 +653,19 @@ def test_cli_resume_reports_completed_run_without_cuda(
     assert received["execute"] is False
     payload = json.loads(capsys.readouterr().out)
     assert payload["run_report"] == str(output_root / "run_report.json")
+
+
+def test_cli_resume_is_mutually_exclusive_with_execute(tmp_path: Path) -> None:
+    import tools.run_decision_v2_experiment as runner
+
+    with pytest.raises(SystemExit) as exc_info:
+        runner.main(
+            [
+                "--dataset",
+                str(tmp_path / "dataset"),
+                "--execute",
+                "--resume-from-predictions",
+            ]
+        )
+
+    assert exc_info.value.code == 2
