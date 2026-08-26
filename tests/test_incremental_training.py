@@ -112,6 +112,50 @@ class TestExtendConv2d:
         new_conv = _extend_conv2d_out_channels(conv, old_class_count=4, added_class_count=2)
         assert torch.allclose(new_conv.weight[:4], old_weight)
 
+    def test_new_class_biases_inherit_old_class_prior(self):
+        conv = nn.Conv2d(16, 4, kernel_size=1)
+        with torch.no_grad():
+            conv.bias.copy_(torch.tensor([-8.6, -8.5, -8.4, -8.3]))
+        old_bias = conv.bias.clone()
+
+        new_conv = _extend_conv2d_out_channels(
+            conv,
+            old_class_count=4,
+            added_class_count=2,
+        )
+
+        assert torch.equal(new_conv.bias[:4], old_bias)
+        assert torch.equal(
+            new_conv.bias[4:],
+            old_bias.mean().expand(2),
+        )
+
+    @pytest.mark.parametrize("dtype", [torch.float16, torch.float64])
+    def test_extended_conv_preserves_dtype(self, dtype):
+        conv = nn.Conv2d(16, 4, kernel_size=1).to(dtype=dtype)
+
+        new_conv = _extend_conv2d_out_channels(
+            conv,
+            old_class_count=4,
+            added_class_count=2,
+        )
+
+        assert new_conv.weight.dtype is dtype
+        assert new_conv.bias.dtype is dtype
+
+    @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA is unavailable")
+    def test_extended_conv_preserves_cuda_device(self):
+        conv = nn.Conv2d(16, 4, kernel_size=1).cuda()
+
+        new_conv = _extend_conv2d_out_channels(
+            conv,
+            old_class_count=4,
+            added_class_count=2,
+        )
+
+        assert new_conv.weight.device == conv.weight.device
+        assert new_conv.bias.device == conv.bias.device
+
     def test_new_weights_initialised(self):
         conv = nn.Conv2d(16, 4, kernel_size=1)
         new_conv = _extend_conv2d_out_channels(conv, old_class_count=4, added_class_count=2)

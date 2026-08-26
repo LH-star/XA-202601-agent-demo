@@ -1554,7 +1554,7 @@ def test_root_status_and_contract_order_match_official_round_one_runtime():
     root_readme = (ROOT / "README.md").read_text(encoding="utf-8")
     contracts = (ROOT / "docs" / "module_contracts.md").read_text(encoding="utf-8")
 
-    assert "R2 Round 1 数据准备与正式预检已完成" in root_readme
+    assert "R2 Round 1 首轮 GPU 候选需要重训" in root_readme
     assert "正式增量数据与基础检测器未到位" not in root_readme
     assert "proxy 实现，正式数据阻塞" not in root_readme
     assert (
@@ -1579,3 +1579,62 @@ def test_docs_record_strategy_ablation_result_and_official_incremental_class_sou
 
     assert "classes_path" in incremental_readme
     assert "官方" in incremental_readme
+
+
+def test_docs_record_gpu_handoff_acceptance_without_promoting_bad_candidates():
+    root_readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    decision_readme = (ROOT / "decision" / "README.md").read_text(encoding="utf-8")
+    incremental_readme = (ROOT / "incremental" / "README.md").read_text(
+        encoding="utf-8"
+    )
+    decision_metrics = json.loads(
+        (ROOT / "docs" / "metrics" / "decision_v2_gpu_handoff.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    incremental_metrics = json.loads(
+        (
+            ROOT
+            / "docs"
+            / "metrics"
+            / "incremental_round_1_gpu_handoff.json"
+        ).read_text(encoding="utf-8")
+    )
+
+    assert decision_metrics["status"] == "candidate_not_promoted"
+    assert decision_metrics["test_used"] is False
+    assert decision_metrics["metrics"]["map50_delta_candidate_minus_rule"] < 0.0
+    assert "Decision v2 GPU 候选" in decision_readme
+    assert "不晋级" in decision_readme
+
+    assert incremental_metrics["status"] == "retraining_required"
+    assert incremental_metrics["official_metrics"]["status"] == "not_measured"
+    assert incremental_metrics["official_metrics"]["new_map50"] is None
+    assert incremental_metrics["official_metrics"]["krr"] is None
+    assert all(
+        sensor["model_load"]["class_count"] == 6
+        for sensor in incremental_metrics["sensors"].values()
+    )
+    assert all(
+        sensor["smoke"]["max_det_saturated"] is True
+        for sensor in incremental_metrics["sensors"].values()
+    )
+    assert {
+        sensor["smoke"]["sample_id"]
+        for sensor in incremental_metrics["sensors"].values()
+    } == {"ir_r2_inc_forest_000001", "sar_r2_inc_forest_000001"}
+    assert all(
+        sensor["smoke"]["inference"]["conf_threshold"] == 0.25
+        and sensor["smoke"]["inference"]["iou_threshold"] == 0.7
+        and sensor["smoke"]["class_counts"]
+        and len(sensor["candidate_new_class_biases_by_scale"]) == 3
+        for sensor in incremental_metrics["sensors"].values()
+    )
+    assert all(
+        result["prediction_boxes"] < result["inference"]["max_det"]
+        and result["new_class_prediction_boxes"] == 0
+        and len(result["new_class_biases_by_scale"]) == 3
+        for result in incremental_metrics["controlled_initialization_check"].values()
+    )
+    assert "首轮 GPU 候选需要重训" in incremental_readme
+    assert "等待 IR/SAR GPU 训练" not in root_readme

@@ -1,0 +1,190 @@
+{
+  "schema_version": "xa_gpu_handoff_acceptance_v1",
+  "profile": "incremental_round_1",
+  "bundle": {
+    "bundle_id": "incremental_round_1_6cccc4dfbeebc5a9",
+    "archive_sha256": "67d78a7a2a17464f50bbece6fcc1920e1d0be46a2204530956d174a79e81defc",
+    "verified": true
+  },
+  "status": "retraining_required",
+  "test_used": false,
+  "data_version": "datasets_r2_inc_train",
+  "seed": 20260705,
+  "classes": [
+    "soldier",
+    "small_aircraft",
+    "warship",
+    "tank",
+    "patrol_boat",
+    "armored_vehicle"
+  ],
+  "sensors": {
+    "IR": {
+      "base_model_version": "det_ir_v1",
+      "base_model_sha256": "5d2ac8e5876c127eb1d3d4e87ed6360d9ea5ba4e254cf7839f8d0f352c7eb8e1",
+      "candidate_model_version": "det_ir_v1_inc_r2_round_1",
+      "candidate_sha256": "7de6bb0810a96766d9311881dac7722bf15614359bd3717166355e00c4836686",
+      "training": {
+        "epochs": 50,
+        "kd_step_count": 1250,
+        "training_time_ms": 349190.54349997896,
+        "distillation_backend": "ultralytics_feature_distillation"
+      },
+      "model_load": {
+        "status": "pass",
+        "task": "detect",
+        "class_count": 6
+      },
+      "base_old_class_bias_mean_by_scale": [
+        -8.582031,
+        -7.202148,
+        -5.816406
+      ],
+      "candidate_new_class_biases_by_scale": [
+        [0.1039, 0.0041],
+        [0.0486, -0.0188],
+        [0.006, -0.1055]
+      ],
+      "smoke": {
+        "source": "official_incremental_training_sample",
+        "sample_id": "ir_r2_inc_forest_000001",
+        "image_size": [640, 512],
+        "inference": {
+          "backend": "ultralytics_pytorch_cpu",
+          "imgsz": 640,
+          "conf_threshold": 0.25,
+          "iou_threshold": 0.7,
+          "max_det": 300
+        },
+        "ground_truth_new_boxes": 6,
+        "prediction_boxes": 300,
+        "class_counts": {
+          "4": 206,
+          "5": 94
+        },
+        "max_det": 300,
+        "max_det_saturated": true,
+        "confidence_min": 0.597435,
+        "confidence_mean": 0.682287,
+        "confidence_max": 0.976497,
+        "finite_boxes": true,
+        "boxes_within_image": true
+      }
+    },
+    "SAR": {
+      "base_model_version": "det_sar_v1",
+      "base_model_sha256": "cb000c7757f49175890fe263b8f0628fca3c324306ad9c205eac366309eeb568",
+      "candidate_model_version": "det_sar_v1_inc_r2_round_1",
+      "candidate_sha256": "a80280752a7b1fa95b110f77f0b1e689150220594185cfb75a740def4ae22e7a",
+      "training": {
+        "epochs": 50,
+        "kd_step_count": 500,
+        "training_time_ms": 162865.70789999678,
+        "distillation_backend": "ultralytics_feature_distillation"
+      },
+      "model_load": {
+        "status": "pass",
+        "task": "detect",
+        "class_count": 6
+      },
+      "base_old_class_bias_mean_by_scale": [
+        -8.554688,
+        -7.168945,
+        -5.785156
+      ],
+      "candidate_new_class_biases_by_scale": [
+        [-0.0594, 0.0539],
+        [0.0662, -0.1199],
+        [0.0061, -0.0342]
+      ],
+      "smoke": {
+        "source": "official_incremental_training_sample",
+        "sample_id": "sar_r2_inc_forest_000001",
+        "image_size": [640, 512],
+        "inference": {
+          "backend": "ultralytics_pytorch_cpu",
+          "imgsz": 640,
+          "conf_threshold": 0.25,
+          "iou_threshold": 0.7,
+          "max_det": 300
+        },
+        "ground_truth_new_boxes": 6,
+        "prediction_boxes": 300,
+        "class_counts": {
+          "4": 146,
+          "5": 154
+        },
+        "max_det": 300,
+        "max_det_saturated": true,
+        "confidence_min": 0.489525,
+        "confidence_mean": 0.5192,
+        "confidence_max": 0.935816,
+        "finite_boxes": true,
+        "boxes_within_image": true
+      }
+    }
+  },
+  "controlled_initialization_check": {
+    "IR": {
+      "source_model": "det_ir_v1_extended_to_six_classes_without_training",
+      "sample_id": "ir_r2_inc_forest_000001",
+      "inference": {
+        "backend": "ultralytics_pytorch_cpu",
+        "imgsz": 640,
+        "conf_threshold": 0.25,
+        "iou_threshold": 0.7,
+        "max_det": 300
+      },
+      "new_class_biases_by_scale": [
+        [-8.582031, -8.582031],
+        [-7.202148, -7.202148],
+        [-5.816406, -5.816406]
+      ],
+      "prediction_boxes": 7,
+      "class_counts": {
+        "3": 7
+      },
+      "new_class_prediction_boxes": 0
+    },
+    "SAR": {
+      "source_model": "det_sar_v1_extended_to_six_classes_without_training",
+      "sample_id": "sar_r2_inc_forest_000001",
+      "inference": {
+        "backend": "ultralytics_pytorch_cpu",
+        "imgsz": 640,
+        "conf_threshold": 0.25,
+        "iou_threshold": 0.7,
+        "max_det": 300
+      },
+      "new_class_biases_by_scale": [
+        [-8.554688, -8.554688],
+        [-7.168945, -7.168945],
+        [-5.785156, -5.785156]
+      ],
+      "prediction_boxes": 2,
+      "class_counts": {
+        "3": 2
+      },
+      "new_class_prediction_boxes": 0
+    }
+  },
+  "rejection": {
+    "reason": "new_class_prediction_saturation",
+    "root_cause": "candidate bias inspection and a controlled initialization check identify near-zero new-class biases as the prediction-saturation trigger",
+    "corrective_action": "initialize each new class bias from the mean old-class bias at the same detection scale and rerun both GPU trainings",
+    "registry_mutated": false,
+    "pipeline_mutated": false
+  },
+  "official_metrics": {
+    "status": "not_measured",
+    "reason": "candidate_retraining_and_official_incremental_test_set_required",
+    "new_map50": null,
+    "krr": null
+  },
+  "limitations": [
+    "The archive integrity, metadata, KD evidence and six-class checkpoint structure passed verification.",
+    "Training completion does not imply candidate quality or promotion eligibility.",
+    "The smoke uses official incremental training samples only to detect prediction saturation; it is not an official New-mAP50 or KRR evaluation.",
+    "The GPU handoff archive and model weights remain local artifacts and are not tracked by Git."
+  ]
+}

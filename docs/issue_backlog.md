@@ -94,7 +94,7 @@ classes: soldier / small_aircraft / warship / tank
 | [#17](https://github.com/LH-star/XA-202601-agent-demo/issues/17) | `W2-S4-01` | 同学 4 | 训练 `det_ir` baseline | 本地正式交付已完成，等待 PR/Issue 状态同步 | `feat/detection-ir-baseline` |
 | [#18](https://github.com/LH-star/XA-202601-agent-demo/issues/18) | `W2-S4-02` | 同学 4 | 训练 `det_sar` baseline | 本地正式交付已完成，等待 PR/Issue 状态同步 | `feat/detection-sar-baseline` |
 | [#21](https://github.com/LH-star/XA-202601-agent-demo/issues/21) | `W2-S3-01` | 同学 3 | 四场景像素分类模型 | 已重开；本地正式训练、固定 test、PT/ONNX 与 CPU 对齐已完成，默认 Pipeline 注入留给 W3-S1-01 | `feat/scene-classifier-v1` |
-| [#22](https://github.com/LH-star/XA-202601-agent-demo/issues/22) | `W2-S5-01` | 同学 5 | 无旧基础样本类别增量 baseline | 通用算法已完成；R2 Round 1 已审计并可预检，等待 GPU 训练和后续官方测试 | `feat/incremental-no-old-data-v1` |
+| [#22](https://github.com/LH-star/XA-202601-agent-demo/issues/22) | `W2-S5-01` | 同学 5 | 无旧基础样本类别增量 baseline | 通用算法已完成；首轮 GPU 候选因预测饱和被拒绝，扩头 bias 已修复，等待重训和后续官方测试 | `feat/incremental-no-old-data-v1` |
 | [#23](https://github.com/LH-star/XA-202601-agent-demo/issues/23) | `W2-S6-01` | 同学 6 | ONNX 检查与 CPU 推理验证 | 重开，先用 toy/正式 ONNX 并行开发 | `feat/deployment-onnx-check` |
 | [#33](https://github.com/LH-star/XA-202601-agent-demo/issues/33) | `W3-S2-01` | 同学 2 | 分模态增强候选与排除清单 | 暂缓，GitHub Issue 已关闭，不阻塞 raw baseline | `feat/data-independent-augmentation` |
 
@@ -499,7 +499,7 @@ IncrementalEvaluator.evaluate(base_model_version: str, candidate_model_version: 
 
 **资源与报告：**候选模型放在 `artifacts/models/incremental/<model_id>/`。Git 提交阶段配置、随机种子、base/candidate 版本、每轮增量样本清单摘要、New-mAP50/KRR、更新时间、迭代次数、收敛记录、晋级门槛和 KD/LwF 消融报告；不得保存或使用 base 图像/标签 replay buffer。
 
-**当前任务与依赖：**`W1-S5-01` 数据阶段协议和 `W2-S5-01` 通用 KD/LwF 已完成。R2 Round 1 已由同学 2 审计并显式登记 `incremental_round_1`：IR 100、SAR 40，新增类为 4 patrol_boat 和 5 armored_vehicle。下一步在 GPU 上分别以 `det_ir`、`det_sar` 四类基础权重训练；没有后续官方测试集前不得发布正式 New-mAP/KRR。增量阶段不得读取 base 图像或标签。
+**当前任务与依赖：**`W1-S5-01` 数据阶段协议和 `W2-S5-01` 通用 KD/LwF 已完成。R2 Round 1 已由同学 2 审计并显式登记 `incremental_round_1`：IR 100、SAR 40，新增类为 4 patrol_boat 和 5 armored_vehicle。首轮 IR/SAR GPU 候选完成了训练与回传，但因新类别 bias 初始化错误导致预测打满 `max_det=300`，已拒绝晋级；修复后需用同一配置重新训练。没有后续官方测试集前不得发布正式 New-mAP/KRR。增量阶段不得读取 base 图像或标签。
 
 **验收命令：**
 
@@ -582,7 +582,7 @@ docs/onnx-export-spec
 | `W2-S3-01` | 同学 3 | 训练四类场景分类 baseline | W1-S3-01、W2-S2-01 | 模型、config、混淆矩阵、Macro-F1 | 独立 test split 评估，按 sensor×scene 报告 | 已重开；本地正式权重与 ONNX 已完成，等待 PR/Issue 状态同步 |
 | `W2-S4-01` | 同学 4 | 训练 `det_ir` baseline | W2-S2-01、#16 IR view | det_ir 权重、config、IR mAP 表 | IR test=83 指标、SHA256、PT/ONNX 和复现命令完整 | 本地已完成 |
 | `W2-S4-02` | 同学 4 | 训练 `det_sar` baseline | W2-S2-01、#16 SAR view | det_sar 权重、config、SAR mAP 表 | SAR test=23 指标、SHA256、PT/ONNX 和复现命令完整 | 本地已完成 |
-| `W2-S5-01` | 同学 5 | 无旧基础样本类别增量 baseline | W1-S5-01、W2-S1-02、基础检测器 | 输出头扩展、KD/LwF、训练入口、版本记录 | 不读取 base 图像/标签；输出 old mAP50 before/after、KRR、New-mAP50 | R2 Round 1 数据准备与预检完成，正式训练/测试待 GPU 和官方测试集 |
+| `W2-S5-01` | 同学 5 | 无旧基础样本类别增量 baseline | W1-S5-01、W2-S1-02、基础检测器 | 输出头扩展、KD/LwF、训练入口、版本记录 | 不读取 base 图像/标签；输出 old mAP50 before/after、KRR、New-mAP50 | 首轮 GPU 候选因预测饱和被拒绝；扩头 bias 已修复，待重训和官方测试集 |
 | `W2-S6-01` | 同学 6 | ONNX 检查脚本 | W1-S6-01；toy 或正式 ONNX | `deployment/check_onnx.py` | ONNX 可加载、schema/推理/错误报告可验收 | 已重开 |
 
 ## 5. 第 3 周：决策、独立增强、增量蒸馏和部署 backend
