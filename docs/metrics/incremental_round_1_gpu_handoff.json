@@ -1,12 +1,12 @@
 {
-  "schema_version": "xa_gpu_handoff_acceptance_v1",
+  "schema_version": "xa_gpu_handoff_acceptance_v2",
   "profile": "incremental_round_1",
-  "bundle": {
+  "initial_rejected_bundle": {
     "bundle_id": "incremental_round_1_6cccc4dfbeebc5a9",
     "archive_sha256": "67d78a7a2a17464f50bbece6fcc1920e1d0be46a2204530956d174a79e81defc",
     "verified": true
   },
-  "status": "retraining_required",
+  "status": "awaiting_official_evaluation",
   "test_used": false,
   "data_version": "datasets_r2_inc_train",
   "seed": 20260705,
@@ -18,7 +18,7 @@
     "patrol_boat",
     "armored_vehicle"
   ],
-  "sensors": {
+  "initial_rejected_sensors": {
     "IR": {
       "base_model_version": "det_ir_v1",
       "base_model_sha256": "5d2ac8e5876c127eb1d3d4e87ed6360d9ea5ba4e254cf7839f8d0f352c7eb8e1",
@@ -168,23 +168,177 @@
       "new_class_prediction_boxes": 0
     }
   },
-  "rejection": {
+  "initial_rejection": {
     "reason": "new_class_prediction_saturation",
     "root_cause": "candidate bias inspection and a controlled initialization check identify near-zero new-class biases as the prediction-saturation trigger",
     "corrective_action": "initialize each new class bias from the mean old-class bias at the same detection scale and rerun both GPU trainings",
     "registry_mutated": false,
     "pipeline_mutated": false
   },
+  "retrained_candidate": {
+    "bundle": {
+      "bundle_id": "incremental_round_1_7dadc16798f5b3e6",
+      "archive_sha256": "cd0d3a6e103665a9172e78251cdb7f6a6d46110b1ce1bc1074bf791809998c1b",
+      "sidecar_sha256_matched": true,
+      "verified": true
+    },
+    "environment": {
+      "cuda_available": true,
+      "cuda_runtime": "12.1",
+      "gpu_name": "NVIDIA GeForce RTX 4050 Laptop GPU",
+      "python": "3.11.9",
+      "torch": "2.5.1+cu121",
+      "ultralytics": "8.4.120"
+    },
+    "sensors": {
+      "IR": {
+        "base_model_version": "det_ir_v1",
+        "base_model_sha256": "5d2ac8e5876c127eb1d3d4e87ed6360d9ea5ba4e254cf7839f8d0f352c7eb8e1",
+        "candidate_model_version": "det_ir_v1_inc_r2_round_1",
+        "candidate_sha256": "f2f24e8012939a77e563671503b3e16a3b0662b59e584f258f5661bfb8847083",
+        "training": {
+          "epochs": 50,
+          "kd_step_count": 1250,
+          "total_iterations": 1250,
+          "training_time_ms": 212015.04990001558,
+          "distillation_backend": "ultralytics_feature_distillation",
+          "first_detection_loss": 7.7406001472473145,
+          "last_detection_loss": 3.5496902775764467,
+          "first_kd_loss": 1.1132699418067933,
+          "last_kd_loss": 0.3075189900398254
+        },
+        "model_load": {
+          "status": "pass",
+          "task": "detect",
+          "class_count": 6
+        },
+        "same_sample_smoke": {
+          "source": "official_incremental_training_sample",
+          "sample_id": "ir_r2_inc_forest_000001",
+          "inference": {
+            "backend": "ultralytics_pytorch_cpu",
+            "imgsz": 640,
+            "conf_threshold": 0.25,
+            "iou_threshold": 0.7,
+            "max_det": 300
+          },
+          "ground_truth_new_boxes": 6,
+          "prediction_boxes": 6,
+          "class_counts": {
+            "5": 6
+          },
+          "max_det_saturated": false,
+          "confidence_min": 0.5878382921218872,
+          "confidence_mean": 0.8111380040645599,
+          "confidence_max": 0.9395133256912231
+        },
+        "full_training_set_scan": {
+          "images": 100,
+          "prediction_boxes_total": 636,
+          "prediction_boxes_min": 5,
+          "prediction_boxes_mean": 6.36,
+          "prediction_boxes_max": 10,
+          "empty_images": 0,
+          "max_det_saturated_images": 0,
+          "class_counts": {
+            "4": 302,
+            "5": 334
+          },
+          "source_label_class_counts": {
+            "2": 50,
+            "3": 45,
+            "4": 300,
+            "5": 322
+          }
+        }
+      },
+      "SAR": {
+        "base_model_version": "det_sar_v1",
+        "base_model_sha256": "cb000c7757f49175890fe263b8f0628fca3c324306ad9c205eac366309eeb568",
+        "candidate_model_version": "det_sar_v1_inc_r2_round_1",
+        "candidate_sha256": "a07a9655f6802499cc9ef74dbb56256208281daf8d7579dbcf6e882dce36b758",
+        "training": {
+          "epochs": 50,
+          "kd_step_count": 500,
+          "total_iterations": 500,
+          "training_time_ms": 97146.8497000169,
+          "distillation_backend": "ultralytics_feature_distillation",
+          "first_detection_loss": 8.435099178552628,
+          "last_detection_loss": 3.705677956342697,
+          "first_kd_loss": 0.8380135536193848,
+          "last_kd_loss": 0.46294807493686674
+        },
+        "model_load": {
+          "status": "pass",
+          "task": "detect",
+          "class_count": 6
+        },
+        "same_sample_smoke": {
+          "source": "official_incremental_training_sample",
+          "sample_id": "sar_r2_inc_forest_000001",
+          "inference": {
+            "backend": "ultralytics_pytorch_cpu",
+            "imgsz": 640,
+            "conf_threshold": 0.25,
+            "iou_threshold": 0.7,
+            "max_det": 300
+          },
+          "ground_truth_new_boxes": 6,
+          "prediction_boxes": 6,
+          "class_counts": {
+            "5": 6
+          },
+          "max_det_saturated": false,
+          "confidence_min": 0.3972574770450592,
+          "confidence_mean": 0.5617055743932724,
+          "confidence_max": 0.7338111400604248
+        },
+        "full_training_set_scan": {
+          "images": 40,
+          "prediction_boxes_total": 258,
+          "prediction_boxes_min": 3,
+          "prediction_boxes_mean": 6.45,
+          "prediction_boxes_max": 10,
+          "empty_images": 0,
+          "max_det_saturated_images": 0,
+          "class_counts": {
+            "4": 120,
+            "5": 138
+          },
+          "source_label_class_counts": {
+            "2": 20,
+            "3": 20,
+            "4": 119,
+            "5": 130
+          }
+        }
+      }
+    },
+    "saturation_gate": {
+      "status": "passed",
+      "images_scanned": 140,
+      "max_det": 300,
+      "saturated_images": 0,
+      "scope": "official_incremental_training_data_diagnostic_only"
+    },
+    "promotion": {
+      "promoted": false,
+      "reason": "official_incremental_test_set_required",
+      "registry_mutated": false,
+      "pipeline_mutated": false
+    }
+  },
   "official_metrics": {
     "status": "not_measured",
-    "reason": "candidate_retraining_and_official_incremental_test_set_required",
+    "reason": "official_incremental_test_set_required",
     "new_map50": null,
     "krr": null
   },
   "limitations": [
-    "The archive integrity, metadata, KD evidence and six-class checkpoint structure passed verification.",
-    "Training completion does not imply candidate quality or promotion eligibility.",
-    "The smoke uses official incremental training samples only to detect prediction saturation; it is not an official New-mAP50 or KRR evaluation.",
-    "The GPU handoff archive and model weights remain local artifacts and are not tracked by Git."
+    "Both archives remain recorded: the first candidate is rejected, while the retrained candidate only passes the prediction-saturation gate.",
+    "The retrained archive integrity, metadata, KD evidence and six-class checkpoint structure passed verification.",
+    "The 140-image scan uses official incremental training samples only; it is not an official New-mAP50 or KRR evaluation.",
+    "The retrained candidate is not promoted, registered or connected to Pipeline before official incremental test-set evaluation.",
+    "The GPU handoff archives and model weights remain local artifacts and are not tracked by Git."
   ]
 }
