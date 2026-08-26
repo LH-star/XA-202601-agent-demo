@@ -26,7 +26,7 @@
 
 已完成：`pipeline.formal` 在校验 registry SHA256 后会实际注入 `scene_v1`；`--runtime pytorch`、`hybrid_onnx` 和 `onnx` 三条正式本地链路均可调用该像素模型。默认的无权重 reference Pipeline 仍使用 `BaselineSceneAnalyzer`，不能因为本机权重已生成而误认为该 Demo 路径已经替换。
 
-尚未完成：面向 val 的场景模型候选改进、ONNX→OM、ACL 和 310B 实测。`decision_v1` 已存在并可由 formal Pipeline 调用，但它在冻结 test 的策略消融中未优于规则策略，当前保持规则策略为性能基准，不能宣称学习式决策已经晋级。
+`build_scene_description` 已完成：它只消费 `SceneResult` 与 `QualityResult`，输出 canonical 描述并固定 `weather=unknown`，不读取文件名、目录或 manifest 标签。当前场景模型候选研究已冻结，不再为了收尾扩大搜索；仅 ONNX→OM、ACL 和 310B 实测属于硬件外部事项。
 
 ## 安装与正式命令
 

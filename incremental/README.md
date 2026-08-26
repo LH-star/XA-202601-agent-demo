@@ -39,6 +39,8 @@ python -m pip install -r incremental/requirements.txt
 
 > **官方 Round 1 数据准备与修复后 GPU 重训已交付，候选等待官方评估。** 已收到 `datasets_r2_inc_train`，并通过只读审计：140 张图像、140 个标签、1006 个框，IR 100、SAR 40，尺寸均为 640x512。`base_train`、`base_val`、`base_test` 和 `test` 全部被训练入口拒绝；正式轮次不得使用 base 图像或标签。
 
+`IncrementalBuffer` 是当前正式在线 metadata-only 选择实现：只记录候选身份和不确定性，不复制受限图像、不做 Replay、不在线更新模型，并且 val/test 永不进入训练候选池。离线 KD/LwF、Evaluator 与官方指标继续保持独立边界。
+
 2026-08-26 首轮 IR/SAR 候选均通过 ZIP 哈希、基础权重身份、KD step、收敛记录和六类 YOLO 权重加载校验，但在 `ir_r2_inc_forest_000001`、`sar_r2_inc_forest_000001` 上都输出 300 个检测框并打满默认 `max_det`。候选三尺度新类别 bias 接近 0，而旧检测头同尺度 bias 均值约为 `-8.6/-7.2/-5.8`；PR #59 改为继承同尺度旧类别 bias 均值后重新训练。重训候选已通过饱和门禁：相同样本均输出 6 框；全部 100 张 IR 图像每图 5–10 框、40 张 SAR 图像每图 3–10 框，饱和图为 0。该扫描只使用训练数据排除实现故障，不是官方精度评估；重训候选不进入 registry、不接入 Pipeline、不登记 New-mAP50/KRR，等待官方增量测试集。完整哈希、训练元数据、首轮失败对照和全量扫描见 [Round 1 GPU 回传验收](../docs/metrics/incremental_round_1_gpu_handoff.json)。
 
 官方 `classes.txt` 固定六类：`0 soldier`、`1 small_aircraft`、`2 warship`、`3 tank`、`4 patrol_boat`、`5 armored_vehicle`。旧类 ID 0-3 不变，Round 1 只用新类 ID 4-5 的标注训练；类别名从复制到本地 artifact 的官方 `classes.txt` 读取，代码和 YAML 不重复手写未来类别名。
@@ -47,7 +49,7 @@ python -m pip install -r incremental/requirements.txt
 
 > **代理阶段已交付（v1 proxy）。** 输出头扩展、KD/LwF、Evaluator、指标计算链路、代理 smoke 测试全部完成。
 > ⚠️ 代理结果只能证明算法链路可以运行，**不得登记为比赛正式 New-mAP50/KRR**。
-> 正式官方增量指标待使用已审计 Round 1 数据完成 GPU 训练，并在后续官方测试集上评估后登记。
+> GPU 重训已经完成；正式官方增量指标只等待后续官方测试集评估，不再等待训练实现。
 
 ### 已完成
 
@@ -55,7 +57,7 @@ python -m pip install -r incremental/requirements.txt
 |------|------|------|
 | Manifest 加载与校验 | `manifest.py` | ✅ 7 字段解析、stage 校验、错误测试（750 行） |
 | 在线候选选择器 | `buffer.py` | ✅ v1 `IncrementalSelector`，确定性阈值，不训练 |
-| 检测头扩展 | `distillation.py` | ✅ `extend_yolo_head()` 旧权重拷贝 + 新通道 kaiming 初始化 |
+| 检测头扩展 | `distillation.py` | ✅ `extend_yolo_head()` 旧权重拷贝 + 新类别继承同尺度旧类负 bias 先验，避免预测饱和 |
 | KD/LwF loss | `distillation.py` | ✅ `KDLoss` + `LwFLoss` + teacher clone/freeze |
 | 训练 CLI | `train_incremental.py` | ✅ 完整训练循环（ultralytics + PyTorch 双路径）+ 收敛记录 |
 | 离线 Evaluator | `evaluator.py` | ✅ `IncrementalEvaluatorImpl` + KRR/New-mAP 计算 |

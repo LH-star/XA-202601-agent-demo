@@ -36,7 +36,7 @@ reference、proxy、CPU 和硬件实测结果必须分开登记。未到位的�
 
 | 当前任务 | 为什么不是 W1 |
 | --- | --- |
-| 同学 2：`W2-S2-02`、`W3-S2-01` | `W1-S2-01` 数据审计、`W2-S2-01` canonical split 与本地 bootstrap 已完成；`W2-S2-02` 先生成 sensor views 解除检测阻塞，`W3-S2-01` 再独立维护增强候选 |
+| 同学 2：`W2-S2-02`、`W3-S2-01` | canonical sensor views 已完成；增强候选研究已收口，raw 保持默认，不再作为后续阻塞 |
 | 同学 4：`W2-S4-01/02` | `W1-S4-01` YOLO 最小训练与推理链路已完成，当前进入第二阶段 IR/SAR 独立基线 |
 | 同学 3、5、6 的 W1 任务 | 对应第一阶段接口或交付规范仍需正式验收，因此继续使用 W1 编号 |
 
@@ -89,14 +89,14 @@ classes: soldier / small_aircraft / warship / tank
 | [#13](https://github.com/LH-star/XA-202601-agent-demo/issues/13) | `W1-S3-01` | 同学 3 | 场景与质量接口 baseline | 已完成；reference 不代表正式模型 | `feat/scene-quality-baseline` |
 | [#14](https://github.com/LH-star/XA-202601-agent-demo/issues/14) | `W1-S5-01` | 同学 5 | 冻结 base/incremental 数据协议 | 已完成；正式算法见 #22 | `feat/incremental-data-protocol` |
 | [#15](https://github.com/LH-star/XA-202601-agent-demo/issues/15) | `W1-S6-01` | 同学 6 | ONNX 模型交付规范 | 已完成；可执行工具见 #23 | `feat/deployment-onnx-spec` |
-| [#34](https://github.com/LH-star/XA-202601-agent-demo/issues/34) | `W2-S1-02` | 同学 1 | 对齐比赛评分契约与三模型验收 | 契约门禁已完成，待 PR 合并 | `codex/competition-contract-alignment` |
-| [#16](https://github.com/LH-star/XA-202601-agent-demo/issues/16) | `W2-S2-02` | 同学 2 | canonical IR/SAR YOLO sensor views | 开放，优先解除 #17/#18 数据入口阻塞 | `feat/data-sensor-views` |
-| [#17](https://github.com/LH-star/XA-202601-agent-demo/issues/17) | `W2-S4-01` | 同学 4 | 训练 `det_ir` baseline | 本地正式交付已完成，等待 PR/Issue 状态同步 | `feat/detection-ir-baseline` |
-| [#18](https://github.com/LH-star/XA-202601-agent-demo/issues/18) | `W2-S4-02` | 同学 4 | 训练 `det_sar` baseline | 本地正式交付已完成，等待 PR/Issue 状态同步 | `feat/detection-sar-baseline` |
-| [#21](https://github.com/LH-star/XA-202601-agent-demo/issues/21) | `W2-S3-01` | 同学 3 | 四场景像素分类模型 | 已重开；本地正式训练、固定 test、PT/ONNX 与 CPU 对齐已完成，默认 Pipeline 注入留给 W3-S1-01 | `feat/scene-classifier-v1` |
+| [#34](https://github.com/LH-star/XA-202601-agent-demo/issues/34) | `W2-S1-02` | 同学 1 | 对齐比赛评分契约与三模型验收 | 契约门禁已完成；正式权重装配也已完成 | `codex/competition-contract-alignment` |
+| [#16](https://github.com/LH-star/XA-202601-agent-demo/issues/16) | `W2-S2-02` | 同学 2 | canonical IR/SAR YOLO sensor views | 已完成 | `feat/data-sensor-views` |
+| [#17](https://github.com/LH-star/XA-202601-agent-demo/issues/17) | `W2-S4-01` | 同学 4 | 训练 `det_ir` baseline | 已完成；正式指标与 ONNX 证据已进入 develop | `feat/detection-ir-baseline` |
+| [#18](https://github.com/LH-star/XA-202601-agent-demo/issues/18) | `W2-S4-02` | 同学 4 | 训练 `det_sar` baseline | 已完成；正式指标与 ONNX 证据已进入 develop | `feat/detection-sar-baseline` |
+| [#21](https://github.com/LH-star/XA-202601-agent-demo/issues/21) | `W2-S3-01` | 同学 3 | 四场景像素分类模型 | 已完成；固定 test、PT/ONNX、CPU 对齐和 formal Pipeline 注入均有证据 | `feat/scene-classifier-v1` |
 | [#22](https://github.com/LH-star/XA-202601-agent-demo/issues/22) | `W2-S5-01` | 同学 5 | 无旧基础样本类别增量 baseline | 通用算法与 GPU 重训完成；候选通过 140 图饱和门禁，等待官方增量测试集评估 | `feat/incremental-no-old-data-v1` |
-| [#23](https://github.com/LH-star/XA-202601-agent-demo/issues/23) | `W2-S6-01` | 同学 6 | ONNX 检查与 CPU 推理验证 | 重开，先用 toy/正式 ONNX 并行开发 | `feat/deployment-onnx-check` |
-| [#33](https://github.com/LH-star/XA-202601-agent-demo/issues/33) | `W3-S2-01` | 同学 2 | 分模态增强候选与排除清单 | 暂缓，GitHub Issue 已关闭，不阻塞 raw baseline | `feat/data-independent-augmentation` |
+| [#23](https://github.com/LH-star/XA-202601-agent-demo/issues/23) | `W2-S6-01` | 同学 6 | ONNX 检查与 CPU 推理验证 | 已完成；四模型 ORT/检查/报告入口已交付 | `feat/deployment-onnx-check` |
+| [#33](https://github.com/LH-star/XA-202601-agent-demo/issues/33) | `W3-S2-01` | 同学 2 | 分模态增强候选与排除清单 | 已关闭；现有证据支持 raw 默认，候选模式保留但不继续扩展 | `feat/data-independent-augmentation` |
 
 同学 1 当前负责 Issue 分配、Contract 答疑、PR 审核和公共基线维护；`W3-S1-01` 等场景、决策、检测三个不同功能的正式模型入口具备后再发布。
 
@@ -190,7 +190,7 @@ classes: soldier / small_aircraft / warship / tank
 
 ### [#16 W2-S2-02：构建 canonical IR/SAR YOLO 训练视图](https://github.com/LH-star/XA-202601-agent-demo/issues/16)
 
-- **排期决定：**开放并优先实施；只负责解除 #17/#18 的数据入口阻塞。
+- **排期决定：**已完成；历史状态为“开放，优先实施”，该任务只负责解除 #17/#18 的数据入口阻塞，现已由 canonical IR/SAR sensor views 完成该职责。
 - **负责人：**同学 2；难度中；预计 1–2 个工作日。
 - **依赖：**`artifacts/yolo_dataset`、`docs/base_split_manifest.csv`、`base_split_v1`。
 - **代码落点：**`tools/build_sensor_yolo_views.py`、`tests/test_sensor_yolo_views.py` 和 `data_pipeline/README.md`。
@@ -202,7 +202,7 @@ classes: soldier / small_aircraft / warship / tank
 
 ### [#33 W3-S2-01：生成分模态增强候选并维护排除清单](https://github.com/LH-star/XA-202601-agent-demo/issues/33)
 
-- **排期决定：**暂缓，GitHub Issue 已关闭；不阻塞 raw 检测 baseline，#17/#18 应先完成 raw 主基准，空闲后再重开。
+- **排期决定：**已关闭并收口；历史状态为“暂缓，GitHub Issue 已关闭”。raw 检测基准已完成，现有 CLAHE/denoise/sharpen 与分模态参数预设足以记录候选结论，不再为了完成度扩大增强搜索。
 - **负责人：**同学 2；难度中；预计 2–4 个工作日。
 - **依赖：**`W2-S2-01` canonical split、本地 `artifacts/yolo_dataset` 和现有图像处理 preset。
 - **已有基础：**三档 denoise preset、IR/SAR 独立 mode、候选数据集生成、manifest/report 复制和标签保护。
@@ -239,7 +239,7 @@ classes: soldier / small_aircraft / warship / tank
 
 ### [#21 W2-S3-01：训练并交付四场景图像分类 baseline](https://github.com/LH-star/XA-202601-agent-demo/issues/21)
 
-- **排期决定：**已重开；此前因排期暂缓而关闭不代表完成。当前本地正式训练、固定 test、权重 SHA256、PT/ONNX 与 CPU 对齐已完成；正式 Pipeline 注入不属于本 Issue，留给 `W3-S1-01`。
+- **排期决定：**已完成；正式训练、固定 test、权重 SHA256、PT/ONNX、CPU 对齐和后续 formal Pipeline 注入均已有可追踪证据。
 - **负责人：**同学 3；难度高；预计 4–7 个工作日。
 - **依赖：**#13、`docs/scene_manifest.csv`、`base_split_v1`。
 - **已有基础：**`MultiModalManifestDataset(mode="classification", transform=...)`、reference scene baseline 和 `PipelineComponents`。
@@ -270,7 +270,7 @@ classes: soldier / small_aircraft / warship / tank
 
 ### [#23 W2-S6-01：实现 ONNX 检查与 CPU 推理验证工具](https://github.com/LH-star/XA-202601-agent-demo/issues/23)
 
-- **排期决定：**重开，先用 toy/正式 ONNX 并行开发；工具实现不等待正式模型，正式一致性报告等待模型负责人交付。
+- **排期决定：**已完成；历史执行方式为“重开，先用 toy/正式 ONNX 并行开发”，目前 toy 与四个正式模型的 ONNX 检查、ORT CPU 对照、报告和 ATC dry-run 门禁均已交付。
 - **负责人：**同学 6；难度中；预计 2–3 个工作日。
 - **依赖：**#15；无正式模型时使用明确标记的 toy model 开发，随后必须使用同学 3/4/5 的正式 ONNX 重新验收。
 - **代码落点：**`deployment/check_onnx.py`、必要的 ORT backend/reporting 和 `tests/test_deployment_backend.py`、`tests/test_deployment_benchmark.py`。
@@ -576,14 +576,14 @@ docs/onnx-export-spec
 | Issue | 负责人 | 任务 | 依赖 | 交付物 | 验收 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `W2-S1-01` | 同学 1 | CPU V1 reference Pipeline 已完成 | W1-S1-01、各模块 reference | Pipeline Controller、trace_id、结构化结果 | 单图输出标准 V1 JSON，reference 不代表正式模型指标 | 已完成 |
-| `W2-S1-02` | 同学 1 | 对齐比赛评分契约与三模型验收 | 比赛方案、Contracts v1 | KRR 修复、场景描述方案、三模型门禁和待确认清单 | KRR>1 合法、零分母失败、契约/Schema/测试一致 | 契约门禁已完成；待 PR 合并 |
+| `W2-S1-02` | 同学 1 | 对齐比赛评分契约与三模型验收 | 比赛方案、Contracts v1 | KRR 修复、场景描述方案、三模型门禁和待确认清单 | KRR>1 合法、零分母失败、契约/Schema/测试一致 | 已完成 |
 | `W2-S2-01` | 同学 2 | 冻结防泄漏 canonical split 和本地 bootstrap | W1-S2-01 | `base_split_v1`、相对路径 manifest、dataset.yaml、SHA256 | 任意成员本地生成 train/val/test=540/104/106，group 无交叉 | 已完成 |
-| `W2-S2-02` | 同学 2 | 构建 canonical IR/SAR YOLO 训练视图 | W2-S2-01 | sensor-only YAML/TXT 生成工具与测试 | IR=380/77/83、SAR=160/27/23，重复运行一致 | 开放，优先实施 |
-| `W2-S3-01` | 同学 3 | 训练四类场景分类 baseline | W1-S3-01、W2-S2-01 | 模型、config、混淆矩阵、Macro-F1 | 独立 test split 评估，按 sensor×scene 报告 | 已重开；本地正式权重与 ONNX 已完成，等待 PR/Issue 状态同步 |
+| `W2-S2-02` | 同学 2 | 构建 canonical IR/SAR YOLO 训练视图 | W2-S2-01 | sensor-only YAML/TXT 生成工具与测试 | IR=380/77/83、SAR=160/27/23，重复运行一致 | 已完成 |
+| `W2-S3-01` | 同学 3 | 训练四类场景分类 baseline | W1-S3-01、W2-S2-01 | 模型、config、混淆矩阵、Macro-F1 | 独立 test split 评估，按 sensor×scene 报告 | 已完成 |
 | `W2-S4-01` | 同学 4 | 训练 `det_ir` baseline | W2-S2-01、#16 IR view | det_ir 权重、config、IR mAP 表 | IR test=83 指标、SHA256、PT/ONNX 和复现命令完整 | 本地已完成 |
 | `W2-S4-02` | 同学 4 | 训练 `det_sar` baseline | W2-S2-01、#16 SAR view | det_sar 权重、config、SAR mAP 表 | SAR test=23 指标、SHA256、PT/ONNX 和复现命令完整 | 本地已完成 |
 | `W2-S5-01` | 同学 5 | 无旧基础样本类别增量 baseline | W1-S5-01、W2-S1-02、基础检测器 | 输出头扩展、KD/LwF、训练入口、版本记录 | 不读取 base 图像/标签；输出 old mAP50 before/after、KRR、New-mAP50 | GPU 重训候选已通过实现与饱和门禁；待官方测试集计算 New-mAP50/KRR |
-| `W2-S6-01` | 同学 6 | ONNX 检查脚本 | W1-S6-01；toy 或正式 ONNX | `deployment/check_onnx.py` | ONNX 可加载、schema/推理/错误报告可验收 | 已重开 |
+| `W2-S6-01` | 同学 6 | ONNX 检查脚本 | W1-S6-01；toy 或正式 ONNX | `deployment/check_onnx.py` | ONNX 可加载、schema/推理/错误报告可验收 | 已完成 |
 
 ## 5. 第 3 周：决策、独立增强、增量蒸馏和部署 backend
 
@@ -591,13 +591,13 @@ docs/onnx-export-spec
 
 | Issue | 负责人 | 任务 | 依赖 | 交付物 | 验收 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `W3-S1-01` | 同学 1 | Contracts v1 正式组件装配 | W2-S1-01/02、W2-S3-01、W2-S4-01/02、W3-S3-01 | 正式 factory、registry、fallback、阶段日志 | 三个不同功能模型真实执行；记录 requested/resolved detector 与 fallback 原因 | 本地完成：SHA 校验、正式装配、IR/SAR 实图与 unknown strategy fallback smoke 已通过 |
-| `W3-S2-01` | 同学 2 | 生成分模态增强候选并维护排除清单 | W2-S2-01 | 增强报告、`excluded_samples.csv` | 标签 hash 不变、参数可追溯；不阻塞 raw 检测 baseline | 暂缓 |
-| `W3-S3-01` | 同学 3 | 轻量可部署决策策略模型 v1 | W2-S3-01、W2-S4-01/02 | 决策树/小型 MLP、StrategyResult、ONNX、规则 fallback | train/val 收益生成策略监督；test 不生成标签；可注入 Pipeline | 部分完成：本地已知模态路由 MLP/ONNX 已交付并由 formal Pipeline 注入；检测收益监督待完成 |
+| `W3-S1-01` | 同学 1 | Contracts v1 正式组件装配 | W2-S1-01/02、W2-S3-01、W2-S4-01/02、W3-S3-01 | 正式 factory、registry、fallback、阶段日志 | 三个不同功能模型真实执行；记录 requested/resolved detector 与 fallback 原因 | 已完成 |
+| `W3-S2-01` | 同学 2 | 生成分模态增强候选并维护排除清单 | W2-S2-01 | 增强报告、`excluded_samples.csv` | 标签 hash 不变、参数可追溯；不阻塞 raw 检测 baseline | 已关闭：候选研究已收口，不替换 raw |
+| `W3-S3-01` | 同学 3 | 轻量可部署决策策略模型 v1 | W2-S3-01、W2-S4-01/02 | 决策树/小型 MLP、StrategyResult、ONNX、规则 fallback | train/val 收益生成策略监督；test 不生成标签；可注入 Pipeline | 已完成：候选未晋级，规则策略保留 |
 | `W3-S3-02` | 同学 3 | 固定策略 vs 决策策略消融 | W3-S3-01、W2-S4-01/02 | `docs/metrics/strategy_ablation_v1.json`、运行 CSV | 同一 test split、同检测权重完成对比 | 本地完成：`rule_decision_v1` mAP50 `0.720158`，`decision_v1` `0.704986`；不晋级且不在 test 上调参 |
-| `W3-S3-03` | 同学 3 | 场景描述输出与示例分析 | W2-S1-02、W2-S3-01、QualityResult | 可审计场景描述、unknown 语义、样例报告 | 不虚构天气标签；描述可回溯到结构化字段 | 依赖阻塞 |
+| `W3-S3-03` | 同学 3 | 场景描述输出与示例分析 | W2-S1-02、W2-S3-01、QualityResult | 可审计场景描述、unknown 语义、样例报告 | 不虚构天气标签；描述可回溯到结构化字段 | 已完成 |
 | `W3-S4-01` | 同学 4 | PT/ONNX/OM 后处理与原图坐标一致性 | W2-S4-01/02 | 后处理配置、坐标恢复、可视化与跨 backend 对照 | 输出原图 `xyxy_pixels`；仅配置为 host 时执行 NMS | 部分完成：PT/ONNX 后处理、坐标恢复和 CPU 对齐已完成；OM/ACL/硬件验收等待昇腾环境 |
-| `W3-S5-01` | 同学 5 | 无旧数据 KD/LwF 优化 | W2-S5-01、官方多轮增量数据 | distillation、候选版本和消融表 | 与无蒸馏 baseline 使用同一增量轮次比较 | 依赖阻塞 |
+| `W3-S5-01` | 同学 5 | 无旧数据 KD/LwF 优化 | W2-S5-01、官方多轮增量数据 | distillation、候选版本和消融表 | 与无蒸馏 baseline 使用同一增量轮次比较 | 实现完成：等待官方增量测试集评估 |
 | `W3-S6-01` | 同学 6 | ONNX Runtime CPU backend、benchmark 与 Pipeline 计时接入 | W2-S6-01、W3-S1-01 | ORT backend、benchmark、Scene/Decision/Detector adapter 与计时接入 | 平均/P95/FPS 与环境可追溯，不重复实现 Pipeline Timer | CPU 范围完成：`onnx` 已接入三类正式模型；OM 与硬件结果转由 W4-S6-02 阻塞 |
 
 `W3-S1-01` 发布前必须至少具备正式 Scene adapter、Decision adapter 和 Detector adapter；三个组件必须执行不同功能，IR/SAR 两个检测器不能替代任务决策模型。实现沿用已评审 Contract，不新增平行 Pipeline。正式装配必须提交 `configs/model_registry.yaml`、验证登记 SHA256，确认默认检测器与候选检测器使用兼容的输入/预处理约定，或者在 fallback 时为实际检测器重新构造请求。最终结果必须同时记录 `requested_detector_id`、`resolved_detector_id`、`fallback_used` 和 `fallback_reason`。
@@ -611,11 +611,11 @@ docs/onnx-export-spec
 | Issue | 负责人 | 任务 | 依赖 | 交付物 | 验收 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `W4-S1-01` | 同学 1 | 集成报告和演示脚本 v1 | W3 全链路任务 | 总体方案草稿、用户手册、演示步骤、提交清单 | 新环境完成 CPU 运行；报告覆盖研究现状、架构、算法、部署和性能 | 依赖阻塞 |
-| `W4-S2-01` | 同学 2 | 更新数据工程报告 v1 | W2-S2-02、W3-S2-01 | 更新 `docs/data_engineering_report.md`，汇总来源、审计、划分、增强和限制 | 任意样本可追溯到源、split 和处理版本；不新增重复报告 | 依赖阻塞 |
-| `W4-S3-01` | 同学 3 | 场景与决策实验报告 v1 | W3-S3-02 | 分类指标、质量示例、策略消融 | 不把无标签气象条件当监督类别 | 依赖阻塞 |
-| `W4-S4-01` | 同学 4 | IR/SAR mAP 报告 v1 | W3-S4-01 | det_ir/det_sar 指标、配置和可视化 | raw 与候选处理使用同一 split | 依赖阻塞 |
+| `W4-S2-01` | 同学 2 | 更新数据工程报告 v1 | W2-S2-02、W3-S2-01 | 更新 `docs/data_engineering_report.md`，汇总来源、审计、划分、增强和限制 | 任意样本可追溯到源、split 和处理版本；不新增重复报告 | 已完成 |
+| `W4-S3-01` | 同学 3 | 场景与决策实验报告 v1 | W3-S3-02 | 分类指标、质量示例、策略消融 | 不把无标签气象条件当监督类别 | 技术证据已完成，最终汇编随比赛包 |
+| `W4-S4-01` | 同学 4 | IR/SAR mAP 报告 v1 | W3-S4-01 | det_ir/det_sar 指标、配置和可视化 | raw 与候选处理使用同一 split | 技术证据已完成，最终汇编随比赛包 |
 | `W4-S5-01` | 同学 5 | New-mAP50/KRR 报告 v1 | W3-S5-01 | 无旧数据 baseline/KD/LwF 对比和版本决策 | 每轮指标、更新时间、迭代/收敛和晋级原因完整 | 依赖阻塞 |
-| `W4-S6-01` | 同学 6 | 部署准备报告 v1 | W3-S6-01 | ONNX 检查、CPU benchmark、ATC 模板 | CPU 数据和 310B 实测声明严格区分 | CPU/预检范围完成：四模型 spec、ORT 检查和 ATC dry-run 已通过；未执行 ATC |
+| `W4-S6-01` | 同学 6 | 部署准备报告 v1 | W3-S6-01 | ONNX 检查、CPU benchmark、ATC 模板 | CPU 数据和 310B 实测声明严格区分 | 已完成 |
 | `W4-S6-02` | 同学 6 | 昇腾 310B 全模型实机部署与性能验收 | W4-S6-01、可用 CANN/ATC/ACL 环境和 310B 设备 | Scene/Decision/Detector/增量候选 OM、ATC 日志、ACL 推理、延迟/P95/FPS、设备摘要 | 所有正式模型真实上板；完整单帧链路统计 FPS；不得用 CPU 或模拟数据代替 | 硬件阻塞 |
 
 ## 7. 第 4 周阶段验收

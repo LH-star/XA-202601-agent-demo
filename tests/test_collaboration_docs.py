@@ -1661,3 +1661,69 @@ def test_docs_record_gpu_handoff_acceptance_without_premature_promotion():
     assert "等待官方增量测试集" in incremental_readme
     assert "重训候选已通过 140 张" in root_readme
     assert "等待 IR/SAR GPU 训练" not in root_readme
+
+
+def _weekly_task_status(backlog: str, task_id: str) -> str:
+    prefix = f"| `{task_id}` |"
+    matches = [line for line in backlog.splitlines() if line.startswith(prefix)]
+    assert len(matches) == 1, f"expected one weekly backlog row for {task_id}, got {matches}"
+    return matches[0].rstrip("|").split("|")[-1].strip()
+
+
+def test_closeout_docs_have_one_readiness_entry_and_no_stale_internal_tasks():
+    root = (ROOT / "README.md").read_text(encoding="utf-8")
+    backlog = (ROOT / "docs" / "issue_backlog.md").read_text(encoding="utf-8")
+    pipeline = (ROOT / "pipeline" / "README.md").read_text(encoding="utf-8")
+    scene = (ROOT / "scene_understanding" / "README.md").read_text(encoding="utf-8")
+    decision = (ROOT / "decision" / "README.md").read_text(encoding="utf-8")
+    incremental = (ROOT / "incremental" / "README.md").read_text(encoding="utf-8")
+    deployment = (ROOT / "deployment" / "README.md").read_text(encoding="utf-8")
+
+    assert "-m tools.check_project_readiness" in root
+    for blocker_id in (
+        "official_incremental_evaluation",
+        "ascend_310b_validation",
+        "competition_submission_bundle",
+    ):
+        assert blocker_id in root
+
+    expected_statuses = {
+        "W2-S1-02": "已完成",
+        "W2-S2-02": "已完成",
+        "W2-S3-01": "已完成",
+        "W2-S6-01": "已完成",
+        "W3-S1-01": "已完成",
+        "W3-S2-01": "已关闭：候选研究已收口，不替换 raw",
+        "W3-S3-01": "已完成：候选未晋级，规则策略保留",
+        "W3-S3-03": "已完成",
+        "W3-S5-01": "实现完成：等待官方增量测试集评估",
+        "W4-S2-01": "已完成",
+        "W4-S3-01": "技术证据已完成，最终汇编随比赛包",
+        "W4-S4-01": "技术证据已完成，最终汇编随比赛包",
+        "W4-S6-01": "已完成",
+    }
+    for task_id, status in expected_statuses.items():
+        assert _weekly_task_status(backlog, task_id) == status
+
+    assert "`BasicQualityEstimator` 是当前正式可解释质量实现" in pipeline
+    assert "`IncrementalBuffer` 是当前正式在线选择实现" in pipeline
+    assert "`build_scene_description` 已完成" in scene
+    assert "正式可解释质量实现" in decision
+    assert "正式在线 metadata-only 选择实现" in incremental
+    assert "`cpu_preflight_complete`" in deployment
+
+
+def test_data_engineering_report_records_final_sensor_views_and_round_one_handoff():
+    report = (ROOT / "docs" / "data_engineering_report.md").read_text(encoding="utf-8")
+
+    for expected in (
+        "IR train/val/test = 380/77/83",
+        "SAR train/val/test = 160/27/23",
+        "R2 Round 1",
+        "IR 100",
+        "SAR 40",
+        "1006",
+        "无 fatal 排除样本",
+        "增强候选研究已收口",
+    ):
+        assert expected in report

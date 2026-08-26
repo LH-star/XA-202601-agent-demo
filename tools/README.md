@@ -2,13 +2,13 @@
 
 ## 当前状态
 
-`tools/` 提供数据审计、数据集生成、manifest 生成、训练环境门禁，以及 reference Pipeline、local formal Pipeline 和 Demo 的公共 CLI。它们用于把数据工程和运行链路变成可重复执行、可由测试验收的命令。
+`tools/` 提供数据审计、数据集生成、manifest 生成、训练环境门禁、项目收口 readiness，以及 reference Pipeline、local formal Pipeline 和 Demo 的公共 CLI。它们用于把数据工程和运行链路变成可重复执行、可由测试验收的命令。
 
 公共命令可用不等于正式模型已训练或部署，更不等于比赛整链路已完成。`run_pipeline_v1` 与 `run_demo` 运行 Contracts v1 reference 基线；`run_formal_pipeline` 会校验本机已登记权重并装配 local formal Scene/Decision/IR/SAR Detector，`--runtime onnx` 可运行三类模型的 CPU ONNX Runtime 路径；`evaluate_strategy_ablation` 冻结 test 比较 `rule_decision_v1` 与 `decision_v1`，只输出结果且不在 test 上调参。它不声称官方增量、OM/ACL 或 Ascend 部署已经完成。
 
 ## 两种调用方式
 
-下面 14 个公共工具都支持两种调用方式：从仓库根目录使用模块式 `python -m tools.<name>`，或使用脚本式 `python tools/<name>.py`。两者应调用同一个入口行为；路径示例可按本机受限数据位置替换。
+下面 15 个公共工具都支持两种调用方式：从仓库根目录使用模块式 `python -m tools.<name>`，或使用脚本式 `python tools/<name>.py`。两者应调用同一个入口行为；路径示例可按本机受限数据位置替换。
 
 | 工具 | 模块式 | 脚本式 |
 | --- | --- | --- |
@@ -16,6 +16,7 @@
 | `bootstrap_local_data` | `python -m tools.bootstrap_local_data --source D:/datasets/xa_raw` | `python tools/bootstrap_local_data.py --source D:/datasets/xa_raw` |
 | `build_incremental_manifest` | `python -m tools.build_incremental_manifest --input artifacts/yolo_dataset --output docs/incremental_split_manifest.csv` | `python tools/build_incremental_manifest.py --input artifacts/yolo_dataset --output docs/incremental_split_manifest.csv` |
 | `build_scene_manifest` | `python -m tools.build_scene_manifest --input artifacts/yolo_dataset --output docs/scene_manifest.csv --process-version raw` | `python tools/build_scene_manifest.py --input artifacts/yolo_dataset --output docs/scene_manifest.csv --process-version raw` |
+| `check_project_readiness` | `python -m tools.check_project_readiness --repo-root . --output artifacts/project_readiness.json` | `python tools/check_project_readiness.py --repo-root . --output artifacts/project_readiness.json` |
 | `check_training_environment` | `python -m tools.check_training_environment` | `python tools/check_training_environment.py` |
 | `make_processed_yolo_dataset` | `python -m tools.make_processed_yolo_dataset --input artifacts/yolo_dataset --output artifacts/yolo_processed_raw --mode raw` | `python tools/make_processed_yolo_dataset.py --input artifacts/yolo_dataset --output artifacts/yolo_processed_raw --mode raw` |
 | `prepare_yolo_dataset` | `python -m tools.prepare_yolo_dataset --source D:/datasets/xa_raw --output artifacts/yolo_dataset --split-manifest docs/base_split_manifest.csv` | `python tools/prepare_yolo_dataset.py --source D:/datasets/xa_raw --output artifacts/yolo_dataset --split-manifest docs/base_split_manifest.csv` |

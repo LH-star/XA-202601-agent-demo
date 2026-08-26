@@ -8,11 +8,11 @@
 
 ## 当前状态
 
-- `BasicQualityEstimator`：可用 reference。它计算 blur、contrast、noise、brightness 等**非监督图像属性**，不把天气、遮挡或干扰当监督标签。
-- `RuleBasedPlanner`：可用 reference 和 fallback，对已知传感器请求 `det_ir` 或 `det_sar`，对未知传感器请求 `baseline`。
+- `BasicQualityEstimator`：当前正式可解释质量实现。它确定性计算 blur、contrast、noise、brightness 等**非监督图像属性**，不把天气、遮挡或干扰当监督标签，也不冒充学习模型。
+- `RuleBasedPlanner`：冻结的性能基准和 fallback，对已知传感器请求 `det_ir` 或 `det_sar`，对未知传感器请求 `baseline`。
 - `decision_v1`：本地正式的轻量可部署决策策略模型 v1，固定 `base_split_v1`、seed `20260705`，已完成 PT、ONNX、SHA256 和 CPU ONNX Runtime 对齐；权重与 ONNX 仍是本机 `artifacts/`，未提交 Git。
 - `decision.reward_evidence`：已完成离线收益证据与晋级门禁。它只接受 train 的 `cross_fitted` 证据和 val 的 `held_out_validation` 证据；拒绝 test、训练内预测和候选集合漂移。`tools.run_decision_v2_experiment` 可在 GPU 机器产生所需 OOF 预测制品，但候选结论必须再经固定 val 比较后人工审阅。
-- `decision.build_reward_evidence` 与 `decision.train_v2`：已提供 Decision v2 的候选训练链路。前者只把 train 的 `cross_fitted` 检测预测和 val 的 `held_out_validation` 检测预测，结合固定 split 的图像、标签 SHA256，写成可审计收益证据；test 只可保留在 manifest 索引中，不能被读取、写入或参与奖励。后者只从该证据训练候选权重，输出状态固定为 `candidate_not_promoted`，不会修改 registry、正式 Pipeline 或当前 `rule_decision_v1` 性能基准。
+- `decision.build_reward_evidence` 与 `decision.train_v2`：Decision v2 收益监督实验已完成。前者只把 train 的 `cross_fitted` 检测预测和 val 的 `held_out_validation` 检测预测，结合固定 split 的图像、标签 SHA256，写成可审计收益证据；test 未被读取、写入或用于奖励。候选在固定 val 未超过规则策略，正确收口结果是“不晋级”，不会修改 registry、正式 Pipeline 或当前 `rule_decision_v1` 性能基准。
 - **Decision v2 GPU 候选已验收且不晋级。** 回传 ZIP 的 SHA256、内部文件哈希和 PyTorch 加载均通过；固定 val 上 candidate mAP50=`0.764958`，rule mAP50=`0.769308`，差值为 `-0.004350`，且 `test_used=false`。因此没有修改 registry 或正式 Pipeline，详细证据见 [Decision v2 GPU 回传验收](../docs/metrics/decision_v2_gpu_handoff.json)。
 - `pipeline.formal.build_formal_pipeline()` 已装配 `LearnedDecisionEngine`，并完成 IR/SAR 实图、Router fallback 追踪和 `strategy_ablation_v1`。无权重的 `build_v1_demo_pipeline()` 仍装配规则决策，供 CI/Demo 使用。
 
