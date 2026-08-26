@@ -1,0 +1,51 @@
+{
+  "schema_version": "xa_gpu_handoff_acceptance_v1",
+  "profile": "decision_v2",
+  "bundle": {
+    "bundle_id": "decision_v2_0c7216ae1febaf73",
+    "archive_sha256": "5f513d8dbe3d16ad04c45b3ec7cc5dc4d839ebf61a744ca5103058b20a7ae938",
+    "verified": true
+  },
+  "status": "candidate_not_promoted",
+  "evaluation_split": "val",
+  "test_used": false,
+  "frame_count": 104,
+  "candidate": {
+    "model_id": "decision_v2_candidate",
+    "model_version": "2.0.0-candidate",
+    "weight_sha256": "63fad155738a9167fd27cbad0df5f0191e82dc3aa1e0dbf0fd7cafa33dad51f9",
+    "pytorch_load_smoke": "pass",
+    "route_smoke": {
+      "IR": "det_ir",
+      "SAR": "det_sar"
+    }
+  },
+  "metrics": {
+    "metric": "local_101_point_ap_iou_0.50",
+    "candidate_map50": 0.7649575848367445,
+    "rule_map50": 0.7693080198802489,
+    "map50_delta_candidate_minus_rule": -0.0043504350435044,
+    "ground_truth_boxes": 407
+  },
+  "route_counts": {
+    "candidate": {
+      "det_ir": 77,
+      "det_sar": 27
+    },
+    "rule": {
+      "det_ir": 77,
+      "det_sar": 27
+    }
+  },
+  "promotion": {
+    "promoted": false,
+    "reason": "candidate_map50_not_greater_than_rule",
+    "registry_mutated": false,
+    "pipeline_mutated": false
+  },
+  "limitations": [
+    "This is a fixed validation-only comparison; the test split was not used.",
+    "The GPU handoff archive and model weight remain local artifacts and are not tracked by Git.",
+    "A loadable candidate is not sufficient for promotion when validation mAP50 is lower than the rule planner."
+  ]
+}

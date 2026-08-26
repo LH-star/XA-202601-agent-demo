@@ -65,7 +65,8 @@ def _extend_conv2d_out_channels(
     """Return a new ``Conv2d`` with *added_class_count* extra output channels.
 
     Old weights and bias are copied into the first *old_class_count*
-    positions; new channels are initialised with kaiming uniform.
+    positions. New weights keep the Conv2d kaiming initialisation, while
+    new biases inherit the mean old-class prior for this detection scale.
     """
     torch_mod, nn_mod, _ = _ensure_torch()
     new_out = conv.out_channels + added_class_count
@@ -79,14 +80,13 @@ def _extend_conv2d_out_channels(
         groups=conv.groups,
         bias=conv.bias is not None,
     )
+    new_conv = new_conv.to(device=conv.weight.device, dtype=conv.weight.dtype)
 
     with torch_mod.no_grad():
         new_conv.weight[: conv.out_channels] = conv.weight
         if conv.bias is not None:
             new_conv.bias[: conv.out_channels] = conv.bias
-            fan_in, _ = nn_mod.init._calculate_fan_in_and_fan_out(new_conv.weight)
-            bound = 1.0 / (fan_in**0.5) if fan_in > 0 else 0.0
-            nn_mod.init.uniform_(new_conv.bias[conv.out_channels :], -bound, bound)
+            new_conv.bias[conv.out_channels :] = conv.bias.mean()
 
     return new_conv
 

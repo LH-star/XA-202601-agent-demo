@@ -37,7 +37,9 @@ python -m pip install -r incremental/requirements.txt
 
 ## 当前状态
 
-> **官方 Round 1 数据准备已交付，正式 GPU 训练尚未开始。** 已收到 `datasets_r2_inc_train`，并通过只读审计：140 张图像、140 个标签、1006 个框，IR 100、SAR 40，尺寸均为 640x512。`base_train`、`base_val`、`base_test` 和 `test` 全部被训练入口拒绝；正式轮次不得使用 base 图像或标签。
+> **官方 Round 1 数据准备已交付，首轮 GPU 候选需要重训。** 已收到 `datasets_r2_inc_train`，并通过只读审计：140 张图像、140 个标签、1006 个框，IR 100、SAR 40，尺寸均为 640x512。`base_train`、`base_val`、`base_test` 和 `test` 全部被训练入口拒绝；正式轮次不得使用 base 图像或标签。
+
+2026-08-26 回传的 IR/SAR 候选均通过 ZIP 哈希、基础权重身份、KD step、收敛记录和六类 YOLO 权重加载校验，但在 `ir_r2_inc_forest_000001`、`sar_r2_inc_forest_000001` 上都输出 300 个检测框并打满默认 `max_det`，明显高于各自 6 个新类标注。候选三尺度新类别 bias 接近 0，而旧检测头同尺度 bias 均值约为 `-8.6/-7.2/-5.8`；受控检查改为继承该均值后，未训练扩头基线在相同 IR/SAR 样本上分别输出 7/2 框，且没有新类误检。这一结果支持将 near-zero bias 视为预测饱和的主要触发因素，但不能替代重训后的正式评估。现有候选不进入 registry、不接入 Pipeline、不登记 New-mAP50/KRR；修复后需重新执行 IR/SAR GPU 训练。样本、阈值、类别计数和三尺度 bias 见 [Round 1 GPU 回传验收](../docs/metrics/incremental_round_1_gpu_handoff.json)。
 
 官方 `classes.txt` 固定六类：`0 soldier`、`1 small_aircraft`、`2 warship`、`3 tank`、`4 patrol_boat`、`5 armored_vehicle`。旧类 ID 0-3 不变，Round 1 只用新类 ID 4-5 的标注训练；类别名从复制到本地 artifact 的官方 `classes.txt` 读取，代码和 YAML 不重复手写未来类别名。
 
@@ -60,7 +62,7 @@ python -m pip install -r incremental/requirements.txt
 | 评估 CLI | `evaluate.py` | ✅ `--config` / `--from-training-dir` / 自动晋级逻辑 |
 | 代理数据 YAML 生成 | `data_config.py` | ✅ 从 manifest 过滤 new-class 样本生成 YOLO data.yaml |
 | 正式 Round 1 数据准备 | `official_round.py`、`tools/prepare_incremental_round.py` | ✅ IR/SAR 独立 artifact view、标签新类过滤、SHA256 snapshot |
-| 正式 Round 1 配置 | `configs/official_round_1_ir.yaml`、`configs/official_round_1_sar.yaml` | ✅ IR/SAR 路由与 manifest 预检；待 GPU 训练 |
+| 正式 Round 1 配置 | `configs/official_round_1_ir.yaml`、`configs/official_round_1_sar.yaml` | ✅ IR/SAR 路由与 manifest 预检；首轮候选已拒绝，bias 修复后待重训 |
 | 配置 | `configs/no_old_data_v1.yaml` | ✅ 代理 old/new 类别划分 + 训练超参 |
 | 测试 | `tests/test_incremental_*.py` | ✅ 135 测试覆盖 manifest/training/evaluator/pipeline |
 

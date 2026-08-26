@@ -97,6 +97,8 @@ Git pull 不会分发受限图片，也不会包含被忽略的 `artifacts/`。�
 
 GPU 电脑产生的 Decision v2 或 R2 Round 1 结果统一使用 `python -m tools.gpu_handoff pack` 生成私有交接包，负责人使用 `python -m tools.gpu_handoff verify` 校验并导入。完整操作手册只通过受限渠道分发，不进入 Git；权重、原始数据、训练输出和交接 ZIP 同样不得提交。
 
+2026-08-26 已完成首批 GPU 回传验收。Decision v2 候选可加载，但固定 val mAP50 为 `0.764958`，低于规则策略的 `0.769308`，因此不晋级，详见 [Decision v2 回传验收](docs/metrics/decision_v2_gpu_handoff.json)。增量 IR/SAR 候选均为可加载的六类检测权重且 KD 证据完整，但实图 smoke 均打满 `max_det=300`；候选 bias 检查和受控初始化对照将主要触发因素定位为新类别检测 bias 接近 0、未继承旧类别负先验。扩头初始化已修正，这两份候选保留作失败证据并等待重新训练，不登记 New-mAP50/KRR，详见 [Round 1 回传验收](docs/metrics/incremental_round_1_gpu_handoff.json)。
+
 已经激活 `.venv` 时，reference 入口是 `python -m tools.run_pipeline_v1 --image "D:\path\to\one_ir_or_sar_image.png"`；本地正式入口是 `python -m tools.run_formal_pipeline --image "D:\path\to\one_ir_or_sar_image.png" --sensor IR`。
 
 ## 模块作用与当前状态
@@ -116,7 +118,7 @@ GPU 电脑产生的 Decision v2 或 R2 Round 1 结果统一使用 `python -m too
 | `scene_understanding/` | 场景识别与传感器信息输出 | **本地正式模型 + reference**：`scene_v1` 已有冻结 test、PT/ONNX、SHA256 与 CPU ONNX Runtime 对齐，可由 formal Pipeline 的 PyTorch、hybrid 或全 ONNX 路径调用；reference 保留给 CI/Demo | 同学 3 |
 | `decision/` | 图像质量评估和检测策略生成 | **本地正式模型 + reference fallback**：`decision_v1` 已有 train/val 路由权重、PT/ONNX、SHA256 与 CPU ONNX Runtime 对齐，可由 formal Pipeline 的 PyTorch、hybrid 或全 ONNX 路径调用；`strategy_ablation_v1` 显示它低于 `rule_decision_v1`，所以不晋级且不在 test 上调参 | 同学 3 |
 | `detection/` | IR/SAR 检测、后处理、坐标恢复和 ONNX 交接 | **本地正式检测已交付**：`det_ir_v1`、`det_sar_v1` 已有冻结 test、PT/ONNX、SHA256、CPU ONNX Runtime 对齐和最终结果坐标恢复，可由 formal Pipeline 的全 ONNX 路径实际调用；亮区检测器仍仅供 reference fallback/联调 | 同学 4 |
-| `incremental/` | 在线候选选择和离线增量训练/评估 | **正式增量数据准备 + 待 GPU 训练**：Selector、无旧基础样本类别增量门禁、KD/LwF 和 Evaluator 已有；R2 Round 1 数据准备与正式预检已完成，等待 IR/SAR GPU 训练和后续官方测试集 | 同学 5 |
+| `incremental/` | 在线候选选择和离线增量训练/评估 | **正式增量数据准备 + GPU 候选待重训**：Selector、无旧基础样本类别增量门禁、KD/LwF 和 Evaluator 已有；首轮 IR/SAR GPU 回传通过完整性和加载校验，但预测饱和，扩头 bias 初始化已修正，等待重训及后续官方测试集 | 同学 5 |
 | `pipeline/` | 跨模块编排、路由、fallback、计时和最终 JSON | **正式基础 + 本地正式装配**：V1 编排、SHA 校验和 `cpu_pytorch` / `hybrid_onnx` / `onnx` formal 入口已完成；default Demo 仍是 reference，增量/硬件仍未正式接入 | 同学 1 |
 | `deployment/` | ONNX/OM、CANN/ACL、昇腾推理和性能评测 | **全模型 CPU ONNX 接入**：检查、对齐、benchmark 和 Scene/Decision/Detector typed adapter 已实现；OM、ACL 和 310B 实测仍未完成 | 同学 6 |
 | `tools/` | 数据命令、训练环境门禁和 Pipeline/Demo CLI | **可用**：`run_pipeline_v1` 为 reference，`run_formal_pipeline` 装配本地正式模型，`evaluate_strategy_ablation` 输出冻结 test 的策略对比 | 同学 1、2 |
@@ -125,7 +127,7 @@ GPU 电脑产生的 Decision v2 或 R2 Round 1 结果统一使用 `python -m too
 | `tests/` | 契约、数据、模块和端到端回归测试 | **正式基础**：当前全量测试通过 | 全体，集成由同学 1 维护 |
 | `datasets_r1_base_train/` | 受限原始数据源 | **只读资产**：不提交、不修改 | 同学 2 管理使用规则 |
 
-PR2 已完成参考运行时迁移：可处理单张真实图像并输出标准 V1 JSON。两份独立检测器、场景模型和 `decision_v1` 已完成本地正式交付，并通过 formal Pipeline 在真实 IR/SAR 单帧上实际执行。`strategy_ablation_v1` 已完成，但学习策略低于 `rule_decision_v1`，故保留规则策略为当前性能基准并且不在 test 上调参；下一版策略只能用 train/val 重新构造收益监督。官方类别增量与 Ascend 仍需继续交付。
+PR2 已完成参考运行时迁移：可处理单张真实图像并输出标准 V1 JSON。两份独立检测器、场景模型和 `decision_v1` 已完成本地正式交付，并通过 formal Pipeline 在真实 IR/SAR 单帧上实际执行。`strategy_ablation_v1` 与 Decision v2 固定 val 比较均未超过 `rule_decision_v1`，故保留规则策略为当前性能基准并且不在 test 上调参。官方类别增量首轮 GPU 训练已回传但候选需要重训；Ascend 仍需继续交付。
 
 ## 模块交接速查
 
@@ -137,7 +139,7 @@ PR2 已完成参考运行时迁移：可处理单张真实图像并输出标准 
 | 同学 2：多模态数据工程 | `data_pipeline/`、数据类 `tools/` | 受限原始 IR/SAR、YOLO 标签、classes | 同学 3 场景、同学 4 检测、同学 5 增量 | 原始图像、标签、`classes.txt`、canonical split 配置 | `base_split_v1`、manifest、Dataset、`dataset.yaml` | **正式基础** | `python -m tools.bootstrap_local_data --source "D:\path\to\datasets_r1_base_train"` |
 | 同学 3：场景认知与决策 | `scene_understanding/`、`decision/` | 在线 Pipeline | `DetectorRouter`（仅通过 `detector_id` 请求） | `ImageInput`、`SceneResult`、`QualityResult` | `SceneResult`、`QualityResult`、`StrategyResult` | **scene/decision 本地正式模型 + reference fallback**：formal Pipeline 已可调用两者；`strategy_ablation_v1` 中 `decision_v1` 未超过 `rule_decision_v1`，不在 test 上调参 | `python -m pytest -q tests/test_scene_experiment.py tests/test_scene_model.py tests/test_decision_model.py tests/test_strategy_ablation.py tests/test_interfaces.py` |
 | 同学 4：目标检测 | `detection/` | `DetectorRouter`、在线 Pipeline | `IncrementalSelector`、同学 6 导出/部署 | `ImageInput`、`DetectionRequest` | `DetectionResult`、模型资源、ONNX | **IR/SAR 本地正式模型已交付并由 formal Pipeline 执行** | `python -m pytest -q tests/test_detection_experiment.py tests/test_yolo_backend.py tests/test_formal_pipeline.py` |
-| 同学 5：增量学习 | `incremental/` | 在线 Pipeline；离线模型晋级流程 | 模型注册与同学 1 集成 | `ImageInput`、`DetectionResult`、基础/候选模型版本 | `IncrementalSelectionResult`、`IncrementalEvaluationResult` | **R2 Round 1 已准备**：正式预检可运行，等待 IR/SAR GPU 训练、自动评估闭环和后续官方测试集 | `python -m pytest -q tests/test_incremental_training.py tests/test_incremental_evaluator.py` |
+| 同学 5：增量学习 | `incremental/` | 在线 Pipeline；离线模型晋级流程 | 模型注册与同学 1 集成 | `ImageInput`、`DetectionResult`、基础/候选模型版本 | `IncrementalSelectionResult`、`IncrementalEvaluationResult` | **R2 Round 1 首轮 GPU 候选需要重训**：完整性、KD 证据和六类权重加载已通过，但预测饱和；扩头 bias 初始化已修正，重训后再等待官方测试集评估 | `python -m pytest -q tests/test_incremental_training.py tests/test_incremental_evaluator.py` |
 | 同学 6：部署与性能 | `deployment/` | 已登记的场景、决策、检测和增量候选 ONNX/OM、测试输入 | 同学 1 集成与比赛报告 | 模型资源、输入输出规范、设备环境 | 模块 Contract、`DeploymentTimingResult`、`DeploymentBenchmarkResult` | **Scene/Decision/Detector 已接入全 CPU ONNX；四模型 spec 与 ATC dry-run 门禁已完成；无 OM/ACL 或真实 Ascend 实测** | `python -m pytest -q tests/test_deployment_backend.py tests/test_deployment_benchmark.py tests/test_deployment_formal_models.py tests/test_ascend_command_builder.py tests/test_formal_pipeline.py` |
 
 评分责任不因接口分层而改变：同学 4 对检测 mAP50 负责，同学 5 对 New-mAP50/KRR 负责，同学 6 对真实板端 FPS 负责；同学 1 负责统一集成但不代替其他岗位训练模型。
