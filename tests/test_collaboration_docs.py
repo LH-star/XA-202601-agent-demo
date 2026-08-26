@@ -769,7 +769,7 @@ def test_readmes_describe_training_gate_and_current_model_boundaries():
 
     assert "tools.check_training_environment" in root
     assert "当前只按元数据/文件名解析" not in root
-    assert "正式增量数据" in root
+    assert "官方增量测试集" in root
     assert "ONNX Runtime CPU" in root
     assert "check_training_environment" in tools
     assert "--report-only" in tools
@@ -1554,7 +1554,7 @@ def test_root_status_and_contract_order_match_official_round_one_runtime():
     root_readme = (ROOT / "README.md").read_text(encoding="utf-8")
     contracts = (ROOT / "docs" / "module_contracts.md").read_text(encoding="utf-8")
 
-    assert "R2 Round 1 首轮 GPU 候选需要重训" in root_readme
+    assert "R2 Round 1 重训候选等待官方评估" in root_readme
     assert "正式增量数据与基础检测器未到位" not in root_readme
     assert "proxy 实现，正式数据阻塞" not in root_readme
     assert (
@@ -1581,7 +1581,7 @@ def test_docs_record_strategy_ablation_result_and_official_incremental_class_sou
     assert "官方" in incremental_readme
 
 
-def test_docs_record_gpu_handoff_acceptance_without_promoting_bad_candidates():
+def test_docs_record_gpu_handoff_acceptance_without_premature_promotion():
     root_readme = (ROOT / "README.md").read_text(encoding="utf-8")
     decision_readme = (ROOT / "decision" / "README.md").read_text(encoding="utf-8")
     incremental_readme = (ROOT / "incremental" / "README.md").read_text(
@@ -1607,28 +1607,28 @@ def test_docs_record_gpu_handoff_acceptance_without_promoting_bad_candidates():
     assert "Decision v2 GPU 候选" in decision_readme
     assert "不晋级" in decision_readme
 
-    assert incremental_metrics["status"] == "retraining_required"
+    assert incremental_metrics["status"] == "awaiting_official_evaluation"
     assert incremental_metrics["official_metrics"]["status"] == "not_measured"
     assert incremental_metrics["official_metrics"]["new_map50"] is None
     assert incremental_metrics["official_metrics"]["krr"] is None
     assert all(
         sensor["model_load"]["class_count"] == 6
-        for sensor in incremental_metrics["sensors"].values()
+        for sensor in incremental_metrics["initial_rejected_sensors"].values()
     )
     assert all(
         sensor["smoke"]["max_det_saturated"] is True
-        for sensor in incremental_metrics["sensors"].values()
+        for sensor in incremental_metrics["initial_rejected_sensors"].values()
     )
     assert {
         sensor["smoke"]["sample_id"]
-        for sensor in incremental_metrics["sensors"].values()
+        for sensor in incremental_metrics["initial_rejected_sensors"].values()
     } == {"ir_r2_inc_forest_000001", "sar_r2_inc_forest_000001"}
     assert all(
         sensor["smoke"]["inference"]["conf_threshold"] == 0.25
         and sensor["smoke"]["inference"]["iou_threshold"] == 0.7
         and sensor["smoke"]["class_counts"]
         and len(sensor["candidate_new_class_biases_by_scale"]) == 3
-        for sensor in incremental_metrics["sensors"].values()
+        for sensor in incremental_metrics["initial_rejected_sensors"].values()
     )
     assert all(
         result["prediction_boxes"] < result["inference"]["max_det"]
@@ -1636,5 +1636,28 @@ def test_docs_record_gpu_handoff_acceptance_without_promoting_bad_candidates():
         and len(result["new_class_biases_by_scale"]) == 3
         for result in incremental_metrics["controlled_initialization_check"].values()
     )
-    assert "首轮 GPU 候选需要重训" in incremental_readme
+
+    retrained = incremental_metrics["retrained_candidate"]
+    assert incremental_metrics["schema_version"] == (
+        "xa_gpu_handoff_acceptance_v2"
+    )
+    assert retrained["bundle"]["archive_sha256"] == (
+        "cd0d3a6e103665a9172e78251cdb7f6a6d46110b1ce1bc1074bf791809998c1b"
+    )
+    assert retrained["saturation_gate"]["status"] == "passed"
+    assert retrained["saturation_gate"]["images_scanned"] == 140
+    assert retrained["promotion"]["promoted"] is False
+    assert retrained["promotion"]["registry_mutated"] is False
+    assert retrained["promotion"]["pipeline_mutated"] is False
+    assert all(
+        sensor["model_load"]["class_count"] == 6
+        and sensor["same_sample_smoke"]["max_det_saturated"] is False
+        and sensor["full_training_set_scan"]["max_det_saturated_images"] == 0
+        and sensor["full_training_set_scan"]["prediction_boxes_max"] < 300
+        and sensor["training"]["kd_step_count"] > 0
+        for sensor in retrained["sensors"].values()
+    )
+    assert "重训候选已通过饱和门禁" in incremental_readme
+    assert "等待官方增量测试集" in incremental_readme
+    assert "重训候选已通过 140 张" in root_readme
     assert "等待 IR/SAR GPU 训练" not in root_readme
