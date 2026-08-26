@@ -27,7 +27,7 @@ Pipeline 将单帧输入编排为 `SceneResult`、`QualityResult`、`StrategyRes
 - `tools/run_formal_pipeline.py`：本地正式单图入口；要求显式 `--sensor`，清除文件名 scene hint 后交由像素场景模型推理。
 - `tools/run_demo.py`：V1 结果的可视化演示包装器。
 
-当前参考组件包括元数据场景 baseline、图像质量统计、规则决策、亮区检测和仅记录元数据的候选选择；同学 3、4、5、6 的正式模型/硬件后端后续通过同一 Protocol 替换。
+当前 reference 链包括元数据场景 baseline、规则决策和亮区检测；正式链已经注入像素场景模型、决策模型和 IR/SAR 检测模型。`BasicQualityEstimator` 是当前正式可解释质量实现，`IncrementalBuffer` 是当前正式在线选择实现；二者均为确定性结构化组件，不冒充监督模型或离线增量训练。
 
 ## MVP/reference 边界
 
@@ -37,7 +37,7 @@ Pipeline 将单帧输入编排为 `SceneResult`、`QualityResult`、`StrategyRes
 - 正式模型不得修改 `V1Pipeline` 调用顺序，应通过 `PipelineComponents` 替换组件。
 - `build_formal_pipeline()` 是本地正式 Scene/Decision/Detector 装配，不替换 `build_v1_demo_pipeline()` 的 reference 默认用途。
 
-**退役条件：**只有 Scene、Quality/Decision、默认 Detector、IR/SAR Detector、IncrementalSelector 和部署 backend 均完成登记与集成验收，且正式装配入口覆盖正常、空结果和 fallback 后，才能停止默认使用 `build_v1_demo_pipeline()`。当前 `formal_v1` 已满足其中 Scene/Decision/IR/SAR Detector 的本地装配门槛，但 Quality、IncrementalSelector 和部署 backend 尚未完成正式替换。V1 编排器、Router、factory 和模型注册继续保留；reference 测试如仍有价值，应迁入测试夹具或独立 reference 区。
+**退役条件与长期保留：**`build_v1_demo_pipeline()` 作为无权重 CI、接口联调和 fallback 演示入口继续保留，不再把它的存在视为未完成，因此当前没有整链退役计划。`formal_v1` 已完成 Scene、Decision、IR/SAR Detector、可解释 Quality、metadata-only IncrementalSelector 和 CPU ONNX backend 的本地装配；仅官方增量候选晋级与真实 Ascend backend 属于外部后续。V1 编排器、Router、factory 和模型注册继续作为正式基础。
 
 ## 上一版与当前版
 

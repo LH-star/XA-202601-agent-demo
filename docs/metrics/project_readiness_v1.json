@@ -1,0 +1,98 @@
+{
+  "schema_version": "xa_project_readiness_v1",
+  "status": "ready_except_external_blockers",
+  "internal_gates": [
+    {
+      "gate_id": "contracts_v1",
+      "status": "passed",
+      "evidence": [
+        "common/contracts_v1.py",
+        "schemas/pipeline_result.schema.json"
+      ]
+    },
+    {
+      "gate_id": "canonical_data",
+      "status": "passed",
+      "evidence": [
+        "configs/data_split_v1.yaml",
+        "docs/base_split_manifest.csv"
+      ]
+    },
+    {
+      "gate_id": "scene_v1",
+      "status": "passed",
+      "evidence": [
+        "docs/metrics/scene_v1.json"
+      ]
+    },
+    {
+      "gate_id": "det_ir_v1",
+      "status": "passed",
+      "evidence": [
+        "docs/metrics/det_ir_v1.json"
+      ]
+    },
+    {
+      "gate_id": "det_sar_v1",
+      "status": "passed",
+      "evidence": [
+        "docs/metrics/det_sar_v1.json"
+      ]
+    },
+    {
+      "gate_id": "decision_v2_review",
+      "status": "passed",
+      "evidence": [
+        "docs/metrics/decision_v2_gpu_handoff.json"
+      ]
+    },
+    {
+      "gate_id": "formal_onnx_pipeline",
+      "status": "passed",
+      "evidence": [
+        "docs/metrics/pipeline_onnx_v1_smoke.json",
+        "configs/model_registry.yaml"
+      ]
+    },
+    {
+      "gate_id": "deployment_preflight",
+      "status": "passed",
+      "evidence": [
+        "docs/metrics/deployment_preflight_v1.json"
+      ]
+    },
+    {
+      "gate_id": "incremental_retrain_gate",
+      "status": "passed",
+      "evidence": [
+        "docs/metrics/incremental_round_1_gpu_handoff.json"
+      ]
+    }
+  ],
+  "external_blockers": [
+    {
+      "blocker_id": "official_incremental_evaluation",
+      "status": "blocked_external",
+      "reason": "official_incremental_test_set_required_for_new_map50_and_krr"
+    },
+    {
+      "blocker_id": "ascend_310b_validation",
+      "status": "blocked_external",
+      "reason": "real_cann_atc_acl_and_ascend_310b_environment_required"
+    },
+    {
+      "blocker_id": "competition_submission_bundle",
+      "status": "blocked_external",
+      "reason": "final_bundle_waits_for_official_incremental_and_ascend_evidence"
+    }
+  ],
+  "local_prerequisites": {
+    "checked": false,
+    "resources": []
+  },
+  "summary": {
+    "internal_passed": 9,
+    "internal_failed": 0,
+    "external_blockers": 3
+  }
+}

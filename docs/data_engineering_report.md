@@ -98,6 +98,15 @@ python -m tools.bootstrap_local_data --source "D:\path\to\datasets_r1_base_train
 | val | 104 |
 | test | 106 |
 
+为避免不同成员自行重新划分，仓库同时冻结了按传感器拆分的 canonical view：
+
+| sensor_type | train / val / test |
+| --- | --- |
+| IR | IR train/val/test = 380/77/83 |
+| SAR | SAR train/val/test = 160/27/23 |
+
+两个传感器视图合并后仍严格等于 `540/104/106`，不会额外复制样本，也不会改变任何样本的 split 身份。
+
 采用 group split 的原因：文件编号相邻的样本可能存在相似场景、相似成像条件或相近采样来源。如果直接随机打散，训练集和验证/测试集之间可能出现相邻样本泄漏。`group-span=10` 将相邻编号样本按组划分，减少泄漏风险。
 
 ## 5. YOLO 数据格式转换
@@ -171,10 +180,10 @@ tools/make_processed_yolo_dataset.py
 结论：
 
 - raw 是主基准，默认训练和答辩展示以 raw 为主。
-- denoise 小幅提升 Recall、mAP50 和 mAP50-95，可作为候选预处理策略继续验证。
+- denoise 小幅提升 Recall、mAP50 和 mAP50-95，保留为可复现实验候选，但不替换 raw 主基准。
 - CLAHE 对 mAP50-95 有轻微提升，但 Precision、Recall、mAP50 下降，不适合作为默认全局预处理。
 - sharpen 造成 Recall 和 mAP50 明显下降，不适合作为默认全局预处理。
-- 后续重点验证 denoise_light、denoise_medium、denoise_strong 和 SAR denoise，而不是继续扩大 CLAHE/sharpen 方向。
+- `denoise_light/medium/strong` 与 SAR-only denoise 的生成能力和参数记录已交付；增强候选研究已收口，不再作为比赛交付阻塞项。
 
 ## 8. 场景识别数据支持
 
@@ -216,7 +225,7 @@ sensor_type
 scene_label
 ```
 
-当前 stage：
+基础数据 stage：
 
 ```text
 base_train
@@ -224,7 +233,9 @@ base_val
 base_test
 ```
 
-用途：同学 5 可基于该清单构建 base 阶段训练、验证和测试。当前不随意创造新类别，后续如有新增数据或新增类别，再扩展 `incremental_round_1` 等阶段。
+用途：同学 5 可基于该清单构建 base 阶段训练、验证和测试。
+
+官方 R2 Round 1 增量训练包已经独立审计和准备：共 140 张图像、140 个标签、1006 个 bbox，其中 IR 100、SAR 40，新增类别 ID 固定为 4/5。增量训练入口只接受 `split=incremental`、`stage=incremental_round_1` 的新类标注视图，并拒绝 base 图像和标签。准备过程只读原始包，无 fatal 排除样本；正式精度仍必须等待官方增量测试集，不能用训练数据代替测试结果。
 
 ## 10. 公共 Dataset 读取层
 
@@ -257,7 +268,7 @@ from data_pipeline.dataset import pil_to_chw_float32
 | 同学 5 增量学习 | 使用 `docs/incremental_split_manifest.csv`。 |
 | 同学 6 部署 | 复用预处理逻辑，并记录部署端预处理耗时。 |
 
-## 12. 当前完成度与后续工作
+## 12. 当前完成度与外部待办
 
 已完成：
 
@@ -268,18 +279,11 @@ from data_pipeline.dataset import pil_to_chw_float32
 - YOLO 数据格式转换。
 - raw、CLAHE、denoise、sharpen 第一轮增强对比。
 - denoise 参数细化与 SAR 分模态增强候选生成能力。
+- 增强候选研究已收口，raw 保持正式默认，候选版本不覆盖原图。
 - 场景识别 manifest。
 - 增量学习 manifest。
+- R2 Round 1 增量数据审计、IR/SAR 独立视图、训练隔离和 GPU 重训交接。
 - 公共 Dataset 读取层。
 - 组内交接文档和字段 schema。
 
-后续工作：
-
-- 手动跑 `denoise_light/medium/strong/SAR denoise` 的 YOLO 训练。
-- 同学 3 完成场景识别模型。
-- 同学 4 完成检测模型调优。
-- 同学 5 完成增量学习策略。
-- 同学 1 完成系统集成。
-- 同学 6 完成部署适配和端侧耗时记录。
-
-数据工程岗位当前已经达到比赛级交付的接口完整度，后续主要补充更多实验结果和与模型模块的最终联调。
+数据工程岗位的仓库内工作已经收尾。项目剩余事项不是继续试验数据增强，而是三个外部依赖：官方增量测试集到达后评估 New-mAP50、旧类保持率和 KRR；在真实昇腾 310B 环境完成 ATC/ACL、OM、FPS 和 P95 验证；最后汇编比赛提交包、报告和演示视频。在这些输入到达前，现有 manifest、固定划分、哈希审计和本地 bootstrap 是团队唯一的数据事实源。

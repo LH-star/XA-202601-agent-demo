@@ -28,7 +28,7 @@ python -m pip install -r deployment/requirements.txt
 
 ## 当前状态
 
-`partial`：
+`cpu_preflight_complete`：
 
 当前已完成 W1 ONNX 交付规范、四个正式模型的固定部署 spec、ONNX 文件检查、ONNX Graph 验证、输入输出规格检查、SHA256 校验、Opset 检查、动态轴检查、ONNX Runtime CPU 推理验证、参考输出比较、CPU Benchmark 和报告生成；`OnnxSceneAnalyzer`、`OnnxDecisionEngine` 与 `OnnxYoloDetector` 已通过 `pipeline.formal` 的 `onnx` 入口真实接入。ATC 命令生成器已完成无设备 dry-run，尚未执行真实 ATC 转换。
 
