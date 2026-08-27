@@ -170,3 +170,92 @@ Run `git status --short` and `git diff --check`. Confirm the commit contains onl
 ```text
 docs: add XA-202601 overall design report
 ```
+
+### Task 6: Freeze the user-edited report and add revision assertions
+
+**Files:**
+- Modify: `docs/XA-202601总体方案设计报告.docx`
+- Create: `artifacts/overall_design_report_revision/content_validation.json`
+
+- [ ] **Step 1: Verify the editing baseline**
+
+Open the DOCX with `python-docx` and require the six member names `李楠、朱锦钊、朱捷斐、吕娇、周文欣、李秋梦` before making any change. Compute and record the baseline SHA256 so the user-edited file can be distinguished from the previous generated report.
+
+- [ ] **Step 2: Run revision assertions before editing**
+
+Require the current report to contain the old phrases below, proving that the intended edit locations still exist:
+
+```text
+不能通过读取文件名提升指标
+开展不读取文件名的困难样本分析
+不从文件名直接产生正式结果
+```
+
+Also locate the team-table row whose first cell is `李秋梦`. Abort without saving if the names or edit anchors do not match.
+
+- [ ] **Step 3: Record the pre-edit result**
+
+Write `content_validation.json` under `artifacts/` with the baseline SHA256, all matched paragraph/table anchors and `pre_edit_ok=true`. Do not track this QA artifact.
+
+### Task 7: Apply the approved local content revision
+
+**Files:**
+- Modify: `docs/XA-202601总体方案设计报告.docx`
+
+- [ ] **Step 1: Replace the scene-input rationale**
+
+State that online inference accepts image pixels and trusted Contracts v1 fields; filenames are offline data-governance metadata rather than model features. Explain that constructing `air/sea/urban/forest` from filename fragments creates target leakage, invalidates evaluation and fails when the official test set masks identifying filename information. Require formal scene results to come from pixel-derived logits/softmax.
+
+- [ ] **Step 2: Replace difficult-sample wording**
+
+State that offline error analysis may use filenames only to locate records. It must not use them as a training feature or online decision input; the analysis should use confusion matrices, confidence distributions and representative image crops to diagnose IR air/sea confusion.
+
+- [ ] **Step 3: Strengthen adjacent engineering rationale**
+
+Explain that optional `transform` avoids double normalization across the shared Dataset, PT/ONNX wrappers and deployment backends; group split limits neighboring-frame leakage; immutable raw plus separate processed candidates preserves sample identity, rollback and fair comparison.
+
+- [ ] **Step 4: Update Li Qiumeng's role without overstating deployment**
+
+Change the team row to:
+
+```text
+负责模块：GPU 训练计算、deployment
+主要交付：Decision v2 与 IR/SAR 增量 Round 1 GPU 计算；训练日志、指标、权重、环境版本、SHA256 和交接包回传；ONNX 检查及 ATC/OM/ACL、310B 部署准备
+```
+
+Add a short explanation that model promotion remains controlled by fixed validation gates and registry approval, while OM/ACL/310B results remain pending target hardware.
+
+- [ ] **Step 5: Preserve identity and formatting**
+
+Do not alter any member name, chapter order, figure, table count, style definition, page settings or external-blocker status. Save back to the same DOCX path.
+
+### Task 8: Validate, render and commit the revision
+
+**Files:**
+- Verify: `docs/XA-202601总体方案设计报告.docx`
+- Modify: `artifacts/overall_design_report_revision/content_validation.json`
+- Create: `artifacts/overall_design_report_revision/render/report.pdf`
+- Create: `artifacts/overall_design_report_revision/render/page-*.png`
+
+- [ ] **Step 1: Run post-edit content assertions**
+
+Require all six member names and these terms: `输入契约、标签泄漏、匿名化、logits、softmax、GPU、Decision v2、增量 Round 1、SHA256` and `310B`. Require the three old phrases from Task 6 to be absent. Confirm that official incremental metrics and real 310B measurements remain explicitly pending.
+
+- [ ] **Step 2: Update Word fields and render**
+
+Use Microsoft Word COM to update fields and the TOC, save the DOCX, export PDF, and rasterize every page with Poppler. Reopen the saved DOCX and repeat the post-edit assertions because Word may rewrite package XML.
+
+- [ ] **Step 3: Inspect every page**
+
+Check every rendered page for overlap, clipping, blank pages, broken tables, missing Chinese glyphs, stale TOC entries and awkward page breaks. Fix only affected paragraphs or table widths, then rerender until clean.
+
+- [ ] **Step 4: Run repository verification**
+
+Run the complete test suite with the project virtual environment, followed by `git diff --check` and `git status --short`. Expected result: all existing tests pass and only the approved spec, plan and DOCX are changed or committed.
+
+- [ ] **Step 5: Commit the revised report**
+
+```powershell
+git add -f docs/XA-202601总体方案设计报告.docx
+git commit -m "docs: strengthen report rationale and GPU role"
+```
