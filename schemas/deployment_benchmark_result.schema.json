@@ -3,16 +3,20 @@
   "$id": "https://xa-202601.local/schemas/deployment_benchmark_result.schema.json",
   "type": "object",
   "additionalProperties": false,
-  "required": ["benchmark_id", "backend", "model_versions", "warmup_runs", "measured_runs", "avg_latency_ms", "p95_latency_ms", "end_to_end_fps", "warnings", "contract_version"],
+  "required": ["benchmark_id", "backend", "sensor_type", "model_versions", "warmup_runs", "measured_runs", "min_latency_ms", "avg_latency_ms", "p50_latency_ms", "p95_latency_ms", "max_latency_ms", "end_to_end_fps", "warnings", "contract_version"],
   "properties": {
     "contract_version": {"const": "1.0"},
     "benchmark_id": {"type": "string", "minLength": 1},
     "backend": {"type": "string", "minLength": 1, "pattern": "^[a-z][a-z0-9_]*$"},
+    "sensor_type": {"enum": ["IR", "SAR", "UNKNOWN"]},
     "model_versions": {"type": "array", "items": {"type": "string", "minLength": 1}},
     "warmup_runs": {"type": "integer", "minimum": 0},
     "measured_runs": {"type": "integer", "minimum": 1},
+    "min_latency_ms": {"type": "number", "minimum": 0},
     "avg_latency_ms": {"type": "number", "minimum": 0},
+    "p50_latency_ms": {"type": "number", "minimum": 0},
     "p95_latency_ms": {"type": "number", "minimum": 0},
+    "max_latency_ms": {"type": "number", "minimum": 0},
     "end_to_end_fps": {"type": "number", "minimum": 0},
     "warnings": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1, "pattern": "^[a-z][a-z0-9_]*$"}}
   }

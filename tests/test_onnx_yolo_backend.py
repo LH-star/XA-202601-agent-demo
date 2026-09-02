@@ -1,4 +1,6 @@
 from pathlib import Path
+import subprocess
+import sys
 
 import numpy as np
 import pytest
@@ -91,3 +93,25 @@ def test_onnx_yolo_detector_rejects_unexpected_output_channel_count(tmp_path: Pa
 
     with pytest.raises(RecoverableModelError, match="unexpected output shape"):
         detector.detect(make_item(tmp_path), make_request())
+
+
+def test_onnx_yolo_decoder_import_does_not_require_onnxruntime() -> None:
+    script = """
+import builtins
+original = builtins.__import__
+def guarded(name, *args, **kwargs):
+    if name.startswith('onnxruntime'):
+        raise ImportError('onnxruntime intentionally unavailable')
+    return original(name, *args, **kwargs)
+builtins.__import__ = guarded
+from detection.onnx_backend import OnnxYoloDetector
+assert OnnxYoloDetector.__name__ == 'OnnxYoloDetector'
+"""
+    completed = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=Path(__file__).resolve().parents[1],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr

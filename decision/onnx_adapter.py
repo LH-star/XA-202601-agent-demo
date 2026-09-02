@@ -8,7 +8,7 @@ import numpy as np
 
 from common.contracts import QualityResult, SceneResult, SensorType, StrategyResult
 from common.errors import BackendUnavailable, RecoverableModelError
-from decision.model import DECISION_CLASSES, build_decision_features
+from decision.features import DECISION_CLASSES, build_decision_features_numpy
 from deployment.onnx_runtime_backend import ONNXRuntimeBackend
 
 
@@ -40,14 +40,7 @@ class OnnxDecisionEngine:
                 strategy_version=self.model_version,
                 warnings=("unknown_sensor",),
             )
-        input_value = (
-            build_decision_features(scene, quality)
-            .unsqueeze(0)
-            .detach()
-            .cpu()
-            .numpy()
-            .astype(np.float32, copy=False)
-        )
+        input_value = build_decision_features_numpy(scene, quality)
         try:
             outputs = self.runtime.run(input_value)
             logits = np.asarray(outputs[0], dtype=np.float32)

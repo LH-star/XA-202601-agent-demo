@@ -5,12 +5,11 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
 
 from common.contracts import ImageInput, SceneLabel, SceneResult
 from common.errors import BackendUnavailable, RecoverableModelError
 from deployment.onnx_runtime_backend import ONNXRuntimeBackend
-from scene_understanding.preprocessing import build_scene_evaluation_transform
+from scene_understanding.numpy_preprocessing import scene_to_nchw_float32
 
 
 _SCENE_LABELS = (SceneLabel.AIR, SceneLabel.SEA, SceneLabel.URBAN, SceneLabel.FOREST)
@@ -28,12 +27,9 @@ class OnnxSceneAnalyzer:
             self.runtime = ONNXRuntimeBackend(self.model_path)
         except Exception as exc:
             raise BackendUnavailable(f"unable to load scene ONNX model: {exc}") from exc
-        self.transform = build_scene_evaluation_transform()
 
     def analyze(self, item: ImageInput, trace_id: str) -> SceneResult:
-        image = Image.fromarray(item.image) if isinstance(item.image, np.ndarray) else item.image
-        tensor = self.transform(image).unsqueeze(0)
-        input_value = tensor.detach().cpu().numpy().astype(np.float32, copy=False)
+        input_value = scene_to_nchw_float32(item.image)
         try:
             outputs = self.runtime.run(input_value)
             logits = np.asarray(outputs[0], dtype=np.float32)

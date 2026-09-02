@@ -17,14 +17,15 @@ def _dumps(payload: object) -> str:
 def main(
     argv: list[str] | None = None,
     *,
-    collector: Callable[[], dict[str, object]] = collect_environment,
+    collector: Callable[..., dict[str, object]] = collect_environment,
 ) -> int:
     parser = argparse.ArgumentParser(description="Audit an Ascend board environment without changing it.")
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--python-executable", default="python3.10")
     args = parser.parse_args(argv)
 
     try:
-        payload = collector()
+        payload = collector(python_executable=args.python_executable)
     except ProbeExecutionError as exc:
         print(_dumps({"ok": False, "error": str(exc)}), end="")
         return 2

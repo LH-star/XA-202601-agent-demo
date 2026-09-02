@@ -9,9 +9,9 @@ import json
 from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
 import shlex
-import shutil
 import subprocess
-from typing import Any, Mapping
+from datetime import datetime, timezone
+from typing import Any, Callable, Mapping
 
 import yaml
 
@@ -220,6 +220,125 @@ def build_atc_command(
     ]
 
 
+def _process_payload(process: subprocess.CompletedProcess[str]) -> dict[str, object]:
+    return {
+        "returncode": process.returncode,
+        "stdout": process.stdout,
+        "stderr": process.stderr,
+    }
+
+
+def execute_conversion(
+    spec: DeploymentSpec,
+    *,
+    repository_root: str | Path,
+    output_prefix: Path,
+    soc_version: str,
+    cann_version: str,
+    run: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+    atc_binary: str = "atc",
+) -> dict[str, object]:
+    """Run ATC once and return evidence only for a newly generated OM artifact."""
+
+    root = Path(repository_root).resolve()
+    source_sha256 = validate_model_artifact(spec, repository_root=root)
+    command = build_atc_command(
+        spec,
+        soc_version=soc_version,
+        output_prefix=output_prefix,
+        atc_binary=atc_binary,
+    )
+    portable_prefix = _portable_output_prefix(output_prefix)
+    om_relative_path = Path(f"{portable_prefix}.om")
+    om_path = root / om_relative_path
+    if om_path.exists():
+        raise DeploymentSpecError(f"refusing to overwrite existing OM artifact: {om_path}")
+    om_path.parent.mkdir(parents=True, exist_ok=True)
+
+    try:
+        help_process = run(
+            [atc_binary, "--help"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            shell=False,
+            check=False,
+        )
+        conversion_process = run(
+            command,
+            cwd=root,
+            capture_output=True,
+            text=True,
+            shell=False,
+            check=False,
+        )
+    except FileNotFoundError as exc:
+        return {
+            "status": "fail",
+            "error": "atc_unavailable",
+            "model_id": spec.model_id,
+            "source_sha256": source_sha256,
+            "soc_version": soc_version,
+            "cann_version": cann_version,
+            "command": command,
+            "command_text": shlex.join(command),
+            "executed": False,
+            "atc_verified": False,
+            "stderr": str(exc),
+        }
+
+    report: dict[str, object] = {
+        "model_id": spec.model_id,
+        "registry_model_id": spec.registry_model_id,
+        "model_version": spec.model_version,
+        "source_sha256": source_sha256,
+        "opset_version": spec.opset_version,
+        "soc_version": soc_version,
+        "cann_version": cann_version,
+        "command": command,
+        "command_text": shlex.join(command),
+        "executed": True,
+        "atc_help": _process_payload(help_process),
+        "returncode": conversion_process.returncode,
+        "stdout": conversion_process.stdout,
+        "stderr": conversion_process.stderr,
+        "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+    }
+    if conversion_process.returncode != 0:
+        return report | {"status": "fail", "error": "atc_failed", "atc_verified": False}
+    if not om_path.is_file():
+        return report | {"status": "fail", "error": "atc_succeeded_without_om", "atc_verified": False}
+
+    return report | {
+        "status": "pass",
+        "atc_verified": True,
+        "om_path": om_relative_path.as_posix(),
+        "om_sha256": _sha256_file(om_path),
+        "om_size_bytes": om_path.stat().st_size,
+    }
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def write_conversion_report(report: Mapping[str, object], path: str | Path) -> None:
+    """Atomically write a standards-compliant conversion evidence document."""
+
+    report_path = Path(path)
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path = report_path.with_name(f".{report_path.name}.tmp")
+    temporary_path.write_text(
+        json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + "\n",
+        encoding="utf-8",
+    )
+    temporary_path.replace(report_path)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Validate an ONNX handoff and prepare ATC conversion.")
     parser.add_argument("--spec", required=True)
@@ -261,31 +380,15 @@ def main() -> None:
         "atc_verified": False,
     }
     if args.execute:
-        if shutil.which(command[0]) is None:
-            raise DeploymentSpecError("ATC executable is not available on PATH")
-        (repository_root / output_prefix).parent.mkdir(parents=True, exist_ok=True)
-        process = subprocess.run(
-            command,
-            cwd=repository_root,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        report.update(
-            status="pass" if process.returncode == 0 else "fail",
-            executed=True,
-            atc_verified=process.returncode == 0,
-            returncode=process.returncode,
-            stdout=process.stdout,
-            stderr=process.stderr,
+        report = execute_conversion(
+            spec,
+            repository_root=repository_root,
+            output_prefix=output_prefix,
+            soc_version=args.soc_version,
+            cann_version=args.cann_version,
         )
 
-    report_path = Path(args.report)
-    report_path.parent.mkdir(parents=True, exist_ok=True)
-    report_path.write_text(
-        json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + "\n",
-        encoding="utf-8",
-    )
+    write_conversion_report(report, args.report)
     print(json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False))
     if report["status"] == "fail":
         raise SystemExit(1)
