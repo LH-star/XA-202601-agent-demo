@@ -8,7 +8,7 @@ ONNX/OM backend 放在对应 `SceneAnalyzer`、`DecisionEngine` 或 `Detector` �
 
 ## 模块职责
 
-接收模型负责人交付的场景、任务决策、检测和增量候选 ONNX，完成模型检查、CPU 对照、ATC 转换、CANN/ACL 推理、端到端计时和板端工程打包。获得真实 310B 设备后再完成所有正式模型的 OM、量化、FPS/mAP 实测与演示视频；没有真实设备不得声明板端结果。
+接收模型负责人交付的场景、任务决策、检测和增量候选 ONNX，完成模型检查、CPU 对照、ATC 转换、CANN/ACL 推理、端到端计时和板端工程打包。`scene_v1`、`decision_v1`、`det_ir_v1` 与 `det_sar_v1` 已在真实 Ascend310B4 上完成 OM、ACL 和正式 Pipeline 验证；增量候选仍需单独完成同一验收流程。没有真实设备不得把 CPU 或 mock 结果声明为板端结果。
 
 ## 代码放置位置
 
@@ -30,7 +30,7 @@ python -m pip install -r deployment/requirements.txt
 
 `cpu_preflight_complete`：
 
-当前已完成 W1 ONNX 交付规范、四个正式模型的固定部署 spec、ONNX 文件检查、ONNX Graph 验证、输入输出规格检查、SHA256 校验、Opset 检查、动态轴检查、ONNX Runtime CPU 推理验证、参考输出比较、CPU Benchmark 和报告生成；`OnnxSceneAnalyzer`、`OnnxDecisionEngine` 与 `OnnxYoloDetector` 已通过 `pipeline.formal` 的 `onnx` 入口真实接入。ATC 命令生成器已完成无设备 dry-run，尚未执行真实 ATC 转换。
+当前已完成 W1 ONNX 交付规范、四个基础正式模型的固定部署 spec、ONNX 文件检查、ONNX Graph 验证、输入输出规格检查、SHA256 校验、Opset 检查、动态轴检查、ONNX Runtime CPU 推理验证、参考输出比较、CPU Benchmark 和报告生成；`OnnxSceneAnalyzer`、`OnnxDecisionEngine` 与 `OnnxYoloDetector` 已通过 `pipeline.formal` 的 `onnx` 入口真实接入。四个基础模型已在 Ascend310B4/CANN 环境完成真实 ATC 转换、OM 加载与 ACL 适配。
 
 当前实现支持在普通 CPU 环境下完成 ONNX 模型交付验收和性能参考，包括：
 
@@ -43,9 +43,9 @@ python -m pip install -r deployment/requirements.txt
 - ATC 转换前的 registry、模型文件、SHA256、静态 shape 和 SoC 参数门禁
 - 默认只生成命令与审计报告、必须显式 `--execute` 才调用 ATC 的转换入口
 
-真实 Ascend 310B 环境相关的 ATC 转换、OM 推理、CANN/ACL backend、量化和板端 FPS/mAP 实测仍待设备到位后完成。
+`ascend310b4_acl` 正式 Pipeline 已在真实板端完成 Scene、Decision、IR Detector 与 SAR Detector 的顺序单帧 warm benchmark：10 次 warmup、30 次测量，IR 平均延迟 `66.92 ms`、`14.94 FPS`，SAR 平均延迟 `66.06 ms`、`15.14 FPS`。这证明基础链路可运行，不代表检测 mAP、冷启动性能或增量候选部署结论。
 
-没有真实设备不得声明板端部署结果。
+增量候选 ONNX/OM、量化专项和官方最终评分仍待完成；未上板的资源不得声明为 310B 成果。
 
 ### 当前代码与实际作用
 
@@ -80,25 +80,26 @@ python -m pip install -r deployment/requirements.txt
 
 Contracts v1 已定义 `DeploymentTimingResult` 和 `DeploymentBenchmarkResult`，当前部署模块已完成 CPU/mock 验证闭环，可用于模型交付前检查和性能参考。
 
-当前结论：部署模块已具备 ONNX 检查、CPU backend、benchmark、全模型 CPU ONNX Pipeline 接入和可审计 ATC 转换前门禁；IR/SAR Detector 的 ONNX 解码、host NMS、原图坐标恢复与 PT 对齐已完成。真实 Ascend 310B 环境下的 ATC 执行、OM 转换、CANN/ACL 推理和板端性能结果仍待设备到位后完成。
+当前结论：部署模块已具备 ONNX 检查、CPU backend、benchmark、全模型 CPU ONNX Pipeline 接入和可审计 ATC 门禁；IR/SAR Detector 的 ONNX 解码、host NMS、原图坐标恢复与 PT 对齐已完成。当前已登记并上板的所有正式模型为基础四模型，其真实 Ascend310B4 ATC、OM、CANN/ACL 推理和正式 Pipeline 性能结果已获得；尚未晋级的增量候选仍是该模块的未完成部署范围。
 
 ## MVP/reference 边界
 
 - 本目录当前包含 ONNX Runtime CPU backend、模型检查工具和 CPU benchmark，可用于模型交付前验收和 CPU 性能参考。
 - Contracts 中的计时和 benchmark 结果类型属于正式公共基础，用于统一接口和结果格式，不代表真实设备部署成果。
 - CPU/mock 测试只能验证接口、推理流程和统计口径，不能替代昇腾 310B 实测。
+- `ascend310b4_acl` 是已验证的基础四模型真实设备 backend；IR/SAR 的 FP16 原始张量会与 FP32 参考值存在数值差异，验收采用已登记的语义后处理与原图坐标结果，不把该差异静默忽略。
 - 部署 backend 应封装在对应 `SceneAnalyzer`、`DecisionEngine` 或 `Detector` 适配器内部，不能把设备私有输出泄露给 Pipeline。
 - `--artifact-kind toy` 用于开发和 CI 验证，`formal` 用于正式模型验收，toy 结果不得登记为正式模型结果。
 - `hybrid_onnx` 明确表示 Scene/Decision 走 CPU ONNX Runtime、Detector 走 PyTorch；`onnx` 表示三类模型都走 CPU ONNX Runtime。二者都不是 OM、ACL 或 310B 成果。
 
-**退役条件：**当前 CPU/mock reference 用于开发验证和 CI，不作为最终部署路径。未来若真实 Ascend backend 完成一致性测试、设备实测和模型资源登记，并且 Pipeline 不再依赖 mock 时，才能从默认运行路径移除；仍用于 CI 的 mock 应保留在测试夹具中。
+**退役条件：**CPU/mock reference 用于开发验证和 CI，不作为设备结果路径。基础四模型的真实 Ascend backend 已完成一致性测试、设备实测和 Pipeline 装配；增量候选完成同一资源登记、语义一致性和设备实测后，才能进入正式设备装配。仍用于 CI 的 mock 应保留在测试夹具中。
 
 ### 负责人接下来要完成的事项
 
 - 与同学 3/4/5 核对场景、决策、检测和增量候选模型的输入名、shape、dtype、opset 和输出结构，确保正式模型符合交付规范。
 - 根据正式模型 spec 完成模型接入验证，确保 ONNX Runtime CPU 验证结果与模型方提供结果一致。
-- 获得真实 Ascend/CANN 环境后实现正式模型的 ATC 转换、ACL 推理和 OM 部署。
-- 完成真实设备上的量化、FPS/mAP 实测，并按照完整单帧链路输出端侧性能报告；没有设备时不得宣称板端部署完成。
+- 将增量候选按已验证的 Ascend310B4 资源规范完成 ATC、OM、ACL、语义一致性和端到端 benchmark。
+- 在不改变竞赛指标口径的前提下，补充量化专项、最终模型版本登记和比赛要求的端侧证据；FPS 不替代检测 mAP 或官方 New-mAP50/KRR。
 
 ## 模型预处理交接规范
 

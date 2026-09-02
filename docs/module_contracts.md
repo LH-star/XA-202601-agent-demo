@@ -8,7 +8,7 @@ Contracts v1 的实施分三步：
 
 1. PR1 新增 `common/contracts_v1.py`、`common/interfaces.py`、序列化规则、11 个 JSON Schema 和契约测试。
 2. PR2 已将 Pipeline、baseline、YOLO adapter、候选选择和 Demo 迁移到 v1；`common/contracts.py` 已删除 legacy dataclass 并稳定重新导出 Contracts v1。
-3. PR3 规划包括正式模型注册、CPU/设备 backend、CI 和自动门禁。当前模型注册和 Scene/Decision/Detector 的 CPU ONNX backend 已实现；Ascend backend 与 GitHub Actions 尚未实现，不得把规划写成完成状态。
+3. PR3 规划包括正式模型注册、CPU/设备 backend、CI 和自动门禁。当前模型注册、Scene/Decision/Detector 的 CPU ONNX backend 以及基础四模型的真实 Ascend310B4 OM/ACL backend 已实现；GitHub Actions、增量候选 OM/ACL 与官方最终评分仍未完成，不得把这些规划写成完成状态。
 
 业务代码在 PR2 之后只能使用：
 
@@ -279,7 +279,7 @@ result = pipeline.run(item)
 
 ### 当前状态与正式替换
 
-Contracts v1、Router、factory、模型注册基础和 reference Pipeline 已完成。Issue #34 的 KRR 契约、`SceneDescriptionResult` 和 `validate_functional_model_assembly()` 契约门禁已完成。三种功能固定为场景理解、任务决策和目标检测，IR/SAR 两个 Detector 只算目标检测一种功能，不能替代任务决策。`pipeline.formal.build_formal_pipeline()` 已验证 registry SHA256 并装配本地 `scene_v1`、`decision_v1`、`det_ir_v1`、`det_sar_v1`，且通过真实 IR/SAR 单帧 smoke；它不修改 `pipeline/v1_controller.py` 的公共编排语义。默认 Demo、质量和增量 selector 仍包含 reference/proxy，GitHub Actions 与 Ascend 实测尚未实现。
+Contracts v1、Router、factory、模型注册基础和 reference Pipeline 已完成。Issue #34 的 KRR 契约、`SceneDescriptionResult` 和 `validate_functional_model_assembly()` 契约门禁已完成。三种功能固定为场景理解、任务决策和目标检测，IR/SAR 两个 Detector 只算目标检测一种功能，不能替代任务决策。`pipeline.formal.build_formal_pipeline()` 已验证 registry SHA256 并装配本地 `scene_v1`、`decision_v1`、`det_ir_v1`、`det_sar_v1`，且通过真实 IR/SAR 单帧 smoke；它不修改 `pipeline/v1_controller.py` 的公共编排语义。基础四模型已通过真实 Ascend310B4 OM/ACL Pipeline，默认 Demo、质量和增量 selector 仍包含 reference/proxy，GitHub Actions、增量候选 OM/ACL 与官方最终评分尚未实现。
 
 ### 验收命令
 
@@ -703,7 +703,7 @@ assert isinstance(result, DetectionResult)
 
 ### 当前状态与正式替换
 
-当前已有 ONNX 检查、CPU benchmark、通用 Runtime、Scene/Decision/Detector typed adapter，以及四个正式模型的固定部署 spec 和 ATC dry-run 门禁；`onnx` formal Pipeline 已把三类 ONNX 模型接入，Detector 使用 host NMS 并恢复原图坐标。dry-run 只证明 registry、SHA256、静态输入和命令参数可审计，不证明 ATC 已成功或 OM 已生成。没有真实 Ascend 实测；任何 FPS 或延迟必须标注 backend、设备、warmup 和 measured runs。OM/ACL 和 310B 结果仍待交付，最终必须覆盖所有正式模型，并通过对应 SceneAnalyzer、DecisionEngine 或 Detector adapter 接入。
+当前已有 ONNX 检查、CPU benchmark、通用 Runtime、Scene/Decision/Detector typed adapter，以及四个基础正式模型的固定部署 spec 和 ATC 门禁；`onnx` formal Pipeline 已把三类 ONNX 模型接入，Detector 使用 host NMS 并恢复原图坐标。`scene_v1`、`decision_v1`、`det_ir_v1` 与 `det_sar_v1` 已完成真实 Ascend310B4 ATC、OM、ACL 和单帧正式 Pipeline 验收。顺序单帧 warm benchmark（10 次 warmup、30 次测量）为 IR `14.94 FPS`、SAR `15.14 FPS`，backend 为 `ascend310b4_acl`；任何 FPS 仍必须标注 backend、设备与统计口径，且不替代检测 mAP。增量候选 OM/ACL、量化专项与官方最终评分仍待交付，不能因基础模型结果而标记完成。
 
 ### 验收命令
 

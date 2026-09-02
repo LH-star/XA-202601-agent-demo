@@ -526,7 +526,7 @@ python -m pytest -q
 
 **资源与报告：**ONNX/OM 和设备侧资源放在 `artifacts/models/deployment/<model_id>/` 或对应模型目录，Git 提交导出配置、输入输出 schema、opset、ATC 命令模板、环境版本、SHA256、benchmark JSON/CSV 和设备测试说明。
 
-**当前任务与依赖：**`W1-S6-01` 导出规范已经完成。`W2-S6-01` 立即重开，可先用明确标记的 toy ONNX 完成检查脚本和测试，随后用场景、决策、检测及增量候选正式 ONNX 重跑一致性验证。`W3-S6-01` 完成 ONNX Runtime CPU backend、benchmark 与 Pipeline 计时接入，最后在可用硬件上补全部正式模型的 OM、ACL 和 310B 实测。Pipeline 已有阶段计时，不再另建一套 Timer。
+**当前任务与依赖：**`W1-S6-01`、`W2-S6-01` 与 `W3-S6-01` 已完成。基础四模型（Scene、Decision、IR Detector、SAR Detector）已完成真实 Ascend310B4 的 ATC、OM、ACL 与正式 Pipeline 验收；后续仅对增量候选重跑同一资源登记、语义一致性与 benchmark 流程。Pipeline 已有阶段计时，不再另建一套 Timer。
 
 **责任分界：**PT→ONNX 由模型负责人完成；同学 6 验证 ONNX 是否符合交付规范，并负责 ONNX→OM 与 ACL/310B。没有正式 ONNX 时可以使用明确标记的 toy model 开发检查工具，但不得把 toy model 结果登记成正式模型结果。
 
@@ -543,7 +543,7 @@ python -m pytest -q
 
 **同学 1 集成：**交付 backend 适配器导入路径、构造参数、模型版本、设备/运行时依赖、CPU fallback 和最小实例化示例。同学 1 负责把适配器装配到正式入口并核对 Pipeline 阶段耗时，不把设备细节写入控制器。
 
-**reference 边界：**当前仓库没有可宣称为正式部署成果的 backend。CPU/mock 只能用于 CI 与接口联调；只有真实后端通过一致性测试、资源登记、设备实测和 Pipeline 装配后，才能更新为正式状态。
+**reference 边界：**CPU/mock 只能用于 CI 与接口联调。基础四模型的 `ascend310b4_acl` backend 已通过一致性测试、资源登记、设备实测和 Pipeline 装配；增量候选 OM/ACL 仍必须单独通过同一验收，不能借用基础模型结果登记为完成。
 
 ## 3. 第 1 周：冻结接口、数据清单和最小 baseline
 
@@ -596,9 +596,9 @@ docs/onnx-export-spec
 | `W3-S3-01` | 同学 3 | 轻量可部署决策策略模型 v1 | W2-S3-01、W2-S4-01/02 | 决策树/小型 MLP、StrategyResult、ONNX、规则 fallback | train/val 收益生成策略监督；test 不生成标签；可注入 Pipeline | 已完成：候选未晋级，规则策略保留 |
 | `W3-S3-02` | 同学 3 | 固定策略 vs 决策策略消融 | W3-S3-01、W2-S4-01/02 | `docs/metrics/strategy_ablation_v1.json`、运行 CSV | 同一 test split、同检测权重完成对比 | 本地完成：`rule_decision_v1` mAP50 `0.720158`，`decision_v1` `0.704986`；不晋级且不在 test 上调参 |
 | `W3-S3-03` | 同学 3 | 场景描述输出与示例分析 | W2-S1-02、W2-S3-01、QualityResult | 可审计场景描述、unknown 语义、样例报告 | 不虚构天气标签；描述可回溯到结构化字段 | 已完成 |
-| `W3-S4-01` | 同学 4 | PT/ONNX/OM 后处理与原图坐标一致性 | W2-S4-01/02 | 后处理配置、坐标恢复、可视化与跨 backend 对照 | 输出原图 `xyxy_pixels`；仅配置为 host 时执行 NMS | 部分完成：PT/ONNX 后处理、坐标恢复和 CPU 对齐已完成；OM/ACL/硬件验收等待昇腾环境 |
+| `W3-S4-01` | 同学 4 | PT/ONNX/OM 后处理与原图坐标一致性 | W2-S4-01/02 | 后处理配置、坐标恢复、可视化与跨 backend 对照 | 输出原图 `xyxy_pixels`；仅配置为 host 时执行 NMS | 已完成：IR/SAR Detector 已完成 PT/ONNX/OM、原图坐标恢复、语义后处理对齐与 Ascend310B4 ACL 验收 |
 | `W3-S5-01` | 同学 5 | 无旧数据 KD/LwF 优化 | W2-S5-01、官方多轮增量数据 | distillation、候选版本和消融表 | 与无蒸馏 baseline 使用同一增量轮次比较 | 实现完成：等待官方增量测试集评估 |
-| `W3-S6-01` | 同学 6 | ONNX Runtime CPU backend、benchmark 与 Pipeline 计时接入 | W2-S6-01、W3-S1-01 | ORT backend、benchmark、Scene/Decision/Detector adapter 与计时接入 | 平均/P95/FPS 与环境可追溯，不重复实现 Pipeline Timer | CPU 范围完成：`onnx` 已接入三类正式模型；OM 与硬件结果转由 W4-S6-02 阻塞 |
+| `W3-S6-01` | 同学 6 | ONNX Runtime CPU backend、benchmark 与 Pipeline 计时接入 | W2-S6-01、W3-S1-01 | ORT backend、benchmark、Scene/Decision/Detector adapter 与计时接入 | 平均/P95/FPS 与环境可追溯，不重复实现 Pipeline Timer | 已完成：CPU ONNX 与基础四模型 Ascend310B4 ACL backend 均已接入；增量候选仍留给 W4-S6-02 |
 
 `W3-S1-01` 发布前必须至少具备正式 Scene adapter、Decision adapter 和 Detector adapter；三个组件必须执行不同功能，IR/SAR 两个检测器不能替代任务决策模型。实现沿用已评审 Contract，不新增平行 Pipeline。正式装配必须提交 `configs/model_registry.yaml`、验证登记 SHA256，确认默认检测器与候选检测器使用兼容的输入/预处理约定，或者在 fallback 时为实际检测器重新构造请求。最终结果必须同时记录 `requested_detector_id`、`resolved_detector_id`、`fallback_used` 和 `fallback_reason`。
 
@@ -616,7 +616,7 @@ docs/onnx-export-spec
 | `W4-S4-01` | 同学 4 | IR/SAR mAP 报告 v1 | W3-S4-01 | det_ir/det_sar 指标、配置和可视化 | raw 与候选处理使用同一 split | 技术证据已完成，最终汇编随比赛包 |
 | `W4-S5-01` | 同学 5 | New-mAP50/KRR 报告 v1 | W3-S5-01 | 无旧数据 baseline/KD/LwF 对比和版本决策 | 每轮指标、更新时间、迭代/收敛和晋级原因完整 | 依赖阻塞 |
 | `W4-S6-01` | 同学 6 | 部署准备报告 v1 | W3-S6-01 | ONNX 检查、CPU benchmark、ATC 模板 | CPU 数据和 310B 实测声明严格区分 | 已完成 |
-| `W4-S6-02` | 同学 6 | 昇腾 310B 全模型实机部署与性能验收 | W4-S6-01、可用 CANN/ATC/ACL 环境和 310B 设备 | Scene/Decision/Detector/增量候选 OM、ATC 日志、ACL 推理、延迟/P95/FPS、设备摘要 | 所有正式模型真实上板；完整单帧链路统计 FPS；不得用 CPU 或模拟数据代替 | 硬件阻塞 |
+| `W4-S6-02` | 同学 6 | 昇腾 310B 全模型实机部署与性能验收 | W4-S6-01、可用 CANN/ATC/ACL 环境和 310B 设备 | Scene/Decision/Detector/增量候选 OM、ATC 日志、ACL 推理、延迟/P95/FPS、设备摘要 | 所有正式模型真实上板；完整单帧链路统计 FPS；不得用 CPU 或模拟数据代替 | 基础四模型已完成：Scene/Decision/IR/SAR 已在 Ascend310B4 通过 OM/ACL/Pipeline；IR `14.94 FPS`、SAR `15.14 FPS`（10 warmup、30 measured），增量候选 OM/ACL 与官方最终评分待完成 |
 
 ## 7. 第 4 周阶段验收
 
