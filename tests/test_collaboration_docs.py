@@ -1057,11 +1057,11 @@ def test_module_contracts_use_uniform_executable_handoffs_for_all_roles():
 def test_contract_docs_distinguish_defined_interfaces_from_real_implementations():
     content = (ROOT / "docs/module_contracts.md").read_text(encoding="utf-8")
     required_terms = [
-        "GitHub Actions 尚未实现",
+        "GitHub Actions、增量候选 OM/ACL 与官方最终评分尚未实现",
         "IncrementalEvaluator",
         "结果 Contract 和公共 Protocol 已定义",
         "正式 Evaluator 尚未实现",
-        "没有真实 Ascend 实测",
+        "真实 Ascend310B4",
     ]
 
     missing_terms = [term for term in required_terms if term not in content]
@@ -1711,6 +1711,35 @@ def test_closeout_docs_have_one_readiness_entry_and_no_stale_internal_tasks():
     assert "正式可解释质量实现" in decision
     assert "正式在线 metadata-only 选择实现" in incremental
     assert "`cpu_preflight_complete`" in deployment
+
+
+def test_deployment_status_documents_distinguish_base_hardware_completion_from_pending_incremental():
+    required_terms = {
+        "README.md": [
+            "Ascend310B4",
+            "14.94 FPS",
+            "15.14 FPS",
+            "增量候选 OM/ACL",
+        ],
+        "deployment/README.md": [
+            "Ascend310B4",
+            "ascend310b4_acl",
+            "基础四模型",
+            "增量候选",
+        ],
+        "docs/issue_backlog.md": ["基础四模型", "增量候选 OM/ACL"],
+        "docs/module_contracts.md": ["真实 Ascend310B4", "增量候选"],
+    }
+    for name, terms in required_terms.items():
+        content = (ROOT / name).read_text(encoding="utf-8")
+        missing = [term for term in terms if term not in content]
+        assert not missing, f"{name} missing: {missing}"
+
+    readiness_source = (ROOT / "tools/check_project_readiness.py").read_text(
+        encoding="utf-8"
+    )
+    assert "incremental_candidate_om_acl_validation_required" in readiness_source
+    assert "real_cann_atc_acl_and_ascend_310b_environment_required" not in readiness_source
 
 
 def test_data_engineering_report_records_final_sensor_views_and_round_one_handoff():

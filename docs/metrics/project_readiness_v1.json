@@ -78,7 +78,7 @@
     {
       "blocker_id": "ascend_310b_validation",
       "status": "blocked_external",
-      "reason": "real_cann_atc_acl_and_ascend_310b_environment_required"
+      "reason": "incremental_candidate_om_acl_validation_required"
     },
     {
       "blocker_id": "competition_submission_bundle",
