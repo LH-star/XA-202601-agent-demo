@@ -1,0 +1,163 @@
+"""Verified Ascend 310B4 assembly for the Contracts v1 online pipeline."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Callable
+
+import hashlib
+import numpy as np
+from PIL import Image, UnidentifiedImageError
+
+from common.contracts import FrameMeta, ImageInput, SceneLabel, SensorType, Split
+from common.errors import ConfigError
+from common.errors import InputError
+from decision.quality_baseline import BasicQualityEstimator
+from detection.baseline import BaselineDetector
+from deployment.ascend.lazy_detector import LazyAscendYoloDetector
+from deployment.ascend.runtime import AscendRuntime
+from incremental.buffer import IncrementalBuffer
+from pipeline.factory import PipelineComponents, build_pipeline
+from pipeline.preprocessing import IdentityPreprocessor
+from pipeline.v1_controller import V1Pipeline
+
+
+class AscendFormalPipeline:
+    """Expose V1Pipeline while owning board-specific resources for deterministic cleanup."""
+
+    def __init__(self, pipeline: V1Pipeline, closeables: tuple[object, ...]) -> None:
+        self._pipeline = pipeline
+        self._closeables = closeables
+        self._closed = False
+
+    def run(self, *args: Any, **kwargs: Any):
+        if self._closed:
+            raise ConfigError("Ascend formal pipeline is closed")
+        return self._pipeline.run(*args, **kwargs)
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        for component in reversed(self._closeables):
+            close = getattr(component, "close", None)
+            if callable(close):
+                close()
+
+
+def _model_path(value: str | Path, name: str) -> Path:
+    path = Path(value)
+    if not path.is_file():
+        raise ConfigError(f"{name} OM model does not exist: {path}")
+    return path
+
+
+def load_ascend_image_input(image_path: str | Path, sensor_type: SensorType | str) -> ImageInput:
+    """Load one image with caller-supplied sensor metadata and no scene filename hint."""
+
+    path = Path(image_path).resolve()
+    if not path.is_file():
+        raise InputError(f"image does not exist: {path}")
+    try:
+        sensor = sensor_type if isinstance(sensor_type, SensorType) else SensorType(str(sensor_type).upper())
+    except ValueError as exc:
+        raise ConfigError("sensor_type must be IR, SAR, or UNKNOWN") from exc
+    try:
+        image = np.asarray(Image.open(path).convert("L"))
+    except (OSError, UnidentifiedImageError) as exc:
+        raise InputError(f"unable to read image: {path}") from exc
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    height, width = image.shape[:2]
+    return ImageInput(
+        meta=FrameMeta(
+            frame_id=path.stem,
+            image_path=path,
+            label_path=None,
+            sensor_type=sensor,
+            scene_label=SceneLabel.UNKNOWN,
+            split=Split.TEST,
+            width=width,
+            height=height,
+            sha256=digest,
+            process_version="raw",
+        ),
+        image=image,
+    )
+
+
+def build_ascend_pipeline(
+    *,
+    scene_model: str | Path,
+    decision_model: str | Path,
+    det_ir_model: str | Path,
+    det_sar_model: str | Path,
+    class_count: int = 4,
+    device_id: int = 0,
+    scene_version: str = "scene_v1@1.0.0",
+    decision_version: str = "decision_v1@1.0.0",
+    det_ir_version: str = "det_ir_v1@1.0.0",
+    det_sar_version: str = "det_sar_v1@1.0.0",
+    scene_factory: Callable[..., Any] | None = None,
+    decision_factory: Callable[..., Any] | None = None,
+    detector_factory: Callable[..., Any] | None = None,
+    runtime_factory: Callable[..., Any] = AscendRuntime,
+) -> AscendFormalPipeline:
+    """Assemble verified static OMs without a CPU/ONNX fallback path."""
+
+    if isinstance(class_count, bool) or not isinstance(class_count, int) or class_count <= 0:
+        raise ConfigError("class_count must be a positive integer")
+    paths = {
+        "scene": _model_path(scene_model, "scene"),
+        "decision": _model_path(decision_model, "decision"),
+        "det_ir": _model_path(det_ir_model, "det_ir"),
+        "det_sar": _model_path(det_sar_model, "det_sar"),
+    }
+    if scene_factory is None:
+        from deployment.ascend.scene_adapter import AscendSceneAnalyzer
+
+        scene_factory = AscendSceneAnalyzer
+    if decision_factory is None:
+        from deployment.ascend.decision_adapter import AscendDecisionEngine
+
+        decision_factory = AscendDecisionEngine
+
+    runtime = runtime_factory(device_id=device_id)
+    closeables: list[object] = [runtime]
+    try:
+        scene = scene_factory(paths["scene"], model_version=scene_version, device_id=device_id, runtime=runtime)
+        closeables.append(scene)
+        decision = decision_factory(
+            paths["decision"], model_version=decision_version, device_id=device_id, runtime=runtime
+        )
+        closeables.append(decision)
+        detectors = {
+            "baseline": BaselineDetector(class_count, detector_id="baseline"),
+            "det_ir": LazyAscendYoloDetector(
+                paths["det_ir"], model_version=det_ir_version, detector_id="det_ir", class_count=class_count,
+                device_id=device_id, runtime=runtime, detector_factory=detector_factory,
+            ),
+            "det_sar": LazyAscendYoloDetector(
+                paths["det_sar"], model_version=det_sar_version, detector_id="det_sar", class_count=class_count,
+                device_id=device_id, runtime=runtime, detector_factory=detector_factory,
+            ),
+        }
+        closeables.extend(detectors.values())
+        pipeline = build_pipeline(
+            PipelineComponents(
+                preprocessor=IdentityPreprocessor(),
+                scene_analyzer=scene,
+                quality_estimator=BasicQualityEstimator(),
+                decision_engine=decision,
+                detectors=detectors,
+                incremental_selector=IncrementalBuffer(),
+                default_detector_id="baseline",
+                backend="ascend310b4_acl",
+            )
+        )
+    except Exception:
+        for component in reversed(closeables):
+            close = getattr(component, "close", None)
+            if callable(close):
+                close()
+        raise
+    return AscendFormalPipeline(pipeline, tuple(closeables))

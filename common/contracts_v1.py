@@ -510,6 +510,10 @@ class DeploymentBenchmarkResult:
     avg_latency_ms: float
     p95_latency_ms: float
     end_to_end_fps: float
+    sensor_type: SensorType = SensorType.UNKNOWN
+    min_latency_ms: float | None = None
+    p50_latency_ms: float | None = None
+    max_latency_ms: float | None = None
     warnings: tuple[str, ...] = ()
     contract_version: str = field(default=CONTRACT_VERSION, init=False)
 
@@ -517,12 +521,34 @@ class DeploymentBenchmarkResult:
         _non_empty("benchmark_id", self.benchmark_id)
         _code("backend", self.backend)
         _model_versions(self.model_versions)
+        _enum("sensor_type", self.sensor_type, SensorType)
         if isinstance(self.warmup_runs, bool) or not isinstance(self.warmup_runs, int) or self.warmup_runs < 0:
             raise ContractError("warmup_runs must be a non-negative integer")
         if isinstance(self.measured_runs, bool) or not isinstance(self.measured_runs, int) or self.measured_runs <= 0:
             raise ContractError("measured_runs must be a positive integer")
-        for name in ("avg_latency_ms", "p95_latency_ms", "end_to_end_fps"):
+        if self.min_latency_ms is None:
+            object.__setattr__(self, "min_latency_ms", self.avg_latency_ms)
+        if self.p50_latency_ms is None:
+            object.__setattr__(self, "p50_latency_ms", self.avg_latency_ms)
+        if self.max_latency_ms is None:
+            object.__setattr__(self, "max_latency_ms", self.p95_latency_ms)
+        for name in (
+            "min_latency_ms",
+            "avg_latency_ms",
+            "p50_latency_ms",
+            "p95_latency_ms",
+            "max_latency_ms",
+            "end_to_end_fps",
+        ):
             _finite(name, getattr(self, name), 0.0)
+        if self.min_latency_ms > self.max_latency_ms:
+            raise ContractError("min_latency_ms must not exceed max_latency_ms")
+        if not self.min_latency_ms <= self.avg_latency_ms <= self.max_latency_ms:
+            raise ContractError("avg_latency_ms must be within min/max latency")
+        if not self.min_latency_ms <= self.p50_latency_ms <= self.max_latency_ms:
+            raise ContractError("p50_latency_ms must be within min/max latency")
+        if not self.min_latency_ms <= self.p95_latency_ms <= self.max_latency_ms:
+            raise ContractError("p95_latency_ms must be within min/max latency")
         _warnings(self.warnings)
 
 

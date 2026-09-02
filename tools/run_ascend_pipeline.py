@@ -1,0 +1,64 @@
+"""Run one trusted IR/SAR frame through the Ascend 310B4 Contracts v1 pipeline."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+from typing import Any, Callable, Sequence
+
+if __package__ in {None, ""}:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from common.errors import AgentError
+from common.serialization import dumps_json
+from pipeline.ascend_formal import build_ascend_pipeline, load_ascend_image_input
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--image", type=Path, required=True, help="input IR or SAR image")
+    parser.add_argument("--sensor", choices=("IR", "SAR", "UNKNOWN"), required=True)
+    parser.add_argument("--scene-model", type=Path, required=True, help="verified scene .om model")
+    parser.add_argument("--decision-model", type=Path, required=True, help="verified decision .om model")
+    parser.add_argument("--det-ir-model", type=Path, required=True, help="verified IR detector .om model")
+    parser.add_argument("--det-sar-model", type=Path, required=True, help="verified SAR detector .om model")
+    parser.add_argument("--device-id", type=int, default=0)
+    parser.add_argument("--output-json", type=Path, help="optional Contracts v1 JSON output path")
+    return parser
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    pipeline_builder: Callable[..., Any] = build_ascend_pipeline,
+) -> int:
+    args = build_parser().parse_args(argv)
+    pipeline: Any | None = None
+    try:
+        item = load_ascend_image_input(args.image, args.sensor)
+        pipeline = pipeline_builder(
+            scene_model=args.scene_model,
+            decision_model=args.decision_model,
+            det_ir_model=args.det_ir_model,
+            det_sar_model=args.det_sar_model,
+            device_id=args.device_id,
+        )
+        result = pipeline.run(item)
+        payload = dumps_json(result, indent=2)
+        if args.output_json is not None:
+            args.output_json.parent.mkdir(parents=True, exist_ok=True)
+            args.output_json.write_text(payload + "\n", encoding="utf-8")
+    except (AgentError, OSError, ValueError) as exc:
+        print(dumps_json({"ok": False, "error": str(exc)}))
+        return 2
+    finally:
+        close = getattr(pipeline, "close", None)
+        if callable(close):
+            close()
+    print(payload)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
