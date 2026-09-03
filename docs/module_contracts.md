@@ -71,6 +71,7 @@ Preprocessor 只能改变图像数组；不得改变 FrameMeta。resize 后坐�
 | 类型 | 核心字段 | 说明 |
 | --- | --- | --- |
 | `SceneResult` | `scene_label`、`sensor_type`、`scene_confidence`、`model_version` | 场景与传感器结果。 |
+| `SensorResolutionResult` | `sensor_type`、`sensor_confidence`、`model_version` | 仅匿名输入的像素模态判别；结果只能是 `IR` 或 `SAR`。 |
 | `QualityResult` | blur/contrast/noise/brightness scores、`quality_level` | 图像属性，不是天气或遮挡监督标签。 |
 | `StrategyResult` | `detector_id`、`preprocess_ops`、阈值、`input_size` | 决策请求。`fallback_used` 仅表示决策回退。 |
 | `DetectionRequest` | `input_size`、`conf_threshold`、`nms_threshold` | Detector 仅消费该精简请求。 |
@@ -167,6 +168,7 @@ fallback_reason
 
 ```text
 Preprocessor.process(ImageInput, ops) -> ImageInput
+SensorResolver.resolve(ImageInput, trace_id) -> SensorResolutionResult
 SceneAnalyzer.analyze(ImageInput, trace_id) -> SceneResult
 QualityEstimator.assess(ImageInput, trace_id) -> QualityResult
 DecisionEngine.plan(SceneResult, QualityResult) -> StrategyResult
@@ -224,13 +226,14 @@ Markdown 用于解释如何使用，不得重新创造字段；业务代码统�
 
 ### 调用关系
 
-CLI 或上层应用创建 `ImageInput` 并调用 Pipeline。Pipeline 依次调用 SceneAnalyzer、QualityEstimator、DecisionEngine、Preprocessor、DetectorRouter、Detector 和 IncrementalSelector，最后返回一个结构化结果。DecisionEngine 先根据场景与质量生成有序 `preprocess_ops`，Preprocessor 再执行这些候选操作。正式组件由各岗位实现并通过 `PipelineComponents` 注入。
+CLI 或上层应用创建 `ImageInput` 并调用 Pipeline。显式 `IR`/`SAR` 输入依次调用 SceneAnalyzer、QualityEstimator、DecisionEngine、Preprocessor、DetectorRouter、Detector 和 IncrementalSelector；匿名 `UNKNOWN/AUTO` 输入先调用 SensorResolver，再以其像素判别的模态进入相同链路。`SensorResolutionResult` 写入 `PipelineResult`，并记录模型版本、计时和告警。DecisionEngine 先根据场景与质量生成有序 `preprocess_ops`，Preprocessor 再执行这些候选操作。正式组件由各岗位实现并通过 `PipelineComponents` 注入。
 
 ### Protocol / 方法签名
 
 ```python
 build_pipeline(components: PipelineComponents) -> V1Pipeline
 V1Pipeline.run(item: ImageInput, trace_id: str | None = None) -> PipelineResult
+SensorResolver.resolve(item: ImageInput, trace_id: str) -> SensorResolutionResult
 DetectorRouter.resolve(detector_id: str) -> Detector
 validate_functional_model_assembly(scene_analyzer, decision_engine, detectors) -> None
 build_scene_description(scene: SceneResult, quality: QualityResult) -> SceneDescriptionResult

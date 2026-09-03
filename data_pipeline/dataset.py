@@ -44,6 +44,8 @@ class MultiModalManifestDataset(TorchDataset):  # type: ignore[misc]
         transform: Callable | None = None,
         target_transform: Callable | None = None,
         scene_to_index: dict[str, int] | None = None,
+        classification_target_column: str = "scene_label",
+        class_to_index: dict[str, int] | None = None,
     ) -> None:
         if mode not in {"detection", "classification"}:
             raise ValueError("mode must be 'detection' or 'classification'")
@@ -51,7 +53,15 @@ class MultiModalManifestDataset(TorchDataset):  # type: ignore[misc]
         self.mode = mode
         self.transform = transform
         self.target_transform = target_transform
-        self.scene_to_index = scene_to_index or {"air": 0, "sea": 1, "urban": 2, "forest": 3}
+        if not isinstance(classification_target_column, str) or not classification_target_column.strip():
+            raise ValueError("classification_target_column must be a non-empty string")
+        if scene_to_index is not None and class_to_index is not None:
+            raise ValueError("provide scene_to_index or class_to_index, not both")
+        self.classification_target_column = classification_target_column.strip()
+        self.class_to_index = dict(
+            class_to_index or scene_to_index or {"air": 0, "sea": 1, "urban": 2, "forest": 3}
+        )
+        self.scene_to_index = self.class_to_index
         with self.manifest_path.open(newline="", encoding="utf-8") as handle:
             self.rows = list(csv.DictReader(handle))
 
@@ -79,11 +89,13 @@ class MultiModalManifestDataset(TorchDataset):  # type: ignore[misc]
             labels = self._read_detection_labels(row)
             sample["labels"] = self.target_transform(labels) if self.target_transform else labels
         else:
-            scene_label = row.get("scene_label", "")
+            scene_label = row.get(self.classification_target_column, "")
             try:
-                target = self.scene_to_index[scene_label]
+                target = self.class_to_index[scene_label]
             except KeyError as exc:
-                raise InputError(f"unknown scene_label {scene_label!r} in {self.manifest_path}") from exc
+                raise InputError(
+                    f"unknown {self.classification_target_column} {scene_label!r} in {self.manifest_path}"
+                ) from exc
             sample["target"] = self.target_transform(target) if self.target_transform else target
         return sample
 

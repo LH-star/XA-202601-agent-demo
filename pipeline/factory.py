@@ -14,6 +14,7 @@ from common.interfaces import (
     Preprocessor,
     QualityEstimator,
     SceneAnalyzer,
+    SensorResolver,
 )
 from pipeline.router import StaticDetectorRouter
 from pipeline.v1_controller import V1Pipeline
@@ -74,8 +75,10 @@ class PipelineComponents:
     decision_engine: DecisionEngine
     detectors: Mapping[str, Detector]
     incremental_selector: IncrementalSelector
+    sensor_resolver: SensorResolver | None = None
     default_detector_id: str = "baseline"
     backend: str = "cpu"
+    require_sensor_resolution_for_unknown: bool = False
 
     def __post_init__(self) -> None:
         validate_functional_model_assembly(
@@ -93,6 +96,10 @@ class PipelineComponents:
         for name, component, protocol in checks:
             if not isinstance(component, protocol):
                 raise ConfigError(f"{name} does not implement {protocol.__name__}")
+        if self.sensor_resolver is not None and not isinstance(self.sensor_resolver, SensorResolver):
+            raise ConfigError("sensor_resolver does not implement SensorResolver")
+        if not isinstance(self.require_sensor_resolution_for_unknown, bool):
+            raise ConfigError("require_sensor_resolution_for_unknown must be a boolean")
 
         detectors = dict(self.detectors)
         if not detectors:
@@ -120,6 +127,7 @@ def build_pipeline(components: PipelineComponents) -> V1Pipeline:
 
     return V1Pipeline(
         preprocessor=components.preprocessor,
+        sensor_resolver=components.sensor_resolver,
         scene_analyzer=components.scene_analyzer,
         quality_estimator=components.quality_estimator,
         decision_engine=components.decision_engine,
@@ -127,4 +135,5 @@ def build_pipeline(components: PipelineComponents) -> V1Pipeline:
         incremental_selector=components.incremental_selector,
         default_detector_id=components.default_detector_id,
         backend=components.backend,
+        require_sensor_resolution_for_unknown=components.require_sensor_resolution_for_unknown,
     )

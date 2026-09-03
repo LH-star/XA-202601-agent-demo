@@ -199,6 +199,29 @@ class ImageInput:
 
 
 @dataclass(frozen=True, slots=True)
+class SensorResolutionResult:
+    """Pixel-based IR/SAR routing decision for an otherwise anonymous frame."""
+
+    frame_id: str
+    trace_id: str
+    sensor_type: SensorType
+    sensor_confidence: float
+    model_version: str
+    warnings: tuple[str, ...] = ()
+    contract_version: str = field(default=CONTRACT_VERSION, init=False)
+
+    def __post_init__(self) -> None:
+        _non_empty("frame_id", self.frame_id)
+        _non_empty("trace_id", self.trace_id)
+        _enum("sensor_type", self.sensor_type, SensorType)
+        if self.sensor_type is SensorType.UNKNOWN:
+            raise ContractError("sensor resolution must be IR or SAR")
+        _finite("sensor_confidence", self.sensor_confidence, 0.0, 1.0)
+        _non_empty("model_version", self.model_version)
+        _warnings(self.warnings)
+
+
+@dataclass(frozen=True, slots=True)
 class SceneResult:
     frame_id: str
     trace_id: str
@@ -557,6 +580,7 @@ class PipelineResult:
     trace_id: str
     frame_id: str
     scene: SceneResult
+    sensor_resolution: SensorResolutionResult | None = field(default=None, kw_only=True)
     quality: QualityResult
     strategy: StrategyResult
     requested_detector_id: str
@@ -586,6 +610,13 @@ class PipelineResult:
                 raise ContractError(f"{name}.frame_id must equal frame_id")
             if value.trace_id != self.trace_id:
                 raise ContractError(f"{name}.trace_id must equal trace_id")
+        if self.sensor_resolution is not None:
+            if not isinstance(self.sensor_resolution, SensorResolutionResult):
+                raise ContractError("sensor_resolution must be a SensorResolutionResult or None")
+            if self.sensor_resolution.frame_id != self.frame_id:
+                raise ContractError("sensor_resolution.frame_id must equal frame_id")
+            if self.sensor_resolution.trace_id != self.trace_id:
+                raise ContractError("sensor_resolution.trace_id must equal trace_id")
         _code("requested_detector_id", self.requested_detector_id)
         _code("resolved_detector_id", self.resolved_detector_id)
         if self.requested_detector_id != self.strategy.detector_id:

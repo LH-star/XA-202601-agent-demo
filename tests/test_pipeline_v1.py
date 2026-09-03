@@ -15,6 +15,7 @@ from common.contracts_v1 import (
     QualityResult,
     SceneLabel,
     SceneResult,
+    SensorResolutionResult,
     SensorType,
     Split,
     StrategyResult,
@@ -167,6 +168,23 @@ class RecordingSelector:
         )
 
 
+class RecordingSensorResolver:
+    def __init__(self, calls: list[str], sensor_type: SensorType = SensorType.SAR) -> None:
+        self.calls = calls
+        self.sensor_type = sensor_type
+
+    def resolve(self, item: ImageInput, trace_id: str) -> SensorResolutionResult:
+        self.calls.append("sensor")
+        assert item.meta.sensor_type is SensorType.UNKNOWN
+        return SensorResolutionResult(
+            item.meta.frame_id,
+            trace_id,
+            self.sensor_type,
+            0.9,
+            "sensor-test-v1",
+        )
+
+
 def make_recording_pipeline(
     preprocessor: Preprocessor | None = None,
     *,
@@ -215,6 +233,64 @@ def test_v1_pipeline_runs_contract_chain_and_returns_standard_json():
     payload = dumps_json(result)
     assert '"contract_version": "1.0"' in payload
     assert '"trace_id": "trace-v1"' in payload
+
+
+def test_v1_pipeline_resolves_unknown_sensor_before_scene_and_records_audit_result():
+    calls: list[str] = []
+
+    class SensorAwareScene:
+        def analyze(self, item: ImageInput, trace_id: str) -> SceneResult:
+            calls.append("scene")
+            assert item.meta.sensor_type is SensorType.SAR
+            return SceneResult(item.meta.frame_id, trace_id, SceneLabel.SEA, SensorType.SAR, 0.9, "scene-test-v1")
+
+    class SensorAwareDecision:
+        def plan(self, scene: SceneResult, quality: QualityResult) -> StrategyResult:
+            calls.append("decision")
+            assert scene.sensor_type is SensorType.SAR
+            return StrategyResult(scene.frame_id, scene.trace_id, "det_sar", ("raw",), (640, 512), 0.25, 0.45, "none", False, "decision-test-v1")
+
+    class SensorAwareDetector(RecordingDetector):
+        detector_id = "det_sar"
+
+    class SensorAwareRouter:
+        def resolve(self, detector_id: str) -> SensorAwareDetector:
+            calls.append("router")
+            assert detector_id == "det_sar"
+            return detector
+
+    detector = SensorAwareDetector(calls)
+    pipeline = V1Pipeline(
+        sensor_resolver=RecordingSensorResolver(calls),
+        preprocessor=RecordingPreprocessor(calls),
+        scene_analyzer=SensorAwareScene(),
+        quality_estimator=RecordingQualityEstimator(calls),
+        decision_engine=SensorAwareDecision(),
+        detector_router=SensorAwareRouter(),
+        incremental_selector=RecordingSelector(calls),
+        backend="cpu",
+    )
+    unknown_item = ImageInput(replace(make_item().meta, sensor_type=SensorType.UNKNOWN), make_item().image)
+
+    result = pipeline.run(unknown_item, trace_id="trace-v1")
+
+    assert calls == ["sensor", "scene", "quality", "decision", "preprocessor", "router", "detector", "incremental"]
+    assert unknown_item.meta.sensor_type is SensorType.UNKNOWN
+    assert result.scene.sensor_type is SensorType.SAR
+    assert result.resolved_detector_id == "det_sar"
+    assert result.sensor_resolution is not None
+    assert result.sensor_resolution.sensor_type is SensorType.SAR
+    assert "sensor_resolution" in result.timing.stage_times_ms
+    assert "sensor-test-v1" in result.timing.model_versions
+
+
+def test_v1_pipeline_does_not_call_sensor_resolver_for_explicit_sensor() -> None:
+    pipeline, calls = make_recording_pipeline()
+
+    result = pipeline.run(make_item(), trace_id="trace-v1")
+
+    assert "sensor" not in calls
+    assert result.sensor_resolution is None
 
 
 def test_v1_pipeline_aggregates_nested_warnings_in_stage_order(monkeypatch: pytest.MonkeyPatch):

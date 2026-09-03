@@ -9,6 +9,7 @@
     "trace_id": {"type": "string", "minLength": 1},
     "frame_id": {"type": "string", "minLength": 1},
     "scene": {"$ref": "https://xa-202601.local/schemas/scene_result.schema.json"},
+    "sensor_resolution": {"anyOf": [{"$ref": "https://xa-202601.local/schemas/sensor_resolution_result.schema.json"}, {"type": "null"}]},
     "quality": {"$ref": "https://xa-202601.local/schemas/quality_result.schema.json"},
     "strategy": {"$ref": "https://xa-202601.local/schemas/strategy_result.schema.json"},
     "requested_detector_id": {"type": "string", "minLength": 1, "pattern": "^[a-z][a-z0-9_]*$"},

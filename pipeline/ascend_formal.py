@@ -59,9 +59,12 @@ def load_ascend_image_input(image_path: str | Path, sensor_type: SensorType | st
     if not path.is_file():
         raise InputError(f"image does not exist: {path}")
     try:
-        sensor = sensor_type if isinstance(sensor_type, SensorType) else SensorType(str(sensor_type).upper())
+        normalized_sensor = str(sensor_type).upper()
+        sensor = SensorType.UNKNOWN if normalized_sensor == "AUTO" else (
+            sensor_type if isinstance(sensor_type, SensorType) else SensorType(normalized_sensor)
+        )
     except ValueError as exc:
-        raise ConfigError("sensor_type must be IR, SAR, or UNKNOWN") from exc
+        raise ConfigError("sensor_type must be IR, SAR, UNKNOWN, or AUTO") from exc
     try:
         image = np.asarray(Image.open(path).convert("L"))
     except (OSError, UnidentifiedImageError) as exc:
@@ -91,27 +94,34 @@ def build_ascend_pipeline(
     decision_model: str | Path,
     det_ir_model: str | Path,
     det_sar_model: str | Path,
+    sensor_model: str | Path | None = None,
     class_count: int = 4,
     device_id: int = 0,
     scene_version: str = "scene_v1@1.0.0",
     decision_version: str = "decision_v1@1.0.0",
     det_ir_version: str = "det_ir_v1@1.0.0",
     det_sar_version: str = "det_sar_v1@1.0.0",
+    sensor_version: str = "sensor_v1@1.0.0",
     scene_factory: Callable[..., Any] | None = None,
     decision_factory: Callable[..., Any] | None = None,
     detector_factory: Callable[..., Any] | None = None,
+    sensor_factory: Callable[..., Any] | None = None,
     runtime_factory: Callable[..., Any] = AscendRuntime,
 ) -> AscendFormalPipeline:
     """Assemble verified static OMs without a CPU/ONNX fallback path."""
 
     if isinstance(class_count, bool) or not isinstance(class_count, int) or class_count <= 0:
         raise ConfigError("class_count must be a positive integer")
+    if sensor_model is None and sensor_factory is not None:
+        raise ConfigError("sensor_factory requires sensor_model")
     paths = {
         "scene": _model_path(scene_model, "scene"),
         "decision": _model_path(decision_model, "decision"),
         "det_ir": _model_path(det_ir_model, "det_ir"),
         "det_sar": _model_path(det_sar_model, "det_sar"),
     }
+    if sensor_model is not None:
+        paths["sensor"] = _model_path(sensor_model, "sensor")
     if scene_factory is None:
         from deployment.ascend.scene_adapter import AscendSceneAnalyzer
 
@@ -120,10 +130,23 @@ def build_ascend_pipeline(
         from deployment.ascend.decision_adapter import AscendDecisionEngine
 
         decision_factory = AscendDecisionEngine
+    if sensor_model is not None and sensor_factory is None:
+        from deployment.ascend.sensor_adapter import AscendSensorResolver
+
+        sensor_factory = AscendSensorResolver
 
     runtime = runtime_factory(device_id=device_id)
     closeables: list[object] = [runtime]
     try:
+        sensor_resolver = None
+        if sensor_factory is not None:
+            sensor_resolver = sensor_factory(
+                paths["sensor"],
+                model_version=sensor_version,
+                device_id=device_id,
+                runtime=runtime,
+            )
+            closeables.append(sensor_resolver)
         scene = scene_factory(paths["scene"], model_version=scene_version, device_id=device_id, runtime=runtime)
         closeables.append(scene)
         decision = decision_factory(
@@ -145,6 +168,7 @@ def build_ascend_pipeline(
         pipeline = build_pipeline(
             PipelineComponents(
                 preprocessor=IdentityPreprocessor(),
+                sensor_resolver=sensor_resolver,
                 scene_analyzer=scene,
                 quality_estimator=BasicQualityEstimator(),
                 decision_engine=decision,
@@ -152,6 +176,7 @@ def build_ascend_pipeline(
                 incremental_selector=IncrementalBuffer(),
                 default_detector_id="baseline",
                 backend="ascend310b4_acl",
+                require_sensor_resolution_for_unknown=True,
             )
         )
     except Exception:

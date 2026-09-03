@@ -84,6 +84,24 @@ Contracts v1 已定义 `DeploymentTimingResult` 和 `DeploymentBenchmarkResult`�
 
 ### Round 1 增量候选上板边界
 
+### 匿名 IR/SAR 输入的 `sensor_v1` 预路由
+
+最终测试文件名不会提供模态信息。完成 `sensor_v1` 训练、ONNX CPU 对齐、ATC 转 OM 和 ACL 语义一致性后，板端正式调用使用 `--sensor AUTO --sensor-model`。该模式把原始输入记为 `UNKNOWN`，由像素模型产生 `SensorResolutionResult`，随后选择既有 `det_ir` 或 `det_sar`；它不从文件名或路径读取提示。未提供 `--sensor-model` 的 `AUTO` 调用会明确失败，不能静默退回基础检测器。
+
+```bash
+python -m tools.run_ascend_pipeline \
+  --image /root/xa-202601/incoming/anonymous_test_frame.png \
+  --sensor AUTO \
+  --sensor-model /root/xa-202601/om/sensor_v1.om \
+  --scene-model /root/xa-202601/om/scene_v1.om \
+  --decision-model /root/xa-202601/om/decision_v1.om \
+  --det-ir-model /root/xa-202601/om/det_ir_v1.om \
+  --det-sar-model /root/xa-202601/om/det_sar_v1.om \
+  --output-json /root/xa-202601/logs/anonymous_pipeline.json
+```
+
+此命令是接入格式，不是已完成的 `sensor_v1` 板端验收。最终比赛 FPS 仍需按组委会口径覆盖解码、sensor/scene/decision/detector、后处理和结果写出；当前 warm benchmark 不能替代该最终批量全流程统计。
+
 `artifacts/models/incremental/round_1/ir/` 与 `sar/` 保存 Round 1 六类别候选的 ONNX、固定参考数组、SHA256 和 `model_spec.yaml`。它们已通过本地 ONNX Runtime 验证，但尚未完成 ATC、ACL 语义一致性和端侧 benchmark；不能覆盖板上的四类别基础 OM。
 
 在重新打包或上板前，必须由真实 R2 图像重建固定参考数组。`tools.build_incremental_candidate_reference` 复用正式检测前处理

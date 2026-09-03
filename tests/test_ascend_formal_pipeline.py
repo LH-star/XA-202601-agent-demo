@@ -12,6 +12,7 @@ from common.contracts import (
     QualityResult,
     SceneLabel,
     SceneResult,
+    SensorResolutionResult,
     SensorType,
     Split,
     StrategyResult,
@@ -116,3 +117,65 @@ def test_ascend_formal_pipeline_lazily_loads_only_the_routed_detector(tmp_path: 
     assert loaded == [paths["det_sar"]]
     pipeline.close()
     assert RuntimeDouble.closed is True
+
+
+def test_ascend_formal_pipeline_resolves_anonymous_sensor_before_routing(tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    from pipeline.ascend_formal import build_ascend_pipeline
+
+    paths = {name: tmp_path / f"{name}.om" for name in ("scene", "decision", "det_ir", "det_sar", "sensor")}
+    for path in paths.values():
+        path.write_bytes(path.stem.encode("ascii"))
+
+    class SensorDouble:
+        def resolve(self, item: ImageInput, trace_id: str) -> SensorResolutionResult:
+            return SensorResolutionResult(item.meta.frame_id, trace_id, SensorType.SAR, 0.9, "sensor_v1@1.0.0")
+
+    class RuntimeDouble:
+        def close(self) -> None:
+            pass
+
+    pipeline = build_ascend_pipeline(
+        scene_model=paths["scene"],
+        decision_model=paths["decision"],
+        det_ir_model=paths["det_ir"],
+        det_sar_model=paths["det_sar"],
+        sensor_model=paths["sensor"],
+        scene_factory=lambda *_args, **_kwargs: _SceneDouble(),
+        decision_factory=lambda *_args, **_kwargs: _DecisionDouble(),
+        sensor_factory=lambda *_args, **_kwargs: SensorDouble(),
+        detector_factory=lambda path, *, detector_id, model_version, **_kwargs: _DetectorDouble(detector_id, model_version),
+        runtime_factory=lambda **_kwargs: RuntimeDouble(),
+    )
+
+    result = pipeline.run(
+        ImageInput(replace(_item(tmp_path).meta, sensor_type=SensorType.UNKNOWN), _item(tmp_path).image),
+        trace_id="ascend-auto-trace",
+    )
+
+    assert result.sensor_resolution is not None
+    assert result.sensor_resolution.sensor_type is SensorType.SAR
+    assert result.scene.sensor_type is SensorType.SAR
+    assert "sensor_v1@1.0.0" in result.timing.model_versions
+    pipeline.close()
+
+
+def test_ascend_formal_pipeline_rejects_sensor_factory_without_sensor_model(tmp_path: Path) -> None:
+    import pytest
+
+    from common.errors import ConfigError
+    from pipeline.ascend_formal import build_ascend_pipeline
+
+    paths = {name: tmp_path / f"{name}.om" for name in ("scene", "decision", "det_ir", "det_sar")}
+    for path in paths.values():
+        path.write_bytes(path.stem.encode("ascii"))
+
+    with pytest.raises(ConfigError, match="sensor_factory requires sensor_model"):
+        build_ascend_pipeline(
+            scene_model=paths["scene"],
+            decision_model=paths["decision"],
+            det_ir_model=paths["det_ir"],
+            det_sar_model=paths["det_sar"],
+            sensor_factory=lambda *_args, **_kwargs: object(),
+        )

@@ -19,7 +19,13 @@ from pipeline.ascend_formal import build_ascend_pipeline, load_ascend_image_inpu
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", type=Path, required=True, help="input IR or SAR image")
-    parser.add_argument("--sensor", choices=("IR", "SAR"), required=True)
+    parser.add_argument("--sensor", choices=("IR", "SAR", "AUTO"), required=True)
+    parser.add_argument("--sensor-model", type=Path, help="verified sensor_v1 .om model; required for --sensor AUTO")
+    parser.add_argument(
+        "--sensor-version",
+        default="sensor_v1@1.0.0",
+        help="explicit sensor resolver identity recorded in benchmark evidence",
+    )
     parser.add_argument("--scene-model", type=Path, required=True, help="verified scene .om model")
     parser.add_argument("--decision-model", type=Path, required=True, help="verified decision .om model")
     parser.add_argument("--det-ir-model", type=Path, required=True, help="verified IR detector .om model")
@@ -49,10 +55,13 @@ def main(
     benchmarker: Callable[..., dict[str, Any]] = benchmark_pipeline,
 ) -> int:
     args = build_parser().parse_args(argv)
+    if args.sensor == "AUTO" and args.sensor_model is None:
+        print(dumps_json({"ok": False, "error": "sensor=auto requires --sensor-model"}))
+        return 2
     pipeline: Any | None = None
     try:
         item = load_ascend_image_input(args.image, args.sensor)
-        pipeline = pipeline_builder(
+        builder_args: dict[str, Any] = dict(
             scene_model=args.scene_model,
             decision_model=args.decision_model,
             det_ir_model=args.det_ir_model,
@@ -62,10 +71,14 @@ def main(
             class_count=args.class_count,
             device_id=args.device_id,
         )
+        if args.sensor_model is not None:
+            builder_args["sensor_model"] = args.sensor_model
+            builder_args["sensor_version"] = args.sensor_version
+        pipeline = pipeline_builder(**builder_args)
         payload = benchmarker(
             pipeline,
             image_input=item,
-            sensor_type=args.sensor,
+            sensor_type="UNKNOWN" if args.sensor == "AUTO" else args.sensor,
             warmup_runs=args.warmup,
             measured_runs=args.repeat,
         )
