@@ -12,6 +12,7 @@ from common.contracts import (
     IncrementalSelectionResult,
     QualityResult,
     SceneResult,
+    SensorResolutionResult,
     StrategyResult,
 )
 
@@ -20,6 +21,12 @@ from common.contracts import (
 class Preprocessor(Protocol):
     def process(self, item: ImageInput, ops: tuple[str, ...]) -> ImageInput:
         """Return an image while preserving its FrameMeta identity."""
+
+
+@runtime_checkable
+class SensorResolver(Protocol):
+    def resolve(self, item: ImageInput, trace_id: str) -> SensorResolutionResult:
+        """Classify an anonymous image as IR or SAR from pixels."""
 
 
 @runtime_checkable

@@ -1557,10 +1557,8 @@ def test_root_status_and_contract_order_match_official_round_one_runtime():
     assert "R2 Round 1 重训候选等待官方评估" in root_readme
     assert "正式增量数据与基础检测器未到位" not in root_readme
     assert "proxy 实现，正式数据阻塞" not in root_readme
-    assert (
-        "Pipeline 依次调用 SceneAnalyzer、QualityEstimator、DecisionEngine、"
-        "Preprocessor、DetectorRouter、Detector 和 IncrementalSelector"
-    ) in contracts
+    assert "匿名 `UNKNOWN/AUTO` 输入先调用 SensorResolver" in contracts
+    assert "显式 `IR`/`SAR` 输入依次调用 SceneAnalyzer" in contracts
 
 
 def test_docs_record_strategy_ablation_result_and_official_incremental_class_source():
@@ -1761,3 +1759,14 @@ def test_data_engineering_report_records_final_sensor_views_and_round_one_handof
         "增强候选研究已收口",
     ):
         assert expected in report
+
+
+def test_docs_define_anonymous_sensor_resolution_boundary() -> None:
+    scene = (ROOT / "scene_understanding" / "README.md").read_text(encoding="utf-8")
+    deployment = (ROOT / "deployment" / "README.md").read_text(encoding="utf-8")
+    contracts = (ROOT / "docs" / "module_contracts.md").read_text(encoding="utf-8")
+
+    assert "sensor_v1" in scene
+    assert "不从文件名" in scene
+    assert "--sensor AUTO" in deployment
+    assert "SensorResolutionResult" in contracts

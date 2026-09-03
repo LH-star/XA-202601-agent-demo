@@ -20,6 +20,7 @@ from common.contracts_v1 import (
     SceneDescriptionResult,
     SceneLabel,
     SceneResult,
+    SensorResolutionResult,
     SensorType,
     Split,
     StrategyResult,
@@ -33,6 +34,7 @@ SCHEMA_NAMES = {
     "frame_meta.schema.json",
     "scene_description_result.schema.json",
     "scene_result.schema.json",
+    "sensor_resolution_result.schema.json",
     "quality_result.schema.json",
     "strategy_result.schema.json",
     "detection_request.schema.json",
@@ -82,6 +84,26 @@ def test_detection_schema_fixes_box_shape_and_warning_rules():
     assert box["maxItems"] == 4
     assert warnings["uniqueItems"] is True
     assert warnings["items"]["pattern"] == "^[a-z][a-z0-9_]*$"
+
+
+def test_sensor_resolution_schema_requires_a_concrete_sensor_and_confidence() -> None:
+    result = SensorResolutionResult("frame-1", "trace-1", SensorType.IR, 0.9, "sensor-v1")
+
+    validate("sensor_resolution_result.schema.json", to_dict(result))
+
+
+def test_pipeline_schema_keeps_sensor_resolution_optional_for_v1_readers() -> None:
+    meta = FrameMeta("frame-1", Path("sample.png"), None, SensorType.IR, SceneLabel.AIR, Split.TEST, 8, 6, None, "raw")
+    scene = SceneResult("frame-1", "trace-1", SceneLabel.AIR, SensorType.IR, 0.9, "scene-v1")
+    quality = QualityResult("frame-1", "trace-1", 0.1, 0.8, 0.2, 0.7, QualityLevel.HIGH, "quality-v1")
+    strategy = StrategyResult("frame-1", "trace-1", "det_ir", ("raw",), (8, 6), 0.25, 0.45, "none", False, "decision-v1")
+    detections = DetectionResult("frame-1", "trace-1", (), (), (), "xyxy_pixels", "det-ir-v1", 1.0)
+    selection = IncrementalSelectionResult("frame-1", "trace-1", False, "not_selected", 0.1, "selector-v1")
+    timing = DeploymentTimingResult("frame-1", "trace-1", "cpu", ("scene-v1",), {"scene": 1.0}, 1.0)
+    payload = to_dict(PipelineResult("trace-1", "frame-1", scene, quality, strategy, "det_ir", "det_ir", False, None, detections, selection, timing))
+    del payload["sensor_resolution"]
+
+    validate("pipeline_result.schema.json", payload)
 
 
 def test_incremental_evaluation_schema_allows_improvement_and_rejects_zero_denominator():

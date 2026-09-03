@@ -28,6 +28,24 @@
 
 `build_scene_description` 已完成：它只消费 `SceneResult` 与 `QualityResult`，输出 canonical 描述并固定 `weather=unknown`，不读取文件名、目录或 manifest 标签。当前场景模型候选研究已冻结，不再为了收尾扩大搜索；仅 ONNX→OM、ACL 和 310B 实测属于硬件外部事项。
 
+## 匿名模态判别
+
+最终测试文件名不提供 IR/SAR 或场景线索，因此 `sensor_v1` 用于在 `SceneAnalyzer` 之前从**像素**判别 `IR` 或 `SAR`，让既有 `det_ir`/`det_sar` 路由仍可使用。离线训练的二分类监督仅来自冻结 `docs/scene_manifest.csv` 的 `sensor_type` 列；在线推理不读取文件名、目录、scene 标签或 manifest。
+
+当前已交付训练、ONNX 导出和 Contracts v1 接口代码，但尚未训练、登记、上板或替换默认模型。它是补齐匿名输入能力的候选，不能把代码存在误写成模态准确率或 310B 成果。
+
+```powershell
+# 仅 train=540 训练、val=104 选择 checkpoint；test=106 不参与训练或选择。
+& ".\.venv\Scripts\python.exe" -m scene_understanding.train_sensor `
+  --config scene_understanding/configs/sensor_v1.yaml
+
+# 导出静态 [1,1,224,224] -> [1,2] ONNX，并做 PyTorch/ONNX Runtime reference 对齐。
+& ".\.venv\Scripts\python.exe" -m scene_understanding.export_sensor_onnx `
+  --config scene_understanding/configs/sensor_v1.yaml
+```
+
+`LogitSensorResolver` 的 logits 顺序固定为 `IR,SAR`，置信度低于 `0.75` 时只添加 `sensor_low_confidence` 告警，不根据文件名猜测、也不偷偷同时运行两套检测器。`SensorResolutionResult` 记录 frame/trace、预测模态、置信度和模型版本；V1 Pipeline 只在输入 `sensor=UNKNOWN/AUTO` 时创建带预测模态的工作副本，原始 `FrameMeta` 不被修改。显式 `IR`/`SAR` 调试输入会绕过该模型。
+
 ## 安装与正式命令
 
 在仓库根目录激活项目虚拟环境后执行一次：

@@ -1,0 +1,25 @@
+model_id: sensor_v1
+model_version: "1.0.0"
+model: resnet18
+seed: 20260705
+manifest_path: docs/scene_manifest.csv
+output_root: artifacts/models/sensor/sensor_v1
+native_image_size: [640, 512]
+input_size: [224, 224]
+epochs: 20
+batch_size: 32
+learning_rate: 0.001
+device: cpu
+num_workers: 0
+data_version: base_split_v1
+expected_split_counts:
+  train: 540
+  val: 104
+  test: 106
+num_classes: 2
+classes:
+  - IR
+  - SAR
+onnx:
+  opset: 17
+  dynamic_batch: false
