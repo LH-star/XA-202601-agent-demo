@@ -24,6 +24,16 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--decision-model", type=Path, required=True, help="verified decision .om model")
     parser.add_argument("--det-ir-model", type=Path, required=True, help="verified IR detector .om model")
     parser.add_argument("--det-sar-model", type=Path, required=True, help="verified SAR detector .om model")
+    parser.add_argument(
+        "--det-ir-version",
+        default="det_ir_v1@1.0.0",
+        help="explicit IR detector model identity recorded in benchmark evidence",
+    )
+    parser.add_argument(
+        "--det-sar-version",
+        default="det_sar_v1@1.0.0",
+        help="explicit SAR detector model identity recorded in benchmark evidence",
+    )
     parser.add_argument("--class-count", type=int, default=4, help="detector class count; base models use 4")
     parser.add_argument("--device-id", type=int, default=0)
     parser.add_argument("--warmup", type=int, default=10, help="discarded warmup runs")
@@ -47,6 +57,8 @@ def main(
             decision_model=args.decision_model,
             det_ir_model=args.det_ir_model,
             det_sar_model=args.det_sar_model,
+            det_ir_version=args.det_ir_version,
+            det_sar_version=args.det_sar_version,
             class_count=args.class_count,
             device_id=args.device_id,
         )
