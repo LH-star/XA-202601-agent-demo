@@ -1,0 +1,291 @@
+"""Write official YOLO-with-confidence labels and measure full disk-to-file inference."""
+
+from __future__ import annotations
+
+import math
+from pathlib import Path
+from time import perf_counter
+from typing import Any, Callable, Iterable
+from uuid import uuid4
+
+import numpy as np
+
+from common.contracts import DetectionResult, ImageInput
+
+
+_IMAGE_SUFFIXES = {".bmp", ".jpeg", ".jpg", ".png", ".tif", ".tiff"}
+_INCLUDED_STAGES = ["image_decode", "pipeline", "yolo_result_write"]
+
+
+class SubmissionError(ValueError):
+    """Raised when an official submission artifact cannot be safely produced."""
+
+
+ImageLoader = Callable[[Path, str], ImageInput]
+
+
+def discover_submission_images(input_root: str | Path) -> tuple[Path, ...]:
+    """Return a deterministic recursive list of supported input images."""
+
+    root = Path(input_root).resolve()
+    if not root.is_dir():
+        raise SubmissionError(f"input_root must be an existing directory: {root}")
+    images = tuple(sorted(
+        (path for path in root.rglob("*") if path.is_file() and path.suffix.lower() in _IMAGE_SUFFIXES),
+        key=lambda path: path.relative_to(root).as_posix().lower(),
+    ))
+    if not images:
+        raise SubmissionError(f"input_root contains no supported images: {root}")
+    return images
+
+
+def render_yolo_predictions(
+    detection: DetectionResult,
+    *,
+    width: int,
+    height: int,
+    class_count: int,
+) -> str:
+    """Convert original-pixel `xyxy` detections into official YOLO confidence rows."""
+
+    if not isinstance(detection, DetectionResult):
+        raise SubmissionError("detection must be a DetectionResult")
+    if isinstance(width, bool) or not isinstance(width, int) or width <= 0:
+        raise SubmissionError("width must be a positive integer")
+    if isinstance(height, bool) or not isinstance(height, int) or height <= 0:
+        raise SubmissionError("height must be a positive integer")
+    if isinstance(class_count, bool) or not isinstance(class_count, int) or class_count <= 0:
+        raise SubmissionError("class_count must be a positive integer")
+    if detection.coordinate_format != "xyxy_pixels":
+        raise SubmissionError("submission writer requires xyxy_pixels detections")
+
+    rows: list[str] = []
+    for index, (box, score, label) in enumerate(zip(detection.boxes, detection.scores, detection.labels)):
+        if label >= class_count:
+            raise SubmissionError(f"detection label {label} outside class_count={class_count}")
+        if not math.isfinite(float(score)) or not 0.0 <= float(score) <= 1.0:
+            raise SubmissionError(f"detection score {index} must be finite and within [0, 1]")
+        x0, y0, x1, y1 = (float(value) for value in box)
+        if not all(math.isfinite(value) for value in (x0, y0, x1, y1)):
+            raise SubmissionError(f"detection box {index} contains a non-finite coordinate")
+        x0, x1 = np.clip((x0, x1), 0.0, float(width))
+        y0, y1 = np.clip((y0, y1), 0.0, float(height))
+        if x1 <= x0 or y1 <= y0:
+            raise SubmissionError(f"detection box {index} has no positive area after image-boundary clipping")
+        center_x = (x0 + x1) / (2.0 * width)
+        center_y = (y0 + y1) / (2.0 * height)
+        box_width = (x1 - x0) / width
+        box_height = (y1 - y0) / height
+        rows.append(
+            f"{int(label)} {center_x:.6f} {center_y:.6f} {box_width:.6f} {box_height:.6f} {float(score):.6f}"
+        )
+    return "\n".join(rows) + ("\n" if rows else "")
+
+
+def _output_path(output_root: Path, relative_image_path: Path) -> Path:
+    if relative_image_path.is_absolute() or ".." in relative_image_path.parts:
+        raise SubmissionError("relative_image_path must stay below input_root")
+    if relative_image_path.suffix.lower() not in _IMAGE_SUFFIXES:
+        raise SubmissionError("relative_image_path must name a supported image")
+    return output_root / relative_image_path.with_suffix(".txt")
+
+
+def write_submission_label(
+    *,
+    output_root: str | Path,
+    relative_image_path: Path,
+    detection: DetectionResult,
+    width: int,
+    height: int,
+    class_count: int,
+) -> Path:
+    """Atomically create the same-relative-name official result text file."""
+
+    root = Path(output_root).resolve()
+    destination = _output_path(root, relative_image_path)
+    content = render_yolo_predictions(detection, width=width, height=height, class_count=class_count)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temporary = destination.with_name(f".{destination.name}.{uuid4().hex}.tmp")
+    try:
+        temporary.write_text(content, encoding="utf-8", newline="\n")
+        temporary.replace(destination)
+    finally:
+        if temporary.exists():
+            temporary.unlink()
+    return destination
+
+
+def _default_image_loader(path: Path, sensor_type: str) -> ImageInput:
+    from pipeline.ascend_formal import load_ascend_image_input
+
+    return load_ascend_image_input(path, sensor_type)
+
+
+def _process_frame(
+    pipeline: Any,
+    *,
+    input_root: Path,
+    output_root: Path,
+    image_path: Path,
+    sensor_type: str,
+    class_count: int,
+    image_loader: ImageLoader,
+) -> tuple[float, Any, Path]:
+    started = perf_counter()
+    item = image_loader(image_path, sensor_type)
+    result = pipeline.run(item)
+    detection = getattr(result, "detections", None)
+    if not isinstance(detection, DetectionResult):
+        raise SubmissionError("pipeline result must expose a DetectionResult as detections")
+    destination = write_submission_label(
+        output_root=output_root,
+        relative_image_path=image_path.relative_to(input_root),
+        detection=detection,
+        width=item.meta.width,
+        height=item.meta.height,
+        class_count=class_count,
+    )
+    return (perf_counter() - started) * 1000.0, result, destination
+
+
+def _model_versions(results: Iterable[Any]) -> tuple[str, ...]:
+    versions: list[str] = []
+    for result in results:
+        timing = getattr(result, "timing", None)
+        for version in getattr(timing, "model_versions", ()):
+            text = str(version)
+            if text and text not in versions:
+                versions.append(text)
+    return tuple(versions)
+
+
+def _summary(
+    *,
+    results: list[Any],
+    latencies_ms: list[float],
+    total_elapsed_ms: float,
+    sensor_type: str,
+    warmup_runs: int,
+    measured_runs: int,
+) -> dict[str, object]:
+    if not results or not latencies_ms or total_elapsed_ms <= 0.0:
+        raise SubmissionError("full submission measurement produced no positive-duration frames")
+    timing = getattr(results[0], "timing", None)
+    latency_array = np.asarray(latencies_ms, dtype=np.float64)
+    return {
+        "benchmark_id": str(uuid4()),
+        "backend": str(getattr(timing, "backend", "unknown")),
+        "model_versions": list(_model_versions(results)),
+        "sensor_type": "UNKNOWN" if str(sensor_type).upper() == "AUTO" else str(sensor_type).upper(),
+        "warmup_runs": warmup_runs,
+        "measured_runs": measured_runs,
+        "processed_frames": measured_runs,
+        "total_elapsed_ms": float(total_elapsed_ms),
+        "avg_latency_ms": float(total_elapsed_ms / measured_runs),
+        "p50_latency_ms": float(np.percentile(latency_array, 50)),
+        "p95_latency_ms": float(np.percentile(latency_array, 95)),
+        "min_latency_ms": float(np.min(latency_array)),
+        "max_latency_ms": float(np.max(latency_array)),
+        "end_to_end_fps": float(1000.0 * measured_runs / total_elapsed_ms),
+        "measurement_scope": "full_disk_to_result_file",
+        "included_stages": list(_INCLUDED_STAGES),
+        "initialization_excluded": ["model_load", "pipeline_build"],
+        "competition_fps_eligible": True,
+        "contract_version": "1.0",
+    }
+
+
+def run_submission(
+    pipeline: Any,
+    *,
+    input_root: str | Path,
+    output_root: str | Path,
+    sensor_type: str,
+    class_count: int,
+    image_loader: ImageLoader = _default_image_loader,
+) -> dict[str, object]:
+    """Process every image once, writing official labels and full-path timing evidence."""
+
+    source = Path(input_root).resolve()
+    destination = Path(output_root).resolve()
+    paths = discover_submission_images(source)
+    results: list[Any] = []
+    latencies: list[float] = []
+    started = perf_counter()
+    for path in paths:
+        elapsed, result, _ = _process_frame(
+            pipeline,
+            input_root=source,
+            output_root=destination,
+            image_path=path,
+            sensor_type=sensor_type,
+            class_count=class_count,
+            image_loader=image_loader,
+        )
+        latencies.append(elapsed)
+        results.append(result)
+    total_elapsed = (perf_counter() - started) * 1000.0
+    return _summary(
+        results=results,
+        latencies_ms=latencies,
+        total_elapsed_ms=total_elapsed,
+        sensor_type=sensor_type,
+        warmup_runs=0,
+        measured_runs=len(paths),
+    )
+
+
+def benchmark_submission(
+    pipeline: Any,
+    *,
+    input_root: str | Path,
+    output_root: str | Path,
+    sensor_type: str,
+    class_count: int,
+    warmup_runs: int,
+    measured_runs: int,
+    image_loader: ImageLoader = _default_image_loader,
+) -> dict[str, object]:
+    """Benchmark full decode-to-write execution while keeping model initialization outside timing."""
+
+    if isinstance(warmup_runs, bool) or not isinstance(warmup_runs, int) or warmup_runs < 0:
+        raise SubmissionError("warmup_runs must be a non-negative integer")
+    if isinstance(measured_runs, bool) or not isinstance(measured_runs, int) or measured_runs <= 0:
+        raise SubmissionError("measured_runs must be a positive integer")
+    source = Path(input_root).resolve()
+    destination = Path(output_root).resolve()
+    paths = discover_submission_images(source)
+    for index in range(warmup_runs):
+        _process_frame(
+            pipeline,
+            input_root=source,
+            output_root=destination,
+            image_path=paths[index % len(paths)],
+            sensor_type=sensor_type,
+            class_count=class_count,
+            image_loader=image_loader,
+        )
+    results: list[Any] = []
+    latencies: list[float] = []
+    started = perf_counter()
+    for index in range(measured_runs):
+        elapsed, result, _ = _process_frame(
+            pipeline,
+            input_root=source,
+            output_root=destination,
+            image_path=paths[index % len(paths)],
+            sensor_type=sensor_type,
+            class_count=class_count,
+            image_loader=image_loader,
+        )
+        latencies.append(elapsed)
+        results.append(result)
+    total_elapsed = (perf_counter() - started) * 1000.0
+    return _summary(
+        results=results,
+        latencies_ms=latencies,
+        total_elapsed_ms=total_elapsed,
+        sensor_type=sensor_type,
+        warmup_runs=warmup_runs,
+        measured_runs=measured_runs,
+    )

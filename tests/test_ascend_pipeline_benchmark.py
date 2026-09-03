@@ -54,6 +54,7 @@ def test_benchmark_excludes_warmup_and_reports_percentiles() -> None:
     assert result["max_latency_ms"] == 30.0
     assert result["end_to_end_fps"] == 50.0
     assert result["backend"] == "ascend310b4_acl"
+    assert result["warnings"] == ["warm_memory_benchmark_not_competition_fps"]
 
 
 @pytest.mark.parametrize(
