@@ -1726,6 +1726,8 @@ def test_deployment_status_documents_distinguish_base_hardware_completion_from_p
             "ascend310b4_acl",
             "基础四模型",
             "增量候选",
+            "--class-count 6",
+            "New-mAP50/KRR",
         ],
         "docs/issue_backlog.md": ["基础四模型", "增量候选 OM/ACL"],
         "docs/module_contracts.md": ["真实 Ascend310B4", "增量候选"],

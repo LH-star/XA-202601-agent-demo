@@ -23,6 +23,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--decision-model", type=Path, required=True, help="verified decision .om model")
     parser.add_argument("--det-ir-model", type=Path, required=True, help="verified IR detector .om model")
     parser.add_argument("--det-sar-model", type=Path, required=True, help="verified SAR detector .om model")
+    parser.add_argument("--class-count", type=int, default=4, help="detector class count; base models use 4")
     parser.add_argument("--device-id", type=int, default=0)
     parser.add_argument("--output-json", type=Path, help="optional Contracts v1 JSON output path")
     return parser
@@ -42,6 +43,7 @@ def main(
             decision_model=args.decision_model,
             det_ir_model=args.det_ir_model,
             det_sar_model=args.det_sar_model,
+            class_count=args.class_count,
             device_id=args.device_id,
         )
         result = pipeline.run(item)

@@ -43,6 +43,7 @@ def test_ascend_pipeline_cli_forwards_om_paths_writes_json_and_closes(tmp_path: 
             "--decision-model", str(model_paths["decision"]),
             "--det-ir-model", str(model_paths["det-ir"]),
             "--det-sar-model", str(model_paths["det-sar"]),
+            "--class-count", "6",
             "--output-json", str(output_path),
         ],
         pipeline_builder=pipeline_builder,
@@ -56,6 +57,7 @@ def test_ascend_pipeline_cli_forwards_om_paths_writes_json_and_closes(tmp_path: 
         "decision_model": model_paths["decision"],
         "det_ir_model": model_paths["det-ir"],
         "det_sar_model": model_paths["det-sar"],
+        "class_count": 6,
         "device_id": 0,
     }]
     assert PipelineDouble.closed is True
@@ -115,6 +117,7 @@ def test_ascend_benchmark_cli_builds_once_writes_json_and_closes(tmp_path: Path,
         "decision_model": model_paths["decision"],
         "det_ir_model": model_paths["det-ir"],
         "det_sar_model": model_paths["det-sar"],
+        "class_count": 4,
         "device_id": 0,
     }]
     assert PipelineDouble.closed is True

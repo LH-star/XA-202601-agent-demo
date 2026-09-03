@@ -192,3 +192,37 @@ def test_yolo_semantic_parity_writes_a_json_report_and_cli_returns_its_status(tm
             str(tmp_path / "semantic-cli.json"),
         ]
     ) == 0
+
+
+def test_yolo_semantic_parity_cli_forwards_six_candidate_classes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tools.check_ascend_parity import main
+
+    calls: list[dict[str, object]] = []
+
+    def fake_check(**kwargs: object) -> dict[str, str]:
+        calls.append(kwargs)
+        return {"status": "pass"}
+
+    monkeypatch.setattr("tools.check_ascend_parity.check_yolo_semantic_parity", fake_check)
+    assert main(
+        [
+            "--mode", "yolo-semantic",
+            "--expected", str(tmp_path / "expected.npy"),
+            "--actual", str(tmp_path / "actual.npy"),
+            "--output", str(tmp_path / "semantic.json"),
+            "--class-count", "6",
+        ]
+    ) == 0
+    assert calls == [{
+        "expected_path": str(tmp_path / "expected.npy"),
+        "actual_path": str(tmp_path / "actual.npy"),
+        "output_path": str(tmp_path / "semantic.json"),
+        "input_size": (640, 512),
+        "conf_threshold": 0.25,
+        "nms_threshold": 0.45,
+        "class_count": 6,
+        "min_iou": 0.95,
+        "max_score_delta": 0.01,
+    }]

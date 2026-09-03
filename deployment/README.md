@@ -82,6 +82,26 @@ Contracts v1 已定义 `DeploymentTimingResult` 和 `DeploymentBenchmarkResult`�
 
 当前结论：部署模块已具备 ONNX 检查、CPU backend、benchmark、全模型 CPU ONNX Pipeline 接入和可审计 ATC 门禁；IR/SAR Detector 的 ONNX 解码、host NMS、原图坐标恢复与 PT 对齐已完成。当前已登记并上板的所有正式模型为基础四模型，其真实 Ascend310B4 ATC、OM、CANN/ACL 推理和正式 Pipeline 性能结果已获得；尚未晋级的增量候选仍是该模块的未完成部署范围。
 
+### Round 1 增量候选上板边界
+
+`artifacts/models/incremental/round_1/ir/` 与 `sar/` 保存 Round 1 六类别候选的 ONNX、固定参考数组、SHA256 和 `model_spec.yaml`。它们已通过本地 ONNX Runtime 验证，但尚未完成 ATC、ACL 语义一致性和端侧 benchmark；不能覆盖板上的四类别基础 OM。
+
+候选 OM 转换完成后，使用正式 Pipeline 时必须显式传递类别数；基础四类别模型不传该参数，仍默认 `4`：
+
+```bash
+python -m tools.run_ascend_pipeline \
+  --image /root/xa-202601/incoming/ir_r2_inc_forest_000001.png \
+  --sensor IR \
+  --scene-model /root/xa-202601/om/scene_v1.om \
+  --decision-model /root/xa-202601/om/decision_v1.om \
+  --det-ir-model /root/xa-202601/om/det_ir_v1_inc_r2_round_1_candidate.om \
+  --det-sar-model /root/xa-202601/om/det_sar_v1_inc_r2_round_1_candidate.om \
+  --class-count 6 \
+  --output-json /root/xa-202601/logs/incremental_candidate_ir.json
+```
+
+该调用只用于候选验证。候选只能在官方增量测试集取得可审核的 New-mAP50/KRR 后，经 `IncrementalEvaluator` 明确晋级，才允许替换正式版本。
+
 ## MVP/reference 边界
 
 - 本目录当前包含 ONNX Runtime CPU backend、模型检查工具和 CPU benchmark，可用于模型交付前验收和 CPU 性能参考。

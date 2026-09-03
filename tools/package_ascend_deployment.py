@@ -42,9 +42,11 @@ _RUNTIME_FILES = (
     "deployment/ascend/decision_adapter.py",
     "deployment/ascend/detector_adapter.py",
     "deployment/ascend/lazy_detector.py",
+    "deployment/ascend/parity.py",
     "deployment/ascend/pipeline_benchmark.py",
     "tools/__init__.py",
     "tools/benchmark_ascend_pipeline.py",
+    "tools/check_ascend_parity.py",
     "tools/run_ascend_pipeline.py",
 )
 

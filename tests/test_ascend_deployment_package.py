@@ -46,9 +46,11 @@ def test_ascend_deployment_package_contains_only_runtime_code_and_manifest(tmp_p
         "deployment/ascend/decision_adapter.py",
         "deployment/ascend/detector_adapter.py",
         "deployment/ascend/lazy_detector.py",
+        "deployment/ascend/parity.py",
         "deployment/ascend/pipeline_benchmark.py",
         "tools/__init__.py",
         "tools/benchmark_ascend_pipeline.py",
+        "tools/check_ascend_parity.py",
         "tools/run_ascend_pipeline.py",
     ):
         path = source / relative
@@ -62,6 +64,8 @@ def test_ascend_deployment_package_contains_only_runtime_code_and_manifest(tmp_p
         assert names == sorted(names)
         assert "runtime_code/tools/benchmark_ascend_pipeline.py" in names
         assert "runtime_code/tools/run_ascend_pipeline.py" in names
+        assert "runtime_code/tools/check_ascend_parity.py" in names
+        assert "runtime_code/deployment/ascend/parity.py" in names
         assert not any(name.endswith((".onnx", ".om", ".pt", ".pth")) for name in names)
         manifest = json.loads(archive.read("manifest.json"))
         assert manifest["target"] == {"architecture": "aarch64", "python": "3.10", "soc": "Ascend310B4"}

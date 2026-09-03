@@ -24,6 +24,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--input-height", type=int, default=512)
     parser.add_argument("--conf-threshold", type=float, default=0.25)
     parser.add_argument("--nms-threshold", type=float, default=0.45)
+    parser.add_argument("--class-count", type=int, default=4, help="YOLO class count for semantic mode")
     parser.add_argument("--min-iou", type=float, default=0.95)
     parser.add_argument("--max-score-delta", type=float, default=0.01)
     args = parser.parse_args(argv)
@@ -51,6 +52,7 @@ def main(argv: list[str] | None = None) -> int:
                 input_size=(args.input_width, args.input_height),
                 conf_threshold=args.conf_threshold,
                 nms_threshold=args.nms_threshold,
+                class_count=args.class_count,
                 min_iou=args.min_iou,
                 max_score_delta=args.max_score_delta,
             )
