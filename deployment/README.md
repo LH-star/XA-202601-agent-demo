@@ -86,6 +86,40 @@ Contracts v1 已定义 `DeploymentTimingResult` 和 `DeploymentBenchmarkResult`�
 
 `artifacts/models/incremental/round_1/ir/` 与 `sar/` 保存 Round 1 六类别候选的 ONNX、固定参考数组、SHA256 和 `model_spec.yaml`。它们已通过本地 ONNX Runtime 验证，但尚未完成 ATC、ACL 语义一致性和端侧 benchmark；不能覆盖板上的四类别基础 OM。
 
+在重新打包或上板前，必须由真实 R2 图像重建固定参考数组。`tools.build_incremental_candidate_reference` 复用正式检测前处理
+`letterbox_bgr_to_rgb_chw_float32`，并在成功后记录源图、候选 PT、ONNX 的 SHA256，同时更新相邻 `model_spec.yaml` 的
+`reference_source`。随机 tensor 只能用于 toy smoke，不能用于此候选验收。
+
+```powershell
+# 用一张真实 R2 IR 图重建 IR 候选的 PT/ONNX 参考数组和来源证据。
+& ".\.venv\Scripts\python.exe" -m tools.build_incremental_candidate_reference `
+  --sensor IR `
+  --image "D:\Documents\LH\PyTorch\datasets_r2_inc_train\datasets_r2_inc_train\ir_r2_inc_forest_000001.png" `
+  --checkpoint artifacts\imported_gpu_runs\incremental_round_1\incremental_round_1_7dadc16798f5b3e6\payload\ir\candidate_round_1.pt `
+  --onnx artifacts\models\incremental\round_1\ir\model.onnx `
+  --model-spec artifacts\models\incremental\round_1\ir\model_spec.yaml `
+  --classes "D:\Documents\LH\PyTorch\datasets_r2_inc_train\datasets_r2_inc_train\classes.txt" `
+  --output artifacts\models\incremental\round_1\ir `
+  --overwrite
+
+# 同样用真实 R2 SAR 图重建 SAR 候选参考数组。
+& ".\.venv\Scripts\python.exe" -m tools.build_incremental_candidate_reference `
+  --sensor SAR `
+  --image "D:\Documents\LH\PyTorch\datasets_r2_inc_train\datasets_r2_inc_train\sar_r2_inc_forest_000001.png" `
+  --checkpoint artifacts\imported_gpu_runs\incremental_round_1\incremental_round_1_7dadc16798f5b3e6\payload\sar\candidate_round_1.pt `
+  --onnx artifacts\models\incremental\round_1\sar\model.onnx `
+  --model-spec artifacts\models\incremental\round_1\sar\model_spec.yaml `
+  --classes "D:\Documents\LH\PyTorch\datasets_r2_inc_train\datasets_r2_inc_train\classes.txt" `
+  --output artifacts\models\incremental\round_1\sar `
+  --overwrite
+
+# 仅在两套真实参考均成功后，生成不含 PT 权重和 R2 原图的确定性候选上板包。
+& ".\.venv\Scripts\python.exe" -m tools.package_incremental_candidate_deployment `
+  --ir-model-dir artifacts\models\incremental\round_1\ir `
+  --sar-model-dir artifacts\models\incremental\round_1\sar `
+  --output artifacts\deployment\ascend310b4\incremental_round_1_candidate_v2
+```
+
 候选 OM 转换完成后，使用正式 Pipeline 时必须显式传递类别数；基础四类别模型不传该参数，仍默认 `4`：
 
 ```bash
