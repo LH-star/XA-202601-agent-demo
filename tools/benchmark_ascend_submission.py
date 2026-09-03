@@ -1,0 +1,65 @@
+"""Benchmark Ascend full image-decode through official-result-file execution."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+from typing import Any, Callable, Sequence
+
+if __package__ in {None, ""}:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from common.errors import AgentError
+from common.serialization import dumps_json
+from deployment.submission import benchmark_submission
+from pipeline.ascend_formal import build_ascend_pipeline
+from tools._ascend_submission import add_ascend_model_arguments, ascend_pipeline_kwargs
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--input-dir", type=Path, required=True, help="directory of representative images")
+    parser.add_argument("--output-dir", type=Path, required=True, help="dedicated benchmark result directory")
+    parser.add_argument("--warmup", type=int, default=10, help="full decode-to-write warmup runs excluded from metrics")
+    parser.add_argument("--repeat", type=int, default=30, help="full decode-to-write measured frames")
+    parser.add_argument("--output-json", type=Path, required=True, help="full-path benchmark evidence JSON")
+    add_ascend_model_arguments(parser)
+    return parser
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    pipeline_builder: Callable[..., Any] = build_ascend_pipeline,
+    runner: Callable[..., dict[str, Any]] = benchmark_submission,
+) -> int:
+    args = build_parser().parse_args(argv)
+    pipeline: Any | None = None
+    try:
+        pipeline = pipeline_builder(**ascend_pipeline_kwargs(args))
+        payload = runner(
+            pipeline,
+            input_root=args.input_dir,
+            output_root=args.output_dir,
+            sensor_type=args.sensor,
+            class_count=args.class_count,
+            warmup_runs=args.warmup,
+            measured_runs=args.repeat,
+        )
+        encoded = dumps_json(payload, indent=2)
+        args.output_json.parent.mkdir(parents=True, exist_ok=True)
+        args.output_json.write_text(encoded + "\n", encoding="utf-8")
+    except (AgentError, OSError, ValueError) as exc:
+        print(dumps_json({"ok": False, "error": str(exc)}))
+        return 2
+    finally:
+        close = getattr(pipeline, "close", None)
+        if callable(close):
+            close()
+    print(encoded)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
