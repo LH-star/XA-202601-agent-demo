@@ -139,6 +139,43 @@ python -m tools.benchmark_ascend_submission \
   --output-json /root/xa-202601/logs/full_pipeline_benchmark.json
 ```
 
+### 板端候选发布冻结与复核
+
+在正式测评前，可生成一个不含模型、数据或日志的发布冻结包。它固定当前已在 310B4 上验证的五个 OM 的板端路径和 SHA256，并附带独立的只读校验脚本；它不复制 OM，不会改变候选的未晋级状态，也不能替代官方 New-mAP50/KRR。
+
+```powershell
+& ".\.venv\Scripts\python.exe" -m tools.package_ascend_release_freeze `
+  --runtime-dir /root/xa-202601/app/formal_pipeline_v7/runtime_code `
+  --cann-root /usr/local/Ascend/ascend-toolkit/7.0.RC1 `
+  --model 'sensor_v1|/root/xa-202601/om/sensor_v1.om|f29e7cdd5d88a6eea83143972c689aef5ae6b44b932a919dd63e87c7f18b31fa|sensor_v1@1.0.0' `
+  --model 'scene_v1|/root/xa-202601/om/scene_v1.om|3e9c9f1b8b0e73f4642d7b32ea9afda9c0bec29005f333d3d3aaf354c8430552|scene_v1@1.0.0' `
+  --model 'decision_v1|/root/xa-202601/om/decision_v1.om|59e61521bf53d057bd92fbaf0832bbce159ca46906484e10003c882988ad199d|decision_v1@1.0.0' `
+  --model 'det_ir_v1_inc_r2_round_1_candidate|/root/xa-202601/om/det_ir_v1_inc_r2_round_1_candidate.om|d2b836c13e8a0d8b3cc4bf7a71a9751a5e2b412433a4c3e2759824eadc76d62d|det_ir_v1_inc_r2_round_1_candidate@1.0.0-candidate' `
+  --model 'det_sar_v1_inc_r2_round_1_candidate|/root/xa-202601/om/det_sar_v1_inc_r2_round_1_candidate.om|900feb102854c8293db89061b522de16fa6b763263ea41bbb5153bf625a8774f|det_sar_v1_inc_r2_round_1_candidate@1.0.0-candidate' `
+  --output artifacts\deployment\ascend310b4\release_v1 --overwrite
+```
+
+将生成的 ZIP 和同名 `.sha256.txt` 传到板端 `/root/xa-202601/incoming/`，执行：
+
+```bash
+cd /root/xa-202601/incoming
+sed -i 's/\r$//' ascend310b4-release-freeze-v1.zip.sha256.txt
+sha256sum -c ascend310b4-release-freeze-v1.zip.sha256.txt
+mkdir -p /root/xa-202601/releases/release_v1
+python3.10 -m zipfile -e ascend310b4-release-freeze-v1.zip /root/xa-202601/releases/release_v1
+source /usr/local/Ascend/ascend-toolkit/set_env.sh
+source /root/xa-202601/venv/bin/activate
+cd /root/xa-202601/releases/release_v1
+```
+
+然后执行：
+
+```bash
+python verify_ascend_release.py --manifest ascend_release_v1.json --output /root/xa-202601/logs/release_v1_check.json
+```
+
+结果为 `status=pass` 才说明 CANN/ACL、runtime 路径和五个 OM 都仍与冻结版本一致。`--skip-environment` 仅用于恢复后做文件身份排查，不能替代正常板端环境检查。
+
 `artifacts/models/incremental/round_1/ir/` 与 `sar/` 保存 Round 1 六类别候选的 ONNX、固定参考数组、SHA256 和 `model_spec.yaml`。候选已通过本地 ONNX Runtime、真实 Ascend310B4 ATC/OM、ACL 语义后处理一致性和端侧完整路径 benchmark；它们在模型注册中仍是候选，不能覆盖正式基础版本，直到官方 New-mAP50/KRR 允许 `IncrementalEvaluator` 晋级。
 
 在重新打包或上板前，必须由真实 R2 图像重建固定参考数组。`tools.build_incremental_candidate_reference` 复用正式检测前处理

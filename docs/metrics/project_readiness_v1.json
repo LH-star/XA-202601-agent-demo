@@ -65,7 +65,8 @@
       "gate_id": "ascend_auto_v7",
       "status": "passed",
       "evidence": [
-        "docs/metrics/ascend_auto_v7.json"
+        "docs/metrics/ascend_auto_v7.json",
+        "tools/package_ascend_release_freeze.py"
       ]
     },
     {
