@@ -314,6 +314,15 @@ def _validate_incremental(payload: dict[str, Any]) -> None:
     _require(official.get("new_map50") is None and official.get("krr") is None, "official metrics must remain null")
 
 
+def _validate_ascend_auto_gate(repo_root: Path) -> None:
+    _require_files("tools/package_ascend_release_freeze.py")(repo_root)
+    _validate_status_json(
+        "docs/metrics/ascend_auto_v7.json",
+        "candidate_auto_pipeline_verified",
+        _validate_ascend_auto,
+    )(repo_root)
+
+
 def _internal_gates(repo_root: Path) -> list[dict[str, Any]]:
     return [
         _gate(
@@ -371,12 +380,11 @@ def _internal_gates(repo_root: Path) -> list[dict[str, Any]]:
         _gate(
             repo_root,
             "ascend_auto_v7",
-            ("docs/metrics/ascend_auto_v7.json",),
-            _validate_status_json(
+            (
                 "docs/metrics/ascend_auto_v7.json",
-                "candidate_auto_pipeline_verified",
-                _validate_ascend_auto,
+                "tools/package_ascend_release_freeze.py",
             ),
+            _validate_ascend_auto_gate,
         ),
         _gate(
             repo_root,

@@ -22,6 +22,7 @@ EVIDENCE_PATHS = (
     "docs/metrics/deployment_preflight_v1.json",
     "docs/metrics/incremental_round_1_gpu_handoff.json",
     "docs/metrics/ascend_auto_v7.json",
+    "tools/package_ascend_release_freeze.py",
 )
 
 
@@ -122,6 +123,20 @@ def test_ascend_auto_gate_requires_sensor_semantics_and_both_detector_routes(tmp
     gate = _gate(report, "ascend_auto_v7")
     assert gate["status"] == "failed"
     assert "sensor_v1" in str(gate["reason"])
+
+
+def test_ascend_auto_gate_requires_release_freeze_packaging_entry_point(tmp_path: Path) -> None:
+    from tools.check_project_readiness import build_readiness_report
+
+    repo = _copy_evidence(tmp_path / "repo")
+    (repo / "tools" / "package_ascend_release_freeze.py").unlink()
+
+    report = build_readiness_report(repo)
+
+    assert report["status"] == "internal_gates_failed"
+    gate = _gate(report, "ascend_auto_v7")
+    assert gate["status"] == "failed"
+    assert "package_ascend_release_freeze.py" in str(gate["reason"])
 
 
 def test_structurally_invalid_evidence_fails_only_its_gate(tmp_path: Path) -> None:
