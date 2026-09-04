@@ -53,5 +53,6 @@ def benchmark_pipeline(
         max_latency_ms=float(np.max(latencies)),
         end_to_end_fps=float(1000.0 / average) if average > 0 else 0.0,
         sensor_type=SensorType(str(sensor_type).upper()),
+        warnings=("warm_memory_benchmark_not_competition_fps",),
     )
     return to_dict(result)

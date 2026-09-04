@@ -102,6 +102,43 @@ python -m tools.run_ascend_pipeline \
 
 此命令是接入格式，不是已完成的 `sensor_v1` 板端验收。最终比赛 FPS 仍需按组委会口径覆盖解码、sensor/scene/decision/detector、后处理和结果写出；当前 warm benchmark 不能替代该最终批量全流程统计。
 
+### 正式提交结果与全流程 FPS
+
+`tools.run_ascend_submission` 是正式目录推理入口：它递归读取测试图片、运行 Pipeline、将原图 `xyxy_pixels` 检测框写为同相对路径的 YOLO 文本，并在每行末尾写入置信度。输出行严格为 `class_id x_center y_center width height confidence`；无目标图片也会生成空的同名 `.txt`。最终测试文件名不提供模态时必须使用 `--sensor AUTO --sensor-model`，不能从文件名推断模态。
+
+```bash
+python -m tools.run_ascend_submission \
+  --input-dir /root/xa-202601/incoming/final_test \
+  --output-dir /root/xa-202601/results/final_test \
+  --sensor AUTO \
+  --sensor-model /root/xa-202601/om/sensor_v1.om \
+  --scene-model /root/xa-202601/om/scene_v1.om \
+  --decision-model /root/xa-202601/om/decision_v1.om \
+  --det-ir-model /root/xa-202601/om/final_det_ir.om \
+  --det-sar-model /root/xa-202601/om/final_det_sar.om \
+  --class-count 6 \
+  --report-json /root/xa-202601/logs/final_submission_report.json
+```
+
+报告以总帧数除以从磁盘读图开始、到结果 `.txt` 原子写入完成为止的总耗时计算 `end_to_end_fps`。模型加载和 Pipeline 装配明确排除在该统计之外，报告会列出 `image_decode`、`pipeline`、`yolo_result_write` 三个已包含阶段。
+
+`tools.benchmark_ascend_submission` 用代表性图片做 `warmup + repeat` 的完整路径性能测试，输出目录必须和最终提交目录分开。它会重新解码每一帧并写结果文件，因此可作为比赛 FPS 的端侧证据；旧的 `tools.benchmark_ascend_pipeline` 只复用已加载内存图像，JSON 会带 `warm_memory_benchmark_not_competition_fps` warning，只能用作组件级热态参考。
+
+```bash
+python -m tools.benchmark_ascend_submission \
+  --input-dir /root/xa-202601/incoming/benchmark_images \
+  --output-dir /root/xa-202601/results/benchmark_only \
+  --sensor AUTO \
+  --sensor-model /root/xa-202601/om/sensor_v1.om \
+  --scene-model /root/xa-202601/om/scene_v1.om \
+  --decision-model /root/xa-202601/om/decision_v1.om \
+  --det-ir-model /root/xa-202601/om/final_det_ir.om \
+  --det-sar-model /root/xa-202601/om/final_det_sar.om \
+  --class-count 6 \
+  --warmup 10 --repeat 30 \
+  --output-json /root/xa-202601/logs/full_pipeline_benchmark.json
+```
+
 `artifacts/models/incremental/round_1/ir/` 与 `sar/` 保存 Round 1 六类别候选的 ONNX、固定参考数组、SHA256 和 `model_spec.yaml`。它们已通过本地 ONNX Runtime 验证，但尚未完成 ATC、ACL 语义一致性和端侧 benchmark；不能覆盖板上的四类别基础 OM。
 
 在重新打包或上板前，必须由真实 R2 图像重建固定参考数组。`tools.build_incremental_candidate_reference` 复用正式检测前处理
