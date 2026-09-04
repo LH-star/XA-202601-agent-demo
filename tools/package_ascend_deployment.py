@@ -34,11 +34,14 @@ _RUNTIME_FILES = (
     "pipeline/v1_controller.py",
     "scene_understanding/__init__.py",
     "scene_understanding/numpy_preprocessing.py",
+    "scene_understanding/sensor_resolver.py",
     "deployment/__init__.py",
+    "deployment/submission.py",
     "deployment/ascend/__init__.py",
     "deployment/ascend/acl_bindings.py",
     "deployment/ascend/runtime.py",
     "deployment/ascend/scene_adapter.py",
+    "deployment/ascend/sensor_adapter.py",
     "deployment/ascend/decision_adapter.py",
     "deployment/ascend/detector_adapter.py",
     "deployment/ascend/lazy_detector.py",
@@ -46,8 +49,11 @@ _RUNTIME_FILES = (
     "deployment/ascend/pipeline_benchmark.py",
     "tools/__init__.py",
     "tools/benchmark_ascend_pipeline.py",
+    "tools/_ascend_submission.py",
+    "tools/benchmark_ascend_submission.py",
     "tools/check_ascend_parity.py",
     "tools/run_ascend_pipeline.py",
+    "tools/run_ascend_submission.py",
 )
 
 

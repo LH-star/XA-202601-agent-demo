@@ -38,11 +38,14 @@ def test_ascend_deployment_package_contains_only_runtime_code_and_manifest(tmp_p
         "pipeline/v1_controller.py",
         "scene_understanding/__init__.py",
         "scene_understanding/numpy_preprocessing.py",
+        "scene_understanding/sensor_resolver.py",
         "deployment/__init__.py",
+        "deployment/submission.py",
         "deployment/ascend/__init__.py",
         "deployment/ascend/acl_bindings.py",
         "deployment/ascend/runtime.py",
         "deployment/ascend/scene_adapter.py",
+        "deployment/ascend/sensor_adapter.py",
         "deployment/ascend/decision_adapter.py",
         "deployment/ascend/detector_adapter.py",
         "deployment/ascend/lazy_detector.py",
@@ -50,8 +53,11 @@ def test_ascend_deployment_package_contains_only_runtime_code_and_manifest(tmp_p
         "deployment/ascend/pipeline_benchmark.py",
         "tools/__init__.py",
         "tools/benchmark_ascend_pipeline.py",
+        "tools/_ascend_submission.py",
+        "tools/benchmark_ascend_submission.py",
         "tools/check_ascend_parity.py",
         "tools/run_ascend_pipeline.py",
+        "tools/run_ascend_submission.py",
     ):
         path = source / relative
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -65,7 +71,12 @@ def test_ascend_deployment_package_contains_only_runtime_code_and_manifest(tmp_p
         assert "runtime_code/tools/benchmark_ascend_pipeline.py" in names
         assert "runtime_code/tools/run_ascend_pipeline.py" in names
         assert "runtime_code/tools/check_ascend_parity.py" in names
+        assert "runtime_code/tools/run_ascend_submission.py" in names
+        assert "runtime_code/tools/benchmark_ascend_submission.py" in names
         assert "runtime_code/deployment/ascend/parity.py" in names
+        assert "runtime_code/deployment/ascend/sensor_adapter.py" in names
+        assert "runtime_code/deployment/submission.py" in names
+        assert "runtime_code/scene_understanding/sensor_resolver.py" in names
         assert not any(name.endswith((".onnx", ".om", ".pt", ".pth")) for name in names)
         manifest = json.loads(archive.read("manifest.json"))
         assert manifest["target"] == {"architecture": "aarch64", "python": "3.10", "soc": "Ascend310B4"}
@@ -91,6 +102,8 @@ def blocked(name, *args, **kwargs):
     return real_import(name, *args, **kwargs)
 builtins.__import__ = blocked
 import tools.run_ascend_pipeline
+import tools.run_ascend_submission
+import tools.benchmark_ascend_submission
 print('board runtime import ok')
 """
     environment = os.environ | {"PYTHONPATH": str(tmp_path / "runtime" / "runtime_code")}
