@@ -235,7 +235,7 @@ def _write_package_docs(
         "smoke_inputs": smoke_inputs,
         "external_blockers": {
             "official_incremental_metrics": "not_measured",
-            "ascend_310b_validation": "pending",
+            "ascend_310b_validation": "verified_external_evidence_not_embedded",
             "competition_submission_bundle": "current_candidate_only",
         },
         "excluded": [
@@ -268,7 +268,7 @@ def _write_package_docs(
 ## 当前边界
 
 - 官方增量 New-mAP50/KRR 尚未测量，增量候选未晋级、未登记、未接入正式 Pipeline；
-- 未执行真实 ATC，未生成 OM，未完成 ACL 或 Ascend 310B FPS/精度实测；
+- Ascend310B4 的匿名 AUTO 路由、全流程结果写出和 10 warmup + 30 measured 的设备技术验证已完成；为保持候选包可移植性，本包不嵌入 OM、ACL 日志或私有板端运行时；
 - 未包含完整原始数据、完整 YOLO 数据集、示例图标签、演示视频、Git 历史或 Python 虚拟环境。
 
 ## 解压后的验证
@@ -282,7 +282,7 @@ python -m tools.run_formal_pipeline --image examples/inputs/ir_smoke.png --senso
 python -m tools.run_formal_pipeline --image examples/inputs/sar_smoke.png --sensor SAR --runtime onnx
 ```
 
-readiness 成功应只报告三项外部阻塞；两条 smoke 命令都应输出 `fallback_used=false`。
+readiness 成功应只报告两项外部阻塞；两条 smoke 命令都应输出 `fallback_used=false`。
 """
     (staging_root / "参赛包说明.md").write_text(readme, encoding="utf-8")
 
@@ -382,8 +382,8 @@ def validate_bundle(zip_path: Path) -> dict[str, Any]:
             raise BundleError("bundle external blockers are invalid")
         if blockers.get("official_incremental_metrics") != "not_measured":
             raise BundleError("bundle must retain not_measured incremental metrics")
-        if blockers.get("ascend_310b_validation") != "pending":
-            raise BundleError("bundle must retain pending Ascend validation")
+        if blockers.get("ascend_310b_validation") != "verified_external_evidence_not_embedded":
+            raise BundleError("bundle must record verified-but-not-embedded Ascend validation")
 
         expected_paths = {
             PurePosixPath(item.filename).relative_to(root_name).as_posix()

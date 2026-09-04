@@ -616,7 +616,7 @@ docs/onnx-export-spec
 | `W4-S4-01` | 同学 4 | IR/SAR mAP 报告 v1 | W3-S4-01 | det_ir/det_sar 指标、配置和可视化 | raw 与候选处理使用同一 split | 技术证据已完成，最终汇编随比赛包 |
 | `W4-S5-01` | 同学 5 | New-mAP50/KRR 报告 v1 | W3-S5-01 | 无旧数据 baseline/KD/LwF 对比和版本决策 | 每轮指标、更新时间、迭代/收敛和晋级原因完整 | 依赖阻塞 |
 | `W4-S6-01` | 同学 6 | 部署准备报告 v1 | W3-S6-01 | ONNX 检查、CPU benchmark、ATC 模板 | CPU 数据和 310B 实测声明严格区分 | 已完成 |
-| `W4-S6-02` | 同学 6 | 昇腾 310B 全模型实机部署与性能验收 | W4-S6-01、可用 CANN/ATC/ACL 环境和 310B 设备 | Scene/Decision/Detector/增量候选 OM、ATC 日志、ACL 推理、延迟/P95/FPS、设备摘要 | 所有正式模型真实上板；完整单帧链路统计 FPS；不得用 CPU 或模拟数据代替 | 基础四模型已完成：Scene/Decision/IR/SAR 已在 Ascend310B4 通过 OM/ACL/Pipeline；IR `14.94 FPS`、SAR `15.14 FPS`（10 warmup、30 measured），增量候选 OM/ACL 与官方最终评分待完成 |
+| `W4-S6-02` | 同学 6 | 昇腾 310B 全模型实机部署与性能验收 | W4-S6-01、可用 CANN/ATC/ACL 环境和 310B 设备 | Scene/Decision/Detector/增量候选 OM、ATC 日志、ACL 推理、延迟/P95/FPS、设备摘要 | 所有正式模型真实上板；完整单帧链路统计 FPS；不得用 CPU 或模拟数据代替 | 候选技术验收已完成：基础四模型、`sensor_v1` 和六类别 IR/SAR 候选均在 Ascend310B4 通过 OM/ACL/Pipeline；基础顺序链路为 IR `14.94 FPS`、SAR `15.14 FPS`，匿名 AUTO 完整读图到写结果为 `9.76 FPS`（均为 10 warmup、30 measured）。候选晋级仍等待官方 New-mAP50/KRR |
 
 ## 7. 第 4 周阶段验收
 

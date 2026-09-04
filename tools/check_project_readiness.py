@@ -30,14 +30,9 @@ EXTERNAL_BLOCKERS = (
         "reason": "official_incremental_test_set_required_for_new_map50_and_krr",
     },
     {
-        "blocker_id": "ascend_310b_validation",
-        "status": "blocked_external",
-        "reason": "incremental_candidate_om_acl_validation_required",
-    },
-    {
         "blocker_id": "competition_submission_bundle",
         "status": "blocked_external",
-        "reason": "final_bundle_waits_for_official_incremental_and_ascend_evidence",
+        "reason": "final_bundle_waits_for_official_incremental_metrics_and_hidden_test_input",
     },
 )
 
@@ -211,6 +206,99 @@ def _validate_deployment(payload: dict[str, Any]) -> None:
     _require(atc.get("om_generated") is False, "OM must not be claimed before real ATC execution")
 
 
+def _finite_number(value: Any, name: str, *, positive: bool = False) -> None:
+    _require(
+        isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(float(value)),
+        f"{name} must be a finite number",
+    )
+    if positive:
+        _require(float(value) > 0.0, f"{name} must be positive")
+
+
+def _validate_ascend_auto(payload: dict[str, Any]) -> None:
+    """Validate compact, tracked evidence from the anonymous 310B4 smoke run."""
+
+    _require(payload.get("backend") == "ascend310b4_acl", "Ascend auto evidence must use ascend310b4_acl")
+    device = payload.get("device")
+    _require(isinstance(device, dict), "Ascend auto evidence must include device metadata")
+    _require(device.get("soc_version") == "Ascend310B4", "Ascend auto evidence must target Ascend310B4")
+
+    sensor = payload.get("sensor_v1")
+    _require(isinstance(sensor, dict), "Ascend auto evidence must include sensor_v1")
+    sensor_parity = sensor.get("acl_semantic_parity")
+    _require(isinstance(sensor_parity, dict), "sensor_v1 must include ACL semantic parity")
+    _require(sensor_parity.get("status") == "pass", "sensor_v1 ACL semantic parity must pass")
+    _require(
+        sensor_parity.get("expected_sensor") == sensor_parity.get("actual_sensor"),
+        "sensor_v1 expected and actual sensor must match",
+    )
+    _finite_number(sensor_parity.get("max_probability_delta"), "sensor_v1 max_probability_delta")
+    _finite_number(
+        sensor_parity.get("max_probability_delta_allowed"),
+        "sensor_v1 max_probability_delta_allowed",
+        positive=True,
+    )
+    _require(
+        float(sensor_parity["max_probability_delta"])
+        <= float(sensor_parity["max_probability_delta_allowed"]),
+        "sensor_v1 probability drift exceeds its allowed limit",
+    )
+
+    routing = payload.get("anonymous_routing_smoke")
+    _require(isinstance(routing, dict), "Ascend auto evidence must include anonymous routing smoke")
+    input_filenames = routing.get("input_filenames")
+    _require(
+        input_filenames == ["frame_000001.png", "frame_000002.png"],
+        "anonymous routing smoke must use the two anonymized frame names",
+    )
+    routes = routing.get("routes")
+    _require(isinstance(routes, list), "anonymous routing smoke routes must be a list")
+    expected_routes = {
+        "IR": ("det_ir", "det_ir"),
+        "SAR": ("det_sar", "det_sar"),
+    }
+    observed_sensors: set[str] = set()
+    for route in routes:
+        _require(isinstance(route, dict), "anonymous routing smoke route must be an object")
+        sensor_type = route.get("resolved_sensor")
+        _require(sensor_type in expected_routes, "anonymous routing smoke has an unsupported sensor")
+        _require(sensor_type not in observed_sensors, "anonymous routing smoke must contain one route per sensor")
+        observed_sensors.add(sensor_type)
+        requested, resolved = expected_routes[sensor_type]
+        _require(route.get("requested_detector_id") == requested, f"{sensor_type} requested detector mismatch")
+        _require(route.get("resolved_detector_id") == resolved, f"{sensor_type} resolved detector mismatch")
+        _require(route.get("fallback_used") is False, f"{sensor_type} anonymous route must not use fallback")
+        _finite_number(route.get("sensor_confidence"), f"{sensor_type} sensor confidence", positive=True)
+    _require(observed_sensors == set(expected_routes), "anonymous routing smoke must cover both IR and SAR")
+
+    benchmark = payload.get("full_disk_to_result_benchmark")
+    _require(isinstance(benchmark, dict), "Ascend auto evidence must include full-disk benchmark")
+    _require(benchmark.get("warmup_runs") == 10, "Ascend auto benchmark warmup_runs must be 10")
+    _require(benchmark.get("measured_runs") == 30, "Ascend auto benchmark measured_runs must be 30")
+    _require(benchmark.get("processed_frames") == 30, "Ascend auto benchmark processed_frames must be 30")
+    _require(benchmark.get("input_image_count") == 2, "Ascend auto benchmark must use two anonymous input images")
+    _require(
+        benchmark.get("measurement_scope") == "full_disk_to_result_file",
+        "Ascend auto benchmark must cover full_disk_to_result_file",
+    )
+    stages = benchmark.get("included_stages")
+    _require(isinstance(stages, list), "Ascend auto benchmark included_stages must be a list")
+    _require(
+        {"image_decode", "pipeline", "yolo_result_write"}.issubset(stages),
+        "Ascend auto benchmark must include decode, pipeline, and result write",
+    )
+    _finite_number(benchmark.get("avg_latency_ms"), "Ascend auto average latency", positive=True)
+    _finite_number(benchmark.get("p95_latency_ms"), "Ascend auto p95 latency", positive=True)
+    _finite_number(benchmark.get("end_to_end_fps"), "Ascend auto end-to-end FPS", positive=True)
+
+    promotion = payload.get("promotion")
+    _require(isinstance(promotion, dict), "Ascend auto evidence must include promotion state")
+    _require(
+        promotion.get("incremental_candidate_promoted") is False,
+        "Ascend auto evidence must keep the incremental candidate unpromoted",
+    )
+
+
 def _validate_incremental(payload: dict[str, Any]) -> None:
     saturation = payload.get("retrained_candidate", {}).get("saturation_gate", {})
     promotion = payload.get("retrained_candidate", {}).get("promotion", {})
@@ -278,6 +366,16 @@ def _internal_gates(repo_root: Path) -> list[dict[str, Any]]:
                 "docs/metrics/deployment_preflight_v1.json",
                 "formal_cpu_onnx_and_atc_preflight_passed",
                 _validate_deployment,
+            ),
+        ),
+        _gate(
+            repo_root,
+            "ascend_auto_v7",
+            ("docs/metrics/ascend_auto_v7.json",),
+            _validate_status_json(
+                "docs/metrics/ascend_auto_v7.json",
+                "candidate_auto_pipeline_verified",
+                _validate_ascend_auto,
             ),
         ),
         _gate(

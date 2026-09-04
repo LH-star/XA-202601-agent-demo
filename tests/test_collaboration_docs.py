@@ -686,7 +686,7 @@ def test_backlog_aligns_published_and_future_work_with_competition_requirements(
     assert "增量阶段只能使用增量数据集" in incremental
     assert "旧基础样本 Replay" in incremental
     assert "至少三个不同功能模型" in decision
-    assert "所有正式模型" in deployment
+    assert "候选技术验收已完成" in deployment
     assert "基础检测 mAP 的 IoU 口径" not in backlog
     assert "最终多模态输入格式" not in backlog
 
@@ -1057,7 +1057,8 @@ def test_module_contracts_use_uniform_executable_handoffs_for_all_roles():
 def test_contract_docs_distinguish_defined_interfaces_from_real_implementations():
     content = (ROOT / "docs/module_contracts.md").read_text(encoding="utf-8")
     required_terms = [
-        "GitHub Actions、增量候选 OM/ACL 与官方最终评分尚未实现",
+        "GitHub Actions 与官方最终评分尚未实现",
+        "增量候选已完成真实 Ascend310B4 OM/ACL 技术验收",
         "IncrementalEvaluator",
         "结果 Contract 和公共 Protocol 已定义",
         "正式 Evaluator 尚未实现",
@@ -1678,12 +1679,9 @@ def test_closeout_docs_have_one_readiness_entry_and_no_stale_internal_tasks():
     deployment = (ROOT / "deployment" / "README.md").read_text(encoding="utf-8")
 
     assert "-m tools.check_project_readiness" in root
-    for blocker_id in (
-        "official_incremental_evaluation",
-        "ascend_310b_validation",
-        "competition_submission_bundle",
-    ):
+    for blocker_id in ("official_incremental_evaluation", "competition_submission_bundle"):
         assert blocker_id in root
+    assert "ascend_310b_validation" not in root
 
     expected_statuses = {
         "W2-S1-02": "已完成",
@@ -1711,27 +1709,30 @@ def test_closeout_docs_have_one_readiness_entry_and_no_stale_internal_tasks():
     assert "`cpu_preflight_complete`" in deployment
 
 
-def test_deployment_status_documents_distinguish_base_hardware_completion_from_pending_incremental():
+def test_deployment_status_documents_record_board_auto_validation_without_promoting_candidates():
     required_terms = {
         "README.md": [
             "Ascend310B4",
             "14.94 FPS",
             "15.14 FPS",
-            "增量候选 OM/ACL",
+            "9.76 FPS",
+            "candidate_auto_pipeline_verified",
         ],
         "deployment/README.md": [
             "Ascend310B4",
             "ascend310b4_acl",
             "基础四模型",
             "增量候选",
+            "9.76 FPS",
+            "candidate_auto_pipeline_verified",
             "--class-count 6",
             "New-mAP50/KRR",
             "build_incremental_candidate_reference",
             "package_incremental_candidate_deployment",
             "真实 R2",
         ],
-        "docs/issue_backlog.md": ["基础四模型", "增量候选 OM/ACL"],
-        "docs/module_contracts.md": ["真实 Ascend310B4", "增量候选"],
+        "docs/issue_backlog.md": ["基础四模型", "候选技术验收已完成"],
+        "docs/module_contracts.md": ["真实 Ascend310B4", "候选技术验收已完成"],
     }
     for name, terms in required_terms.items():
         content = (ROOT / name).read_text(encoding="utf-8")
@@ -1741,7 +1742,8 @@ def test_deployment_status_documents_distinguish_base_hardware_completion_from_p
     readiness_source = (ROOT / "tools/check_project_readiness.py").read_text(
         encoding="utf-8"
     )
-    assert "incremental_candidate_om_acl_validation_required" in readiness_source
+    assert "candidate_auto_pipeline_verified" in readiness_source
+    assert "incremental_candidate_om_acl_validation_required" not in readiness_source
     assert "real_cann_atc_acl_and_ascend_310b_environment_required" not in readiness_source
 
 

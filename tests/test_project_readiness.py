@@ -21,6 +21,7 @@ EVIDENCE_PATHS = (
     "docs/metrics/pipeline_onnx_v1_smoke.json",
     "docs/metrics/deployment_preflight_v1.json",
     "docs/metrics/incremental_round_1_gpu_handoff.json",
+    "docs/metrics/ascend_auto_v7.json",
 )
 
 
@@ -39,7 +40,7 @@ def _gate(report: dict[str, object], gate_id: str) -> dict[str, object]:
     return next(gate for gate in gates if gate["gate_id"] == gate_id)
 
 
-def test_repository_is_ready_except_for_three_external_blockers() -> None:
+def test_repository_is_ready_except_for_two_external_blockers_after_board_auto_validation() -> None:
     from tools.check_project_readiness import build_readiness_report
 
     report = build_readiness_report(REPOSITORY_ROOT)
@@ -49,13 +50,12 @@ def test_repository_is_ready_except_for_three_external_blockers() -> None:
     assert all(gate["status"] == "passed" for gate in report["internal_gates"])
     assert [item["blocker_id"] for item in report["external_blockers"]] == [
         "official_incremental_evaluation",
-        "ascend_310b_validation",
         "competition_submission_bundle",
     ]
     assert report["summary"] == {
-        "internal_passed": 9,
+        "internal_passed": 10,
         "internal_failed": 0,
-        "external_blockers": 3,
+        "external_blockers": 2,
     }
     assert report["local_prerequisites"] == {"checked": False, "resources": []}
 
@@ -105,6 +105,23 @@ def test_incremental_gate_requires_retrained_saturation_pass(tmp_path: Path) -> 
     gate = _gate(report, "incremental_retrain_gate")
     assert gate["status"] == "failed"
     assert "saturated_images" in str(gate["reason"])
+
+
+def test_ascend_auto_gate_requires_sensor_semantics_and_both_detector_routes(tmp_path: Path) -> None:
+    from tools.check_project_readiness import build_readiness_report
+
+    repo = _copy_evidence(tmp_path / "repo")
+    path = repo / "docs/metrics/ascend_auto_v7.json"
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["sensor_v1"]["acl_semantic_parity"]["status"] = "fail"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+    report = build_readiness_report(repo)
+
+    assert report["status"] == "internal_gates_failed"
+    gate = _gate(report, "ascend_auto_v7")
+    assert gate["status"] == "failed"
+    assert "sensor_v1" in str(gate["reason"])
 
 
 def test_structurally_invalid_evidence_fails_only_its_gate(tmp_path: Path) -> None:

@@ -1,0 +1,73 @@
+{
+  "schema_version": "xa_ascend310b4_auto_v7",
+  "status": "candidate_auto_pipeline_verified",
+  "evidence_capture_date": "2026-09-04",
+  "backend": "ascend310b4_acl",
+  "device": {
+    "soc_version": "Ascend310B4",
+    "architecture": "aarch64",
+    "operating_system": "Ubuntu 22.04 LTS",
+    "python": "3.10",
+    "cann": "7.0.RC1"
+  },
+  "sensor_v1": {
+    "model_version": "sensor_v1@1.0.0",
+    "om_sha256": "f29e7cdd5d88a6eea83143972c689aef5ae6b44b932a919dd63e87c7f18b31fa",
+    "acl_semantic_parity": {
+      "status": "pass",
+      "expected_sensor": "IR",
+      "actual_sensor": "IR",
+      "max_probability_delta": 1.690211478644647e-05,
+      "max_probability_delta_allowed": 0.02
+    }
+  },
+  "anonymous_routing_smoke": {
+    "input_filenames": [
+      "frame_000001.png",
+      "frame_000002.png"
+    ],
+    "routes": [
+      {
+        "frame_id": "frame_000001",
+        "resolved_sensor": "IR",
+        "sensor_confidence": 0.9997933506965637,
+        "requested_detector_id": "det_ir",
+        "resolved_detector_id": "det_ir",
+        "fallback_used": false,
+        "detector_model_version": "det_ir_v1_inc_r2_round_1_candidate@1.0.0-candidate"
+      },
+      {
+        "frame_id": "frame_000002",
+        "resolved_sensor": "SAR",
+        "sensor_confidence": 0.9999979734420776,
+        "requested_detector_id": "det_sar",
+        "resolved_detector_id": "det_sar",
+        "fallback_used": false,
+        "detector_model_version": "det_sar_v1_inc_r2_round_1_candidate@1.0.0-candidate"
+      }
+    ]
+  },
+  "full_disk_to_result_benchmark": {
+    "warmup_runs": 10,
+    "measured_runs": 30,
+    "processed_frames": 30,
+    "input_image_count": 2,
+    "measurement_scope": "full_disk_to_result_file",
+    "included_stages": [
+      "image_decode",
+      "pipeline",
+      "yolo_result_write"
+    ],
+    "avg_latency_ms": 102.45760926663934,
+    "p95_latency_ms": 124.16345524952702,
+    "end_to_end_fps": 9.760134041363042
+  },
+  "promotion": {
+    "incremental_candidate_promoted": false,
+    "reason": "official_incremental_test_set_required_for_new_map50_and_krr"
+  },
+  "limitations": [
+    "The benchmark alternates two anonymous smoke images and is reproducible board evidence, not an official hidden-test score.",
+    "The six-class incremental candidate remains unpromoted until official New-mAP50 and KRR are measured."
+  ]
+}

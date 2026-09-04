@@ -140,6 +140,7 @@ def test_build_bundle_contains_verified_resources_and_excludes_private_inputs(bu
     assert report["file_count"] == result.file_count
     assert report["video_included"] is False
     assert report["official_incremental_metrics"] == "not_measured"
+    assert report["ascend_310b_validation"] == "verified_external_evidence_not_embedded"
 
 
 def test_validate_bundle_rejects_checksum_tampering(bundle_fixture: dict[str, Path], tmp_path: Path) -> None:

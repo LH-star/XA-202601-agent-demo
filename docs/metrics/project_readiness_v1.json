@@ -62,6 +62,13 @@
       ]
     },
     {
+      "gate_id": "ascend_auto_v7",
+      "status": "passed",
+      "evidence": [
+        "docs/metrics/ascend_auto_v7.json"
+      ]
+    },
+    {
       "gate_id": "incremental_retrain_gate",
       "status": "passed",
       "evidence": [
@@ -76,14 +83,9 @@
       "reason": "official_incremental_test_set_required_for_new_map50_and_krr"
     },
     {
-      "blocker_id": "ascend_310b_validation",
-      "status": "blocked_external",
-      "reason": "incremental_candidate_om_acl_validation_required"
-    },
-    {
       "blocker_id": "competition_submission_bundle",
       "status": "blocked_external",
-      "reason": "final_bundle_waits_for_official_incremental_and_ascend_evidence"
+      "reason": "final_bundle_waits_for_official_incremental_metrics_and_hidden_test_input"
     }
   ],
   "local_prerequisites": {
@@ -91,8 +93,8 @@
     "resources": []
   },
   "summary": {
-    "internal_passed": 9,
+    "internal_passed": 10,
     "internal_failed": 0,
-    "external_blockers": 3
+    "external_blockers": 2
   }
 }
