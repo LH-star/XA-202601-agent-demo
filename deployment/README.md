@@ -8,7 +8,7 @@ ONNX/OM backend 放在对应 `SceneAnalyzer`、`DecisionEngine` 或 `Detector` �
 
 ## 模块职责
 
-接收模型负责人交付的场景、任务决策、检测和增量候选 ONNX，完成模型检查、CPU 对照、ATC 转换、CANN/ACL 推理、端到端计时和板端工程打包。`scene_v1`、`decision_v1`、`det_ir_v1` 与 `det_sar_v1` 已在真实 Ascend310B4 上完成 OM、ACL 和正式 Pipeline 验证；增量候选仍需单独完成同一验收流程。没有真实设备不得把 CPU 或 mock 结果声明为板端结果。
+接收模型负责人交付的场景、任务决策、检测和增量候选 ONNX，完成模型检查、CPU 对照、ATC 转换、CANN/ACL 推理、端到端计时和板端工程打包。`scene_v1`、`decision_v1`、`det_ir_v1`、`det_sar_v1`、`sensor_v1` 与 Round 1 六类别 IR/SAR 候选已在真实 Ascend310B4 上完成对应的 OM、ACL 技术验收和正式 Pipeline 调用；增量候选仍必须等官方 New-mAP50/KRR 后才可晋级。没有真实设备不得把 CPU 或 mock 结果声明为板端结果。
 
 ## 代码放置位置
 
@@ -45,7 +45,7 @@ python -m pip install -r deployment/requirements.txt
 
 `ascend310b4_acl` 正式 Pipeline 已在真实板端完成 Scene、Decision、IR Detector 与 SAR Detector 的顺序单帧 warm benchmark：10 次 warmup、30 次测量，IR 平均延迟 `66.92 ms`、`14.94 FPS`，SAR 平均延迟 `66.06 ms`、`15.14 FPS`。这证明基础链路可运行，不代表检测 mAP、冷启动性能或增量候选部署结论。
 
-增量候选 ONNX/OM、量化专项和官方最终评分仍待完成；未上板的资源不得声明为 310B 成果。
+`docs/metrics/ascend_auto_v7.json` 已登记 `candidate_auto_pipeline_verified`：两张文件名不含模态提示的匿名 smoke 图由 `sensor_v1` 解析为 IR/SAR，分别路由到六类别 IR/SAR 候选；从磁盘解码、Pipeline 到 YOLO 结果文件写出的 10 次 warmup、30 次测量为平均 `102.46 ms`、P95 `124.16 ms`、`9.76 FPS`。该设备技术证据不替代隐藏测试检测 mAP，也不改变候选未晋级状态。
 
 ### 当前代码与实际作用
 
@@ -80,7 +80,7 @@ python -m pip install -r deployment/requirements.txt
 
 Contracts v1 已定义 `DeploymentTimingResult` 和 `DeploymentBenchmarkResult`，当前部署模块已完成 CPU/mock 验证闭环，可用于模型交付前检查和性能参考。
 
-当前结论：部署模块已具备 ONNX 检查、CPU backend、benchmark、全模型 CPU ONNX Pipeline 接入和可审计 ATC 门禁；IR/SAR Detector 的 ONNX 解码、host NMS、原图坐标恢复与 PT 对齐已完成。当前已登记并上板的所有正式模型为基础四模型，其真实 Ascend310B4 ATC、OM、CANN/ACL 推理和正式 Pipeline 性能结果已获得；尚未晋级的增量候选仍是该模块的未完成部署范围。
+当前结论：部署模块已具备 ONNX 检查、CPU backend、benchmark、全模型 CPU ONNX Pipeline 接入和可审计 ATC 门禁；IR/SAR Detector 的 ONNX 解码、host NMS、原图坐标恢复与 PT 对齐已完成。基础四模型、`sensor_v1` 和 Round 1 六类别候选都已有真实 Ascend310B4 ATC、OM、CANN/ACL 与 Pipeline 技术证据，候选技术验收已完成；候选未晋级的唯一模型侧原因是官方 New-mAP50/KRR 尚未发布，不是设备部署缺失。
 
 ### Round 1 增量候选上板边界
 
@@ -100,7 +100,7 @@ python -m tools.run_ascend_pipeline \
   --output-json /root/xa-202601/logs/anonymous_pipeline.json
 ```
 
-此命令是接入格式，不是已完成的 `sensor_v1` 板端验收。最终比赛 FPS 仍需按组委会口径覆盖解码、sensor/scene/decision/detector、后处理和结果写出；当前 warm benchmark 不能替代该最终批量全流程统计。
+此命令已在匿名文件名 smoke 图上完成 `sensor_v1` 板端语义验收和 AUTO 路由。完整路径基准按比赛口径覆盖解码、sensor/scene/decision/detector、后处理和结果写出，当前 2 张匿名 smoke 图循环的 10+30 结果为 `9.76 FPS`；它仍不能替代官方隐藏测试上的检测指标。
 
 ### 正式提交结果与全流程 FPS
 
@@ -139,7 +139,7 @@ python -m tools.benchmark_ascend_submission \
   --output-json /root/xa-202601/logs/full_pipeline_benchmark.json
 ```
 
-`artifacts/models/incremental/round_1/ir/` 与 `sar/` 保存 Round 1 六类别候选的 ONNX、固定参考数组、SHA256 和 `model_spec.yaml`。它们已通过本地 ONNX Runtime 验证，但尚未完成 ATC、ACL 语义一致性和端侧 benchmark；不能覆盖板上的四类别基础 OM。
+`artifacts/models/incremental/round_1/ir/` 与 `sar/` 保存 Round 1 六类别候选的 ONNX、固定参考数组、SHA256 和 `model_spec.yaml`。候选已通过本地 ONNX Runtime、真实 Ascend310B4 ATC/OM、ACL 语义后处理一致性和端侧完整路径 benchmark；它们在模型注册中仍是候选，不能覆盖正式基础版本，直到官方 New-mAP50/KRR 允许 `IncrementalEvaluator` 晋级。
 
 在重新打包或上板前，必须由真实 R2 图像重建固定参考数组。`tools.build_incremental_candidate_reference` 复用正式检测前处理
 `letterbox_bgr_to_rgb_chw_float32`，并在成功后记录源图、候选 PT、ONNX 的 SHA256，同时更新相邻 `model_spec.yaml` 的
@@ -201,13 +201,13 @@ python -m tools.run_ascend_pipeline \
 - `--artifact-kind toy` 用于开发和 CI 验证，`formal` 用于正式模型验收，toy 结果不得登记为正式模型结果。
 - `hybrid_onnx` 明确表示 Scene/Decision 走 CPU ONNX Runtime、Detector 走 PyTorch；`onnx` 表示三类模型都走 CPU ONNX Runtime。二者都不是 OM、ACL 或 310B 成果。
 
-**退役条件：**CPU/mock reference 用于开发验证和 CI，不作为设备结果路径。基础四模型的真实 Ascend backend 已完成一致性测试、设备实测和 Pipeline 装配；增量候选完成同一资源登记、语义一致性和设备实测后，才能进入正式设备装配。仍用于 CI 的 mock 应保留在测试夹具中。
+**退役条件：**CPU/mock reference 用于开发验证和 CI，不作为设备结果路径。基础四模型、`sensor_v1` 和 Round 1 候选的真实 Ascend backend 已完成一致性测试、设备实测和 Pipeline 装配；候选只有通过官方 New-mAP50/KRR 晋级后，才能替换正式设备版本。仍用于 CI 的 mock 应保留在测试夹具中。
 
 ### 负责人接下来要完成的事项
 
 - 与同学 3/4/5 核对场景、决策、检测和增量候选模型的输入名、shape、dtype、opset 和输出结构，确保正式模型符合交付规范。
 - 根据正式模型 spec 完成模型接入验证，确保 ONNX Runtime CPU 验证结果与模型方提供结果一致。
-- 将增量候选按已验证的 Ascend310B4 资源规范完成 ATC、OM、ACL、语义一致性和端到端 benchmark。
+- 保存并复核 `ascend_auto_v7` 的设备证据；未来新一轮候选或正式晋级模型必须按同一 ATC、OM、ACL、语义一致性和端到端 benchmark 流程重新验收。
 - 在不改变竞赛指标口径的前提下，补充量化专项、最终模型版本登记和比赛要求的端侧证据；FPS 不替代检测 mAP 或官方 New-mAP50/KRR。
 
 ## 模型预处理交接规范

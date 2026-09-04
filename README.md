@@ -52,7 +52,7 @@ Git pull 不会分发受限图片，也不会包含被忽略的 `artifacts/`。�
 下面的命令分别验证公共代码、训练环境、固定数据划分、reference 链路、本地正式模型链路和冻结策略评估。命令中的示例路径必须替换为本机实际路径；正式模型命令需要本机已生成的权重与 ONNX 制品。
 
 ```powershell
-# 仓库收口门禁；不需要私有权重，成功时只保留三个外部阻塞项
+# 仓库收口门禁；不需要私有权重，成功时只保留两个外部阻塞项
 & ".\.venv\Scripts\python.exe" -m tools.check_project_readiness `
   --repo-root . `
   --output artifacts\project_readiness.json
@@ -98,7 +98,7 @@ Git pull 不会分发受限图片，也不会包含被忽略的 `artifacts/`。�
   --metrics docs\metrics\strategy_ablation_v1.json
 ```
 
-readiness 成功时状态为 `ready_except_external_blockers`。当前只允许存在三个外部阻塞 ID：`official_incremental_evaluation`（等待官方增量测试集）、`ascend_310b_validation`（基础四模型已通过真实 Ascend310B4/CANN/ATC/ACL 验证，增量候选 OM/ACL 仍待验证）和 `competition_submission_bundle`（等待前两项证据后生成最终比赛包）。其他内部 gate 失败都属于仓库问题，不能归入这三项。
+readiness 成功时状态为 `ready_except_external_blockers`。当前只允许存在两个外部阻塞 ID：`official_incremental_evaluation`（等待官方增量测试集的 New-mAP50/KRR）和 `competition_submission_bundle`（等待官方指标与隐藏测试输入后生成最终比赛包）。`docs/metrics/ascend_auto_v7.json` 的 `candidate_auto_pipeline_verified` 已记录真实 Ascend310B4 上的匿名 AUTO 模态路由、六类别候选检测器与完整写结果基准；其他内部 gate 失败都属于仓库问题，不能归入这两项。
 
 训练环境门禁成功只证明本机可导入训练依赖，不替代模型训练与评估。reference Pipeline 命令只证明数据对象、场景/质量/决策 reference、路由、检测 reference、候选选择、计时和最终 JSON 可以按统一接口串通。`run_formal_pipeline` 会先校验 registry SHA256，再实际装配 `scene_v1`、`decision_v1`、`det_ir_v1`、`det_sar_v1`；默认是 `cpu_pytorch`，`--runtime hybrid_onnx` 仅把 Scene/Decision 切换为 CPU ONNX Runtime，`--runtime onnx` 则将三类正式模型都切换为 `ONNX Runtime CPU`。`strategy_ablation_v1` 已在同一 test、同一权重下完成，规则 `rule_decision_v1` 的本地 mAP50 为 `0.720158`，学习 `decision_v1` 为 `0.704986`。因此学习策略不晋级，也不在 test 上调参。所有 CPU 路径都不证明官方增量 New-mAP/KRR 或 Ascend FPS。本地正式 Pipeline smoke 见 [PyTorch 链路记录](docs/metrics/pipeline_formal_v1_smoke.json)、[hybrid ONNX 链路记录](docs/metrics/pipeline_hybrid_onnx_v1_smoke.json) 与 [全 ONNX 链路记录](docs/metrics/pipeline_onnx_v1_smoke.json)。各岗位的正式验收命令和交付物见 [模块接口契约](docs/module_contracts.md) 与 [任务清单](docs/issue_backlog.md)。
 
@@ -126,15 +126,15 @@ GPU 电脑产生的 Decision v2 或 R2 Round 1 结果统一使用 `python -m too
 | `decision/` | 图像质量评估和检测策略生成 | **本地正式模型 + reference fallback**：`decision_v1` 已有 train/val 路由权重、PT/ONNX、SHA256 与 CPU ONNX Runtime 对齐，可由 formal Pipeline 的 PyTorch、hybrid 或全 ONNX 路径调用；`strategy_ablation_v1` 显示它低于 `rule_decision_v1`，所以不晋级且不在 test 上调参 | 同学 3 |
 | `detection/` | IR/SAR 检测、后处理、坐标恢复和 ONNX 交接 | **本地正式检测已交付**：`det_ir_v1`、`det_sar_v1` 已有冻结 test、PT/ONNX、SHA256、CPU ONNX Runtime 对齐和最终结果坐标恢复，可由 formal Pipeline 的全 ONNX 路径实际调用；亮区检测器仍仅供 reference fallback/联调 | 同学 4 |
 | `incremental/` | 在线候选选择和离线增量训练/评估 | **GPU 重训候选等待官方评估**：Selector、无旧基础样本类别增量门禁、KD/LwF 和 Evaluator 已有；修复后的 IR/SAR 候选通过交接校验和 140 图饱和扫描，但尚无官方 New-mAP50/KRR，不登记、不接入正式 Pipeline | 同学 5 |
-| `pipeline/` | 跨模块编排、路由、fallback、计时和最终 JSON | **正式基础 + Ascend 基础链路已验证**：V1 编排、SHA 校验、可解释质量估计、metadata-only 在线选择和 `cpu_pytorch` / `hybrid_onnx` / `onnx` formal 入口已完成；Scene、Decision、IR/SAR Detector 已通过真实 Ascend310B4 ACL Pipeline，增量候选仍待外部验收 | 同学 1 |
-| `deployment/` | ONNX/OM、CANN/ACL、昇腾推理和性能评测 | **基础四模型实机通过**：Scene、Decision、IR/SAR Detector 已完成 OM、ACL 与正式 Pipeline；10 次 warmup、30 次测量的顺序单帧基准为 IR `14.94 FPS`、SAR `15.14 FPS`，增量候选 OM/ACL 仍待验证 | 同学 6 |
+| `pipeline/` | 跨模块编排、路由、fallback、计时和最终 JSON | **正式基础 + Ascend AUTO 候选链路已验证**：V1 编排、SHA 校验、可解释质量估计、metadata-only 在线选择和 `cpu_pytorch` / `hybrid_onnx` / `onnx` formal 入口已完成；匿名输入已由 `sensor_v1` 在真实 Ascend310B4 ACL Pipeline 路由到 IR/SAR 六类别候选检测器，候选晋级仍等待官方评估 | 同学 1 |
+| `deployment/` | ONNX/OM、CANN/ACL、昇腾推理和性能评测 | **实机技术验收完成**：基础四模型和六类别 IR/SAR 候选均已完成 OM、ACL 与正式 Pipeline；匿名 AUTO 的完整磁盘读图到结果写出基准为 `9.76 FPS`（10 warmup、30 次测量），候选不因设备通过而晋级 | 同学 6 |
 | `tools/` | 数据命令、训练环境门禁和 Pipeline/Demo CLI | **可用**：`check_project_readiness` 汇总收口 gate，`run_pipeline_v1` 为 reference，`run_formal_pipeline` 装配本地正式模型，`evaluate_strategy_ablation` 输出冻结 test 的策略对比 | 同学 1、2 |
-| `configs/` | 模型资源、后端和数据版本登记 | **部分正式**：`scene_v1`、`decision_v1`、IR/SAR 检测器及其 CPU ONNX 资源已登记并可被 formal Pipeline 校验；增量与 Ascend 资源待补齐 | 同学 1 与模型负责人 |
+| `configs/` | 模型资源、后端和数据版本登记 | **部分正式**：`scene_v1`、`decision_v1`、IR/SAR 检测器及其 CPU ONNX 资源已登记并可被 formal Pipeline 校验；真实 310B OM 保持为板端受限资产，技术证据写入 `ascend_auto_v7`，未晋级候选不登记为正式版本 | 同学 1 与模型负责人 |
 | `schemas/` | Contracts v1 JSON Schema | **正式基础**：已定义并测试 | 同学 1 |
 | `tests/` | 契约、数据、模块和端到端回归测试 | **正式基础**：当前全量测试通过 | 全体，集成由同学 1 维护 |
 | `datasets_r1_base_train/` | 受限原始数据源 | **只读资产**：不提交、不修改 | 同学 2 管理使用规则 |
 
-PR2 已完成参考运行时迁移：可处理单张真实图像并输出标准 V1 JSON。两份独立检测器、场景模型和 `decision_v1` 已完成本地正式交付，并通过 formal Pipeline 在真实 IR/SAR 单帧上实际执行。基础四模型已完成真实 Ascend310B4 的 ONNX→OM、ACL 适配、端到端单帧链路与 warm benchmark：IR `14.94 FPS`、SAR `15.14 FPS`，口径为单进程顺序执行、10 次 warmup、30 次测量，不代表检测 mAP 或冷启动性能。`strategy_ablation_v1` 与 Decision v2 固定 val 比较均未超过 `rule_decision_v1`，故保留规则策略为当前性能基准并且不在 test 上调参。官方类别增量重训候选已通过实现与饱和门禁，等待官方测试集评估及增量候选 OM/ACL 验证。
+PR2 已完成参考运行时迁移：可处理单张真实图像并输出标准 V1 JSON。两份独立检测器、场景模型和 `decision_v1` 已完成本地正式交付，并通过 formal Pipeline 在真实 IR/SAR 单帧上实际执行。基础四模型已完成真实 Ascend310B4 的 ONNX→OM、ACL 适配、端到端单帧链路与 warm benchmark：IR `14.94 FPS`、SAR `15.14 FPS`。`sensor_v1` 和两份六类别 Round 1 候选也已完成真实板端的匿名 AUTO 路由、OM/ACL 语义验收和完整磁盘读图到结果写出基准：`9.76 FPS`（10 次 warmup、30 次测量、两张匿名 smoke 图循环）。这证明可运行的设备技术链路，不代表隐藏测试检测 mAP 或候选晋级。`strategy_ablation_v1` 与 Decision v2 固定 val 比较均未超过 `rule_decision_v1`，故保留规则策略为当前性能基准并且不在 test 上调参。官方类别增量重训候选已通过实现、饱和与设备技术门禁，等待官方 New-mAP50/KRR 后才可晋级。
 
 ## 模块交接速查
 
@@ -142,12 +142,12 @@ PR2 已完成参考运行时迁移：可处理单张真实图像并输出标准 
 
 | 岗位 | 主目录 | 上游/调用方 | 下游/调用对象 | 主要输入 | 主要输出 | 当前状态 | 最小验收入口 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 同学 1：系统架构与集成 | `common/`、`pipeline/` | CLI、数据读取层、同学 3–6 的实现 | `Preprocessor`、Scene/Quality/Decision、Router/Detector、Selector | `ImageInput`、`PipelineComponents` | `PipelineResult`、标准 JSON、fallback 与耗时 | **正式基础 + 基础硬件装配完成**：Scene/Decision/Detector 已在真实 Ascend310B4 ACL Pipeline 执行；增量正式模型与其 OM/ACL 验证待接入 | `python -m pytest -q tests/test_contracts_v1.py tests/test_pipeline_v1.py tests/test_formal_pipeline.py` |
+| 同学 1：系统架构与集成 | `common/`、`pipeline/` | CLI、数据读取层、同学 3–6 的实现 | `Preprocessor`、Scene/Quality/Decision、Router/Detector、Selector | `ImageInput`、`PipelineComponents` | `PipelineResult`、标准 JSON、fallback 与耗时 | **正式基础 + AUTO 硬件装配完成**：`sensor_v1`、Scene/Decision 和两条候选 Detector 已在真实 Ascend310B4 ACL Pipeline 执行；候选晋级仍受官方 New-mAP50/KRR 约束 | `python -m pytest -q tests/test_contracts_v1.py tests/test_pipeline_v1.py tests/test_formal_pipeline.py` |
 | 同学 2：多模态数据工程 | `data_pipeline/`、数据类 `tools/` | 受限原始 IR/SAR、YOLO 标签、classes | 同学 3 场景、同学 4 检测、同学 5 增量 | 原始图像、标签、`classes.txt`、canonical split 配置 | `base_split_v1`、manifest、Dataset、`dataset.yaml` | **正式基础** | `python -m tools.bootstrap_local_data --source "D:\path\to\datasets_r1_base_train"` |
 | 同学 3：场景认知与决策 | `scene_understanding/`、`decision/` | 在线 Pipeline | `DetectorRouter`（仅通过 `detector_id` 请求） | `ImageInput`、`SceneResult`、`QualityResult` | `SceneResult`、`QualityResult`、`StrategyResult` | **scene/decision 本地正式模型 + reference fallback**：formal Pipeline 已可调用两者；`strategy_ablation_v1` 中 `decision_v1` 未超过 `rule_decision_v1`，不在 test 上调参 | `python -m pytest -q tests/test_scene_experiment.py tests/test_scene_model.py tests/test_decision_model.py tests/test_strategy_ablation.py tests/test_interfaces.py` |
 | 同学 4：目标检测 | `detection/` | `DetectorRouter`、在线 Pipeline | `IncrementalSelector`、同学 6 导出/部署 | `ImageInput`、`DetectionRequest` | `DetectionResult`、模型资源、ONNX | **IR/SAR 本地正式模型已交付并由 formal Pipeline 执行** | `python -m pytest -q tests/test_detection_experiment.py tests/test_yolo_backend.py tests/test_formal_pipeline.py` |
 | 同学 5：增量学习 | `incremental/` | 在线 Pipeline；离线模型晋级流程 | 模型注册与同学 1 集成 | `ImageInput`、`DetectionResult`、基础/候选模型版本 | `IncrementalSelectionResult`、`IncrementalEvaluationResult` | **R2 Round 1 重训候选等待官方评估**：两份六类权重、KD 证据、交接哈希和 140 图饱和扫描均通过；正式 New-mAP50/KRR 到达前不晋级 | `python -m pytest -q tests/test_incremental_training.py tests/test_incremental_evaluator.py` |
-| 同学 6：部署与性能 | `deployment/` | 已登记的场景、决策、检测和增量候选 ONNX/OM、测试输入 | 同学 1 集成与比赛报告 | 模型资源、输入输出规范、设备环境 | 模块 Contract、`DeploymentTimingResult`、`DeploymentBenchmarkResult` | **基础四模型 OM/ACL/310B 已实测**：`ascend310b4_acl` 正式 Pipeline 的顺序单帧 warm benchmark 为 IR `14.94 FPS`、SAR `15.14 FPS`；增量候选 OM/ACL 和官方最终评分仍待完成 | `python -m pytest -q tests/test_deployment_backend.py tests/test_deployment_benchmark.py tests/test_deployment_formal_models.py tests/test_ascend_command_builder.py tests/test_formal_pipeline.py` |
+| 同学 6：部署与性能 | `deployment/` | 已登记的场景、决策、检测和增量候选 ONNX/OM、测试输入 | 同学 1 集成与比赛报告 | 模型资源、输入输出规范、设备环境 | 模块 Contract、`DeploymentTimingResult`、`DeploymentBenchmarkResult` | **板端技术验收完成**：`ascend310b4_acl` 的匿名 AUTO 完整路径运行 `sensor_v1`、场景、决策和六类别 IR/SAR 候选，完整读图到写结果为 `9.76 FPS`；官方最终评分和候选晋级仍待完成 | `python -m pytest -q tests/test_deployment_backend.py tests/test_deployment_benchmark.py tests/test_deployment_formal_models.py tests/test_ascend_command_builder.py tests/test_formal_pipeline.py` |
 
 评分责任不因接口分层而改变：同学 4 对检测 mAP50 负责，同学 5 对 New-mAP50/KRR 负责，同学 6 对真实板端 FPS 负责；同学 1 负责统一集成但不代替其他岗位训练模型。
 
