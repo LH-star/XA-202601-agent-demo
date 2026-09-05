@@ -72,7 +72,9 @@ and run names contain `candidate`; they cannot collide with `det_ir_v1` or
 Add one YAML matrix at `detection/configs/detection_optimization_v1.yaml`. It
 references the two existing formal configs and declares only candidate-owned
 overrides: candidate ID, sensor, process version, data path, epochs, run name
-and artifact directory. Keeping one matrix avoids duplicating the frozen YOLO
+and artifact directory. It also records portable execution defaults (`device=0`,
+`batch=8`, `workers=4`), which the CLI may explicitly override for a different
+GPU without changing candidate identity. Keeping one matrix avoids duplicating the frozen YOLO
 input/output contract four times.
 
 The optimization module first loads the referenced formal config with the
@@ -133,8 +135,10 @@ benchmark before replacing any formal resource.
   error.
 - NaN and Infinity are rejected before serialization; final JSON uses
   `allow_nan=False`.
-- Partial candidate results may be reported as missing, but can never be ranked
-  as eligible.
+- `plan` may report candidate artifacts as missing before training. `compare`
+  requires all four candidate results and the two formal baselines; it fails
+  closed when any required metrics are missing, so an incomplete matrix can
+  never produce a promotion-eligible ranking.
 
 ## Testing
 
