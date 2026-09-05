@@ -221,6 +221,48 @@ def _write_frozen_manifest(repository: Path, rows: list[dict[str, str]]) -> Path
     return path
 
 
+def _rename_manifest_sample(path: Path, old_name: str, new_name: str) -> None:
+    with path.open(newline="", encoding="utf-8") as stream:
+        reader = csv.DictReader(stream)
+        rows = list(reader)
+        fieldnames = list(reader.fieldnames or ())
+    matched = False
+    for row in rows:
+        if row.get("filename") != old_name:
+            continue
+        matched = True
+        row["filename"] = new_name
+        if "image_path" in row:
+            row["image_path"] = str(
+                Path(row["image_path"]).with_name(new_name)
+            ).replace("\\", "/")
+        if "label_path" in row:
+            row["label_path"] = str(
+                Path(row["label_path"]).with_name(f"{Path(new_name).stem}.txt")
+            ).replace("\\", "/")
+    assert matched
+    with path.open("w", newline="", encoding="utf-8") as stream:
+        writer = csv.DictWriter(stream, fieldnames=fieldnames)
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def _rename_view_sample(
+    dataset_root: Path,
+    sensor: str,
+    split: str,
+    old_name: str,
+    new_name: str,
+) -> None:
+    old_image = dataset_root / "images" / split / old_name
+    old_label = dataset_root / "labels" / split / f"{Path(old_name).stem}.txt"
+    old_image.rename(old_image.with_name(new_name))
+    old_label.rename(old_label.with_name(f"{Path(new_name).stem}.txt"))
+    list_path = dataset_root / "views" / sensor.lower() / f"{split}.txt"
+    source = list_path.read_text(encoding="utf-8")
+    list_path.write_text(source.replace(old_name, new_name), encoding="utf-8")
+
+
 @pytest.fixture
 def synthetic_repository(
     tmp_path: Path,
@@ -744,7 +786,7 @@ def test_plan_rejects_duplicate_or_cross_split_dataset_entries(
         build_execution_plan(matrix)
 
 
-def test_plan_rejects_wrong_sensor_dataset_row(
+def test_plan_rejects_cross_sensor_manifest_membership(
     complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
 ) -> None:
     repository, matrix = complete_synthetic_repository
@@ -753,8 +795,48 @@ def test_plan_rejects_wrong_sensor_dataset_row(
     entries[-1] = "./../../images/train/sar_train_0000.png"
     (view / "train.txt").write_text("\n".join(entries) + "\n", encoding="utf-8")
 
-    with pytest.raises(DetectionOptimizationError, match="wrong sensor"):
+    with pytest.raises(DetectionOptimizationError, match="raw manifest membership"):
         build_execution_plan(matrix)
+
+
+def test_plan_accepts_manifest_authoritative_neutral_processed_filename(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+) -> None:
+    repository, matrix = complete_synthetic_repository
+    old_name = "sar_train_0000.png"
+    new_name = "frame_train_0000.png"
+    raw_root = repository / "artifacts/yolo_dataset"
+    processed_root = repository / "artifacts/yolo_dataset_denoise_light"
+    _rename_view_sample(raw_root, "SAR", "train", old_name, new_name)
+    _rename_view_sample(processed_root, "SAR", "train", old_name, new_name)
+    _rename_manifest_sample(
+        repository / "docs/base_split_manifest.csv", old_name, new_name
+    )
+    _rename_manifest_sample(processed_root / "split_manifest.csv", old_name, new_name)
+
+    plan = build_execution_plan(matrix)
+
+    assert any(
+        item["candidate_id"] == "det_sar_denoise_light_e50_candidate"
+        for item in plan["candidates"]
+    )
+
+
+def test_plan_accepts_misleading_prefix_when_frozen_manifest_says_ir(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+) -> None:
+    repository, matrix = complete_synthetic_repository
+    old_name = "ir_train_0000.png"
+    new_name = "sar_looking_but_manifest_ir.png"
+    raw_root = repository / "artifacts/yolo_dataset"
+    _rename_view_sample(raw_root, "IR", "train", old_name, new_name)
+    _rename_manifest_sample(
+        repository / "docs/base_split_manifest.csv", old_name, new_name
+    )
+
+    plan = build_execution_plan(matrix)
+
+    assert any(item["sensor_type"] == "IR" for item in plan["candidates"])
 
 
 def test_plan_rejects_same_prefix_unlisted_raw_substitute(

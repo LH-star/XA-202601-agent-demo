@@ -818,7 +818,6 @@ def _validate_dataset_view(
     yolo_root = _yolo_dataset_root(dataset, dataset_path)
     selected: dict[str, list[tuple[Path, Path]]] = {split: [] for split in _SPLITS}
     seen: dict[Path, str] = {}
-    sensor_prefix = f"{candidate.sensor_type.lower()}_"
     for split in _SPLITS:
         list_path = _yolo_split_source(yolo_root, dataset.get(split), split)
         expected_list = dataset_path.parent / f"{split}.txt"
@@ -858,10 +857,6 @@ def _validate_dataset_view(
                 raise DetectionOptimizationError(
                     f"dataset image path escapes the canonical {split} directory: {image}"
                 )
-            if not image.name.casefold().startswith(sensor_prefix):
-                raise DetectionOptimizationError(
-                    f"dataset row has wrong sensor for {candidate.sensor_type}: {image.name}"
-                )
             if not image.is_file():
                 raise DetectionOptimizationError(f"dataset image does not exist: {image}")
             relative = image.relative_to(expected_image_parent)
@@ -876,16 +871,21 @@ def _validate_dataset_view(
         missing_labels = [path for path in expected_labels if not path.is_file()]
         if missing_labels:
             try:
-                actual_sensor_labels = [
-                    path
-                    for path in expected_label_parent.glob(f"{sensor_prefix}*.txt")
+                image_stems = {
+                    path.stem
+                    for path in expected_image_parent.iterdir()
                     if path.is_file()
+                }
+                orphan_labels = [
+                    path
+                    for path in expected_label_parent.glob("*.txt")
+                    if path.is_file() and path.stem not in image_stems
                 ]
             except OSError as exc:
                 raise DetectionOptimizationError(
                     f"cannot inspect dataset labels: {expected_label_parent}"
                 ) from exc
-            if len(actual_sensor_labels) == len(expected_labels):
+            if orphan_labels:
                 raise DetectionOptimizationError(
                     f"image-label stem mismatch: {missing_labels[0]}"
                 )
