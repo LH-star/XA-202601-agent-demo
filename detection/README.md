@@ -87,7 +87,7 @@ python -m tools.run_detection_optimization compare --matrix detection/configs/de
 
 选择边界固定为 `selection_split=val`，候选相对同 sensor baseline 的最低复核门槛为 mAP50 `+0.005`。test 只执行 membership/path/hash 完整性检查，不进入训练、评估或排名。compare 要求四个候选产物和两个 baseline 产物完整且可验证；缺少任一项都会失败，而不是生成部分排行榜。
 
-plan/compare 的 `--output` 必须是仓库 `artifacts/` 下的普通文件路径；绝对外部路径、`..` 逃逸、symlink/reparse、目录和特殊文件都会被拒绝。已有报告默认拒绝，只有 plan/compare 的 `--overwrite-artifacts` 能原子替换同一路径上的普通非链接报告；该参数不会进入 train，也不能覆盖数据集、候选模型或正式产物。命令成功和可处理失败都只向标准输出写一个严格 JSON 对象。
+plan/compare 的 `--output` 必须严格位于仓库 `artifacts/experiments/detection_optimization_v1/` 内部，不能等于该目录本身，并且文件名必须以 `.json` 结尾；该目录之外的模型、数据集、部署、锁、文档和仓库路径一律拒绝。绝对外部路径、`..` 逃逸、symlink/reparse、目录和特殊文件也都会被拒绝；缺失的用户指定父目录只会在这个固定报告根目录下创建。已有报告默认拒绝，只有 plan/compare 的 `--overwrite-artifacts` 能原子替换同一路径上的普通非链接 JSON 报告；该参数不会进入 train，也不能覆盖数据集、候选模型或正式产物。底层计划、训练或比较进度直接写入 stderr，不在内存中缓冲；命令成功和可处理失败都只向 stdout 写一个严格 JSON 对象，其中仓库内路径使用 POSIX 相对路径，外部绝对路径不会泄露到公共 JSON。
 
 本工作流不会提升候选模型，不会评估 test，不会修改 registry，不会修改 Pipeline，不会导出 ONNX/OM，也不会更改开发板 release。达到 `+0.005` 只表示可以进入人工 promotion review，不能改变正式状态。
 

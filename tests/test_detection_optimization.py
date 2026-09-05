@@ -45,6 +45,7 @@ SPLIT_COUNTS = {
     "IR": {"train": 380, "val": 77, "test": 83},
     "SAR": {"train": 160, "val": 27, "test": 23},
 }
+REPORT_ROOT = Path("artifacts/experiments/detection_optimization_v1")
 
 
 def _matrix_data() -> dict[str, object]:
@@ -3046,7 +3047,7 @@ def test_cli_rejects_existing_report_without_overwrite_before_dispatch(
     operation: str,
 ) -> None:
     repository, _matrix, _loaded = _configure_cli_repository(tmp_path, monkeypatch)
-    output = repository / f"artifacts/reports/{operation}.json"
+    output = repository / REPORT_ROOT / f"{operation}.json"
     output.parent.mkdir(parents=True)
     output.write_text("old\n", encoding="utf-8")
     called = False
@@ -3082,7 +3083,7 @@ def test_cli_overwrite_atomically_replaces_only_the_exact_report(
     operation: str,
 ) -> None:
     repository, _matrix, _loaded = _configure_cli_repository(tmp_path, monkeypatch)
-    output = repository / f"artifacts/reports/{operation}.json"
+    output = repository / REPORT_ROOT / f"{operation}.json"
     output.parent.mkdir(parents=True)
     output.write_text('{"old":true}\n', encoding="utf-8")
     summary = {"operation_result": operation}
@@ -3183,7 +3184,8 @@ def test_cli_rejects_symlinked_output_parent(
     repository, _matrix, _loaded = _configure_cli_repository(tmp_path, monkeypatch)
     outside = tmp_path / "outside"
     outside.mkdir()
-    linked_parent = repository / "artifacts/linked"
+    linked_parent = repository / REPORT_ROOT / "linked"
+    linked_parent.parent.mkdir(parents=True)
     try:
         linked_parent.symlink_to(outside, target_is_directory=True)
     except OSError as exc:
@@ -3195,7 +3197,7 @@ def test_cli_rejects_symlinked_output_parent(
     )
 
     result = optimization_cli.main(
-        ["plan", "--matrix", "matrix.yaml", "--output", "artifacts/linked/x.json"]
+        ["plan", "--matrix", "matrix.yaml", "--output", str(linked_parent / "x.json")]
     )
 
     assert result == 2
@@ -3211,7 +3213,8 @@ def test_cli_rejects_directory_and_special_file_outputs(
     existing_kind: str,
 ) -> None:
     repository, _matrix, _loaded = _configure_cli_repository(tmp_path, monkeypatch)
-    output = repository / "artifacts/report.json"
+    output = repository / REPORT_ROOT / "report.json"
+    output.parent.mkdir(parents=True)
     if existing_kind == "directory":
         output.mkdir()
     else:
@@ -3276,7 +3279,7 @@ def test_cli_json_write_failure_cleans_temporary_file(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     repository, _matrix, _loaded = _configure_cli_repository(tmp_path, monkeypatch)
-    output = repository / "artifacts/reports/plan.json"
+    output = repository / REPORT_ROOT / "plan.json"
     monkeypatch.setattr(
         optimization_cli,
         "build_execution_plan",
@@ -3304,7 +3307,7 @@ def test_cli_rejects_nan_without_writing_nonstandard_json(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     repository, _matrix, _loaded = _configure_cli_repository(tmp_path, monkeypatch)
-    output = repository / "artifacts/report.json"
+    output = repository / REPORT_ROOT / "report.json"
     monkeypatch.setattr(
         optimization_cli,
         "compare_candidates",
@@ -3344,7 +3347,7 @@ def test_cli_handles_expected_operation_failures(
 
     monkeypatch.setattr(optimization_cli, "build_execution_plan", fail)
     result = optimization_cli.main(
-        ["plan", "--matrix", "matrix.yaml", "--output", "artifacts/report.json"]
+        ["plan", "--matrix", "matrix.yaml", "--output", str(REPORT_ROOT / "report.json")]
     )
     assert result == 2
     payload = _read_cli_stdout(capsys)
@@ -3373,7 +3376,7 @@ def test_cli_does_not_hide_unexpected_programming_exception(
                 "--matrix",
                 "matrix.yaml",
                 "--output",
-                "artifacts/report.json",
+                str(REPORT_ROOT / "report.json"),
             ]
         )
     assert capsys.readouterr().out == ""
@@ -3389,3 +3392,254 @@ def test_cli_does_not_import_forbidden_evaluation_or_deployment_surfaces() -> No
         "deployment",
     ):
         assert forbidden not in source
+
+
+@pytest.mark.parametrize(
+    "requested",
+    [
+        "artifacts/models/detection/det_ir_v1/model.pt",
+        "artifacts/models/detection_candidates/candidate/metrics.json",
+        "artifacts/yolo_dataset/report.json",
+        "artifacts/yolo_dataset_denoise_light/report.json",
+        "artifacts/deployment/report.json",
+        "artifacts/optimization_locks/candidate.lock",
+        "docs/report.json",
+        "report.json",
+        "artifacts/experiments/detection_optimization_v1",
+        "artifacts/experiments/detection_optimization_v1/../escaped.json",
+        "artifacts/experiments/detection_optimization_v1/report.txt",
+    ],
+)
+def test_cli_rejects_every_output_outside_json_reports_below_exact_root(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    requested: str,
+) -> None:
+    _repository, _matrix, _loaded = _configure_cli_repository(tmp_path, monkeypatch)
+    called = False
+
+    def build(*_args: object, **_kwargs: object) -> dict[str, object]:
+        nonlocal called
+        called = True
+        return {"bad": True}
+
+    monkeypatch.setattr(optimization_cli, "build_execution_plan", build)
+    result = optimization_cli.main(
+        [
+            "plan",
+            "--matrix",
+            "matrix.yaml",
+            "--output",
+            requested,
+            "--overwrite-artifacts",
+        ]
+    )
+
+    assert result == 2
+    assert called is False
+    assert _read_cli_stdout(capsys)["ok"] is False
+
+
+def test_cli_overwrite_cannot_change_formal_model_sentinel(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    repository, _matrix, _loaded = _configure_cli_repository(tmp_path, monkeypatch)
+    sentinel = repository / "artifacts/models/detection/det_ir_v1/model.pt"
+    sentinel.parent.mkdir(parents=True)
+    sentinel.write_bytes(b"formal-model-sentinel")
+    called = False
+
+    def build(*_args: object, **_kwargs: object) -> dict[str, object]:
+        nonlocal called
+        called = True
+        return {"would_overwrite": True}
+
+    monkeypatch.setattr(optimization_cli, "build_execution_plan", build)
+    result = optimization_cli.main(
+        [
+            "plan",
+            "--matrix",
+            "matrix.yaml",
+            "--output",
+            str(sentinel),
+            "--overwrite-artifacts",
+        ]
+    )
+
+    assert result == 2
+    assert called is False
+    assert sentinel.read_bytes() == b"formal-model-sentinel"
+    assert _read_cli_stdout(capsys)["ok"] is False
+
+
+def test_cli_does_not_create_missing_parents_outside_exact_report_root(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    repository, _matrix, _loaded = _configure_cli_repository(tmp_path, monkeypatch)
+    forbidden_parent = repository / "artifacts/models/new/reports"
+    monkeypatch.setattr(
+        optimization_cli,
+        "compare_candidates",
+        lambda _matrix: {"bad": True},
+    )
+    result = optimization_cli.main(
+        [
+            "compare",
+            "--matrix",
+            "matrix.yaml",
+            "--output",
+            str(forbidden_parent / "report.json"),
+        ]
+    )
+
+    assert result == 2
+    assert not forbidden_parent.exists()
+    assert _read_cli_stdout(capsys)["ok"] is False
+
+
+@pytest.mark.parametrize("operation", ["plan", "train", "compare"])
+def test_cli_streams_dispatched_operation_stdout_to_stderr(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    operation: str,
+) -> None:
+    repository, _matrix, _loaded = _configure_cli_repository(tmp_path, monkeypatch)
+
+    def noisy(*_args: object, **_kwargs: object) -> object:
+        print(f"{operation} progress one")
+        print(f"{operation} progress two")
+        if operation == "train":
+            return SimpleNamespace(
+                weight_path=repository / "artifacts/candidate/model.pt",
+                metrics_path=repository / "artifacts/candidate/metrics.json",
+                report={
+                    "optimization": {
+                        "effective_execution": {
+                            "device": "0",
+                            "batch": 8,
+                            "workers": 4,
+                        }
+                    }
+                },
+            )
+        return {"selection_split": "val", "test_used": False}
+
+    monkeypatch.setattr(optimization_cli, "build_execution_plan", noisy)
+    monkeypatch.setattr(optimization_cli, "train_candidate", noisy)
+    monkeypatch.setattr(optimization_cli, "compare_candidates", noisy)
+    args = [operation, "--matrix", "matrix.yaml"]
+    if operation == "train":
+        args.extend(["--candidate", EXPECTED_IDS[0]])
+    else:
+        args.extend(["--output", str(REPORT_ROOT / f"noisy_{operation}.json")])
+
+    assert optimization_cli.main(args) == 0
+    captured = capsys.readouterr()
+    payload = json.loads(captured.out)
+    assert payload["ok"] is True
+    assert captured.out.count("\n") == 1
+    assert captured.err == (
+        f"{operation} progress one\n{operation} progress two\n"
+    )
+
+
+@pytest.mark.parametrize("separator", ["native", "posix"])
+def test_cli_error_replaces_repository_root_variants_with_dot_posix_path(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    separator: str,
+) -> None:
+    repository, _matrix, _loaded = _configure_cli_repository(tmp_path, monkeypatch)
+    internal = repository / "artifacts/models/detection_candidates/candidate/metrics.json"
+    shown = str(internal) if separator == "native" else internal.as_posix()
+
+    def fail(*_args: object, **_kwargs: object) -> dict[str, object]:
+        raise DetectionOptimizationError(f"candidate metrics_path is invalid: {shown}")
+
+    monkeypatch.setattr(optimization_cli, "compare_candidates", fail)
+    result = optimization_cli.main(
+        [
+            "compare",
+            "--matrix",
+            "matrix.yaml",
+            "--output",
+            str(REPORT_ROOT / "report.json"),
+        ]
+    )
+
+    assert result == 2
+    error = str(_read_cli_stdout(capsys)["error"])
+    assert str(repository) not in error
+    assert repository.as_posix() not in error
+    assert "./artifacts/models/detection_candidates/candidate/metrics.json" in error
+
+
+def test_cli_error_hides_external_absolute_input_parent(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    repository = tmp_path / "repository"
+    repository.mkdir()
+    external = tmp_path / "private/operator/matrix.yaml"
+    monkeypatch.setattr(optimization_cli, "REPOSITORY_ROOT", repository)
+
+    def fail(path: Path) -> object:
+        raise OSError(f"cannot read matrix_path: {path}")
+
+    monkeypatch.setattr(optimization_cli, "load_optimization_matrix", fail)
+    result = optimization_cli.main(
+        [
+            "plan",
+            "--matrix",
+            str(external),
+            "--output",
+            str(REPORT_ROOT / "plan.json"),
+        ]
+    )
+
+    assert result == 2
+    error = str(_read_cli_stdout(capsys)["error"])
+    assert str(tmp_path) not in error
+    assert tmp_path.as_posix() not in error
+    assert "<external-path>/matrix.yaml" in error
+
+
+def test_cli_success_hides_external_training_result_parent(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _repository, _matrix, _loaded = _configure_cli_repository(tmp_path, monkeypatch)
+    external = tmp_path / "private/operator"
+
+    def train(*_args: object, **_kwargs: object) -> object:
+        return SimpleNamespace(
+            weight_path=external / "model.pt",
+            metrics_path=external / "metrics.json",
+            report={
+                "optimization": {
+                    "effective_execution": {
+                        "device": "0",
+                        "batch": 8,
+                        "workers": 4,
+                    }
+                }
+            },
+        )
+
+    monkeypatch.setattr(optimization_cli, "train_candidate", train)
+    assert optimization_cli.main(
+        ["train", "--matrix", "matrix.yaml", "--candidate", EXPECTED_IDS[0]]
+    ) == 0
+    payload = _read_cli_stdout(capsys)
+    assert payload["weight_path"] == "<external-path>/model.pt"
+    assert payload["metrics_path"] == "<external-path>/metrics.json"
+    assert str(tmp_path) not in json.dumps(payload)

@@ -66,6 +66,10 @@ def _level_two_section(content: str, heading: str) -> str:
 def test_detection_optimization_v1_operator_contract_is_documented():
     content = (ROOT / "detection" / "README.md").read_text(encoding="utf-8")
     section = _level_two_section(content, "Detection Optimization v1")
+    plan = (
+        ROOT
+        / "docs/superpowers/plans/2026-09-05-detection-performance-optimization.md"
+    ).read_text(encoding="utf-8")
     required = [
         "det_ir_raw_e50_candidate",
         "det_ir_raw_e100_candidate",
@@ -77,6 +81,7 @@ def test_detection_optimization_v1_operator_contract_is_documented():
         "selection_split=val",
         "0.005",
         "artifacts/optimization_locks/<candidate_id>.lock",
+        "artifacts/experiments/detection_optimization_v1/",
     ]
     missing = [term for term in required if term not in section]
     assert not missing, f"Detection Optimization v1 section missing: {missing}"
@@ -88,6 +93,7 @@ def test_detection_optimization_v1_operator_contract_is_documented():
         "--output artifacts/yolo_dataset_denoise_light/views"
     )
     assert processed_view_command in section
+    assert "strict child of `artifacts/experiments/detection_optimization_v1/`" in plan
     for boundary in (
         "test 只执行 membership/path/hash 完整性检查",
         "不进入训练、评估或排名",

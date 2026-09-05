@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import redirect_stdout
 import json
 import os
 from pathlib import Path
+import re
 import stat
 import sys
 import tempfile
@@ -23,6 +25,7 @@ from detection.optimization import (
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+REPORT_ROOT = Path("artifacts/experiments/detection_optimization_v1")
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -86,44 +89,55 @@ def _require_directory(path: Path, name: str) -> os.stat_result:
 
 def _absolute_output_path(requested: Path) -> tuple[Path, Path]:
     repository = Path(os.path.abspath(REPOSITORY_ROOT))
-    artifacts = repository / "artifacts"
+    report_root = repository / REPORT_ROOT
     candidate = requested if requested.is_absolute() else repository / requested
     output = Path(os.path.abspath(candidate))
     try:
-        relative = output.relative_to(artifacts)
+        relative = output.relative_to(report_root)
     except ValueError as exc:
         raise DetectionOptimizationError(
-            "output must remain strictly under repository artifacts/"
+            f"output must be a JSON report strictly below {REPORT_ROOT.as_posix()}/"
         ) from exc
-    if not relative.parts:
+    if not relative.parts or output.suffix != ".json":
         raise DetectionOptimizationError(
-            "output must remain strictly under repository artifacts/"
+            f"output must be a JSON report strictly below {REPORT_ROOT.as_posix()}/"
         )
-    return output, artifacts
+    return output, report_root
 
 
-def _ensure_safe_parent(output: Path, artifacts: Path) -> None:
-    repository = artifacts.parent
+def _ensure_safe_parent(output: Path, report_root: Path) -> None:
+    repository = Path(os.path.abspath(REPOSITORY_ROOT))
     repository_metadata = _lstat_if_exists(repository)
-    if repository_metadata is None or not stat.S_ISDIR(repository_metadata.st_mode):
+    if repository_metadata is None:
+        raise DetectionOptimizationError(
+            f"repository root is not a directory: {repository}"
+        )
+    if _is_link_or_reparse(repository_metadata):
+        raise DetectionOptimizationError(
+            f"repository root must not be a link or reparse point: {repository}"
+        )
+    if not stat.S_ISDIR(repository_metadata.st_mode):
         raise DetectionOptimizationError(
             f"repository root is not a directory: {repository}"
         )
 
-    current = artifacts
-    _require_directory(current, "artifacts directory")
-    relative_parent = output.parent.relative_to(artifacts)
+    current = repository
+    for part in REPORT_ROOT.parts:
+        current = current / part
+        _require_directory(current, "fixed report root")
+
+    relative_parent = output.parent.relative_to(report_root)
     for part in relative_parent.parts:
         current = current / part
         _require_directory(current, "output parent")
 
-    resolved_artifacts = artifacts.resolve(strict=True)
+    resolved_report_root = report_root.resolve(strict=True)
     resolved_parent = output.parent.resolve(strict=True)
-    if resolved_parent != resolved_artifacts and not resolved_parent.is_relative_to(
-        resolved_artifacts
+    if resolved_parent != resolved_report_root and not resolved_parent.is_relative_to(
+        resolved_report_root
     ):
         raise DetectionOptimizationError(
-            "output parent escapes repository artifacts/"
+            f"output parent escapes {REPORT_ROOT.as_posix()}/"
         )
 
 
@@ -144,8 +158,8 @@ def _prepare_output(
     *,
     overwrite: bool,
 ) -> tuple[Path, Path, os.stat_result | None]:
-    output, artifacts = _absolute_output_path(requested)
-    _ensure_safe_parent(output, artifacts)
+    output, report_root = _absolute_output_path(requested)
+    _ensure_safe_parent(output, report_root)
     metadata = _lstat_if_exists(output)
     if metadata is not None:
         if _is_link_or_reparse(metadata) or not stat.S_ISREG(metadata.st_mode):
@@ -156,7 +170,7 @@ def _prepare_output(
             raise DetectionOptimizationError(
                 f"refusing existing report without --overwrite-artifacts: {output}"
             )
-    return output, artifacts, metadata
+    return output, report_root, metadata
 
 
 def _strict_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -184,7 +198,7 @@ def _serialize_json(payload: Mapping[str, object], *, indent: int | None) -> str
 
 def _write_report(
     output: Path,
-    artifacts: Path,
+    report_root: Path,
     original: os.stat_result | None,
     payload: Mapping[str, object],
 ) -> None:
@@ -214,7 +228,7 @@ def _write_report(
                 "temporary report does not match the operation result"
             )
 
-        _ensure_safe_parent(output, artifacts)
+        _ensure_safe_parent(output, report_root)
         current = _lstat_if_exists(output)
         if original is None:
             if current is not None:
@@ -257,21 +271,64 @@ def _display_path(value: object) -> str:
     try:
         return absolute.relative_to(repository).as_posix()
     except ValueError:
-        return str(path)
+        name = path.name
+        return f"<external-path>/{name}" if name else "<external-path>"
+
+
+def _replace_path_variant(message: str, variant: str, replacement: str) -> str:
+    if not variant:
+        return message
+    return re.sub(re.escape(variant), lambda _match: replacement, message, flags=re.I)
+
+
+def _input_path_variants(path: Path) -> set[str]:
+    repository = Path(os.path.abspath(REPOSITORY_ROOT))
+    absolute = path if path.is_absolute() else repository / path
+    absolute = Path(os.path.abspath(absolute))
+    return {
+        str(path),
+        path.as_posix(),
+        str(absolute),
+        absolute.as_posix(),
+    }
+
+
+def _sanitize_error(exc: BaseException, args: argparse.Namespace) -> str:
+    message = str(exc)
+    repository = Path(os.path.abspath(REPOSITORY_ROOT))
+    for variant in sorted(
+        {str(repository), repository.as_posix()},
+        key=len,
+        reverse=True,
+    ):
+        message = _replace_path_variant(message, variant, ".")
+
+    for name in ("matrix", "output"):
+        value = getattr(args, name, None)
+        if value is None:
+            continue
+        path = Path(value)
+        replacement = _display_path(path)
+        if not replacement.startswith("<external-path>"):
+            continue
+        for variant in sorted(_input_path_variants(path), key=len, reverse=True):
+            message = _replace_path_variant(message, variant, replacement)
+    return message.replace("\\", "/")
 
 
 def _run(args: argparse.Namespace) -> dict[str, object]:
     matrix = load_optimization_matrix(args.matrix)
     if args.operation == "plan":
-        output, artifacts, original = _prepare_output(
+        output, report_root, original = _prepare_output(
             args.output,
             overwrite=args.overwrite_artifacts,
         )
-        summary = build_execution_plan(
-            matrix,
-            require_datasets=not args.skip_dataset_check,
-        )
-        _write_report(output, artifacts, original, summary)
+        with redirect_stdout(sys.stderr):
+            summary = build_execution_plan(
+                matrix,
+                require_datasets=not args.skip_dataset_check,
+            )
+        _write_report(output, report_root, original, summary)
         return {
             "ok": True,
             "operation": "plan",
@@ -279,13 +336,14 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
             "summary": summary,
         }
     if args.operation == "train":
-        result = train_candidate(
-            matrix,
-            args.candidate,
-            device=args.device,
-            batch=args.batch,
-            workers=args.workers,
-        )
+        with redirect_stdout(sys.stderr):
+            result = train_candidate(
+                matrix,
+                args.candidate,
+                device=args.device,
+                batch=args.batch,
+                workers=args.workers,
+            )
         effective_execution = result.report["optimization"]["effective_execution"]
         return {
             "ok": True,
@@ -297,12 +355,13 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
             "test_used": False,
             "effective_execution": effective_execution,
         }
-    output, artifacts, original = _prepare_output(
+    output, report_root, original = _prepare_output(
         args.output,
         overwrite=args.overwrite_artifacts,
     )
-    summary = compare_candidates(matrix)
-    _write_report(output, artifacts, original, summary)
+    with redirect_stdout(sys.stderr):
+        summary = compare_candidates(matrix)
+    _write_report(output, report_root, original, summary)
     return {
         "ok": True,
         "operation": "compare",
@@ -329,7 +388,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             {
                 "ok": False,
                 "operation": args.operation,
-                "error": str(exc),
+                "error": _sanitize_error(exc, args),
             },
             indent=None,
         )
