@@ -11,6 +11,7 @@ import math
 import os
 from pathlib import Path
 import re
+import secrets
 import shutil
 import stat
 import sys
@@ -120,6 +121,7 @@ class _CandidateLock:
     path: Path
     descriptor: int
     metadata: os.stat_result
+    parent_descriptor: int | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1931,32 +1933,223 @@ def _add_cleanup_note(error: BaseException, message: str) -> None:
         add_note(message)
 
 
-def _cleanup_open_candidate_lock(
+def _lock_entry_metadata(path: Path, parent_descriptor: int | None) -> os.stat_result:
+    if parent_descriptor is None:
+        return path.lstat()
+    return os.stat(path.name, dir_fd=parent_descriptor, follow_symlinks=False)
+
+
+def _quarantine_candidate_lock(
+    path: Path, parent_descriptor: int | None
+) -> Path:
+    quarantine = path.with_name(
+        f".{path.name}.{secrets.token_hex(16)}.quarantine"
+    )
+    if parent_descriptor is None:
+        os.rename(path, quarantine)
+    else:
+        os.rename(
+            path.name,
+            quarantine.name,
+            src_dir_fd=parent_descriptor,
+            dst_dir_fd=parent_descriptor,
+        )
+    return quarantine
+
+
+def _restore_quarantined_lock(
+    quarantine: Path,
+    lock_path: Path,
+    parent_descriptor: int | None,
+) -> None:
+    if parent_descriptor is None:
+        os.rename(quarantine, lock_path)
+        return
+    os.link(
+        quarantine.name,
+        lock_path.name,
+        src_dir_fd=parent_descriptor,
+        dst_dir_fd=parent_descriptor,
+        follow_symlinks=False,
+    )
+    os.unlink(quarantine.name, dir_fd=parent_descriptor)
+
+
+def _windows_handle_identity(handle: int) -> tuple[int, int]:
+    import ctypes
+    from ctypes import wintypes
+
+    class ByHandleFileInformation(ctypes.Structure):
+        _fields_ = [
+            ("file_attributes", wintypes.DWORD),
+            ("creation_time", wintypes.FILETIME),
+            ("last_access_time", wintypes.FILETIME),
+            ("last_write_time", wintypes.FILETIME),
+            ("volume_serial_number", wintypes.DWORD),
+            ("file_size_high", wintypes.DWORD),
+            ("file_size_low", wintypes.DWORD),
+            ("number_of_links", wintypes.DWORD),
+            ("file_index_high", wintypes.DWORD),
+            ("file_index_low", wintypes.DWORD),
+        ]
+
+    information = ByHandleFileInformation()
+    get_information = ctypes.WinDLL(
+        "kernel32", use_last_error=True
+    ).GetFileInformationByHandle
+    get_information.argtypes = (
+        wintypes.HANDLE,
+        ctypes.POINTER(ByHandleFileInformation),
+    )
+    get_information.restype = wintypes.BOOL
+    if not get_information(handle, ctypes.byref(information)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    file_index = information.file_index_high << 32 | information.file_index_low
+    return information.volume_serial_number, file_index
+
+
+def _delete_windows_quarantined_lock(
+    quarantine: Path, expected: os.stat_result
+) -> None:
+    import ctypes
+    from ctypes import wintypes
+
+    class FileDispositionInformation(ctypes.Structure):
+        _fields_ = [("delete_file", ctypes.c_ubyte)]
+
+    create_file = ctypes.WinDLL("kernel32", use_last_error=True).CreateFileW
+    create_file.argtypes = (
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.LPVOID,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.HANDLE,
+    )
+    create_file.restype = wintypes.HANDLE
+    handle = create_file(
+        str(quarantine),
+        0x00010000 | 0x00000080,
+        0x00000001 | 0x00000002 | 0x00000004,
+        None,
+        3,
+        0x00200000,
+        None,
+    )
+    invalid = ctypes.c_void_p(-1).value
+    if handle == invalid:
+        raise ctypes.WinError(ctypes.get_last_error())
+
+    try:
+        if _windows_handle_identity(int(handle)) != (
+            expected.st_dev,
+            expected.st_ino,
+        ):
+            raise DetectionOptimizationError(
+                f"candidate lock quarantine handle identity changed: {quarantine}"
+            )
+        information = FileDispositionInformation(1)
+        set_information = ctypes.WinDLL(
+            "kernel32", use_last_error=True
+        ).SetFileInformationByHandle
+        set_information.argtypes = (
+            wintypes.HANDLE,
+            ctypes.c_int,
+            ctypes.c_void_p,
+            wintypes.DWORD,
+        )
+        set_information.restype = wintypes.BOOL
+        if not set_information(
+            handle,
+            4,
+            ctypes.byref(information),
+            ctypes.sizeof(information),
+        ):
+            raise ctypes.WinError(ctypes.get_last_error())
+    finally:
+        active = sys.exc_info()[1]
+        close_handle = ctypes.WinDLL(
+            "kernel32", use_last_error=True
+        ).CloseHandle
+        close_handle.argtypes = (wintypes.HANDLE,)
+        close_handle.restype = wintypes.BOOL
+        if not close_handle(handle):
+            close_error = ctypes.WinError(ctypes.get_last_error())
+            if active is not None:
+                _add_cleanup_note(
+                    active,
+                    f"candidate quarantine handle close failed: {close_error}",
+                )
+            else:
+                raise close_error
+
+
+def _close_candidate_lock_descriptors(
+    descriptor: int,
+    parent_descriptor: int | None,
+) -> None:
+    failures: list[OSError] = []
+    for current in (descriptor, parent_descriptor):
+        if current is None:
+            continue
+        try:
+            os.close(current)
+        except OSError as exc:
+            failures.append(exc)
+    if failures:
+        raise failures[0]
+
+
+def _remove_owned_candidate_lock(
     candidate_id: str,
     lock_path: Path,
     descriptor: int,
     expected_metadata: os.stat_result | None,
+    parent_descriptor: int | None,
 ) -> None:
-    held: os.stat_result | None = None
+    quarantine: Path | None = None
+    removed_owned_entry = False
     try:
         held = os.stat(descriptor)
         if expected_metadata is not None and not _same_file(held, expected_metadata):
             raise DetectionOptimizationError(
-                f"candidate lock descriptor identity changed: {lock_path}"
+                f"candidate lock descriptor ownership changed: {lock_path}"
             )
-        current = lock_path.lstat()
+
+        quarantine = _quarantine_candidate_lock(lock_path, parent_descriptor)
+        moved = _lock_entry_metadata(quarantine, parent_descriptor)
         if (
-            _is_link_or_reparse(current)
-            or not stat.S_ISREG(current.st_mode)
-            or not _same_file(current, held)
+            _is_link_or_reparse(moved)
+            or not stat.S_ISREG(moved.st_mode)
+            or not _same_file(moved, held)
         ):
+            try:
+                _restore_quarantined_lock(
+                    quarantine, lock_path, parent_descriptor
+                )
+            except OSError as restore_error:
+                raise DetectionOptimizationError(
+                    "candidate lock quarantine ownership mismatch; replacement "
+                    f"preserved at {quarantine}; restore failed: {restore_error}"
+                ) from restore_error
             raise DetectionOptimizationError(
-                f"candidate lock path identity changed: {lock_path}"
+                "candidate lock quarantine ownership mismatch; replacement "
+                f"restored to {lock_path}"
             )
+
+        if os.name == "nt":
+            _delete_windows_quarantined_lock(quarantine, held)
+        else:
+            if parent_descriptor is None:
+                quarantine.unlink()
+            else:
+                os.unlink(quarantine.name, dir_fd=parent_descriptor)
+        removed_owned_entry = True
     finally:
         active = sys.exc_info()[1]
         try:
-            os.close(descriptor)
+            _close_candidate_lock_descriptors(descriptor, parent_descriptor)
         except OSError as close_error:
             if active is not None:
                 _add_cleanup_note(
@@ -1967,68 +2160,126 @@ def _cleanup_open_candidate_lock(
                     f"cannot close candidate lock for {candidate_id}: {close_error}"
                 ) from close_error
 
-    assert held is not None
-    try:
-        current = lock_path.lstat()
-        if (
-            _is_link_or_reparse(current)
-            or not stat.S_ISREG(current.st_mode)
-            or not _same_file(current, held)
-        ):
+    if removed_owned_entry:
+        public_entry = _lstat_if_exists(lock_path)
+        private_entry = (
+            _lstat_if_exists(quarantine) if quarantine is not None else None
+        )
+        if public_entry is not None:
             raise DetectionOptimizationError(
-                f"candidate lock path identity changed before cleanup: {lock_path}"
+                "candidate lock replacement appeared during ownership-bound release: "
+                f"{lock_path}"
             )
-        lock_path.unlink()
-    except (OSError, DetectionOptimizationError) as exc:
-        raise DetectionOptimizationError(
-            f"cannot clean candidate lock for {candidate_id}: {exc}"
-        ) from exc
+        if private_entry is not None:
+            raise DetectionOptimizationError(
+                "candidate lock quarantine was substituted during release and was "
+                f"preserved: {quarantine}"
+            )
 
 
 def _release_candidate_lock(lock: _CandidateLock) -> None:
     try:
-        current = lock.path.lstat()
-        held = os.fstat(lock.descriptor)
-        if (
-            _is_link_or_reparse(current)
-            or not stat.S_ISREG(current.st_mode)
-            or not _same_file(current, held)
-            or not _same_file(current, lock.metadata)
-        ):
-            raise DetectionOptimizationError(
-                f"candidate lock ownership changed: {lock.path}"
-            )
-    except (OSError, DetectionOptimizationError) as exc:
-        try:
-            os.close(lock.descriptor)
-        except OSError:
-            pass
-        raise DetectionOptimizationError(
-            f"cannot release candidate lock for {lock.candidate_id}: {exc}"
-        ) from exc
-
-    try:
-        os.close(lock.descriptor)
-    except OSError as exc:
-        raise DetectionOptimizationError(
-            f"cannot release candidate lock for {lock.candidate_id}: {exc}"
-        ) from exc
-
-    try:
-        current = lock.path.lstat()
-        if (
-            _is_link_or_reparse(current)
-            or not stat.S_ISREG(current.st_mode)
-            or not _same_file(current, lock.metadata)
-        ):
-            raise DetectionOptimizationError(
-                f"candidate lock ownership changed: {lock.path}"
-            )
-        lock.path.unlink()
+        _remove_owned_candidate_lock(
+            lock.candidate_id,
+            lock.path,
+            lock.descriptor,
+            lock.metadata,
+            lock.parent_descriptor,
+        )
     except (OSError, DetectionOptimizationError) as exc:
         raise DetectionOptimizationError(
             f"cannot release candidate lock for {lock.candidate_id}: {exc}"
         ) from exc
+
+
+def _open_windows_candidate_lock(path: Path) -> int:
+    import ctypes
+    from ctypes import wintypes
+    import msvcrt
+
+    create_file = ctypes.WinDLL("kernel32", use_last_error=True).CreateFileW
+    create_file.argtypes = (
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.LPVOID,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.HANDLE,
+    )
+    create_file.restype = wintypes.HANDLE
+    handle = create_file(
+        str(path),
+        0x40000000 | 0x00000080,
+        0x00000001 | 0x00000002 | 0x00000004,
+        None,
+        1,
+        0x00000080 | 0x00200000,
+        None,
+    )
+    invalid = ctypes.c_void_p(-1).value
+    if handle == invalid:
+        raise ctypes.WinError(ctypes.get_last_error())
+    converted = False
+    try:
+        descriptor = msvcrt.open_osfhandle(
+            int(handle), os.O_WRONLY | getattr(os, "O_BINARY", 0)
+        )
+        converted = True
+        return descriptor
+    finally:
+        if not converted:
+            active = sys.exc_info()[1]
+            close_handle = ctypes.WinDLL(
+                "kernel32", use_last_error=True
+            ).CloseHandle
+            close_handle.argtypes = (wintypes.HANDLE,)
+            close_handle.restype = wintypes.BOOL
+            if not close_handle(handle):
+                close_error = ctypes.WinError(ctypes.get_last_error())
+                if active is not None:
+                    _add_cleanup_note(
+                        active,
+                        f"candidate lock handle close failed: {close_error}",
+                    )
+                else:
+                    raise close_error
+
+
+def _open_candidate_lock_parent(lock_directory: Path) -> int | None:
+    if os.name == "nt":
+        return None
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+    flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    before = lock_directory.lstat()
+    descriptor = os.open(lock_directory, flags)
+    validated = False
+    try:
+        opened = os.fstat(descriptor)
+        current = lock_directory.lstat()
+        if (
+            _is_link_or_reparse(current)
+            or not stat.S_ISDIR(current.st_mode)
+            or not _same_file(before, current)
+            or not _same_file(current, opened)
+        ):
+            raise DetectionOptimizationError(
+                f"candidate lock parent identity changed: {lock_directory}"
+            )
+        validated = True
+        return descriptor
+    finally:
+        if not validated:
+            active = sys.exc_info()[1]
+            try:
+                os.close(descriptor)
+            except OSError as close_error:
+                if active is not None:
+                    _add_cleanup_note(
+                        active, f"candidate lock parent close failed: {close_error}"
+                    )
+                else:
+                    raise
 
 
 def _acquire_candidate_lock(
@@ -2042,16 +2293,37 @@ def _acquire_candidate_lock(
     flags |= getattr(os, "O_BINARY", 0)
     flags |= getattr(os, "O_CLOEXEC", 0)
     flags |= getattr(os, "O_NOFOLLOW", 0)
+    parent_descriptor: int | None = None
     try:
-        descriptor = os.open(lock_path, flags, 0o600)
+        parent_descriptor = _open_candidate_lock_parent(lock_directory)
+        if parent_descriptor is None:
+            descriptor = _open_windows_candidate_lock(lock_path)
+        else:
+            descriptor = os.open(
+                lock_path.name,
+                flags,
+                0o600,
+                dir_fd=parent_descriptor,
+            )
     except OSError as exc:
+        if parent_descriptor is not None:
+            try:
+                os.close(parent_descriptor)
+            except OSError as close_error:
+                _add_cleanup_note(exc, f"lock parent close failed: {close_error}")
         raise _locked_error(candidate_id, lock_path) from exc
 
     lock: _CandidateLock | None = None
     initialized = False
     try:
         metadata = os.fstat(descriptor)
-        lock = _CandidateLock(candidate_id, lock_path, descriptor, metadata)
+        lock = _CandidateLock(
+            candidate_id,
+            lock_path,
+            descriptor,
+            metadata,
+            parent_descriptor,
+        )
         ownership = {
             "pid": os.getpid(),
             "candidate_id": candidate_id,
@@ -2079,11 +2351,12 @@ def _acquire_candidate_lock(
         active = sys.exc_info()[1]
         if not initialized:
             try:
-                _cleanup_open_candidate_lock(
+                _remove_owned_candidate_lock(
                     candidate_id,
                     lock_path,
                     descriptor,
                     lock.metadata if lock is not None else None,
+                    parent_descriptor,
                 )
             except (OSError, DetectionOptimizationError) as cleanup_error:
                 if active is not None:

@@ -2481,14 +2481,13 @@ def test_train_candidate_lock_release_failure_preserves_primary_failure(
     repository, matrix = complete_synthetic_repository
     candidate_id = EXPECTED_IDS[0]
     lock_path = _candidate_lock_path(repository, candidate_id)
-    original_unlink = Path.unlink
 
-    def guarded_unlink(path: Path, *args: object, **kwargs: object) -> None:
-        if path == lock_path:
-            raise OSError("injected lock release failure")
-        original_unlink(path, *args, **kwargs)
+    def fail_quarantine(*_args: object, **_kwargs: object) -> Path:
+        raise OSError("injected lock release failure")
 
-    monkeypatch.setattr(Path, "unlink", guarded_unlink)
+    monkeypatch.setattr(
+        optimization, "_quarantine_candidate_lock", fail_quarantine
+    )
 
     with pytest.raises(DetectionOptimizationError) as exc_info:
         optimization.train_candidate(
@@ -2504,7 +2503,7 @@ def test_train_candidate_lock_release_failure_preserves_primary_failure(
     assert any("lock release" in note for note in notes)
     assert any("injected lock release failure" in note for note in notes)
     assert lock_path.is_file()
-    original_unlink(lock_path)
+    lock_path.unlink()
 
 
 def test_train_candidate_cleans_failed_dispatch_and_can_retry(
@@ -2673,65 +2672,163 @@ def test_candidate_lock_post_open_failure_closes_and_removes_owned_lock(
         lock_path.unlink(missing_ok=True)
 
 
-def test_candidate_lock_partial_cleanup_preserves_replacement_identity(
+def _install_lock_replacement_after_quarantine(
+    monkeypatch: pytest.MonkeyPatch,
+    lock_path: Path,
+    replacement_bytes: bytes,
+) -> None:
+    def quarantine_with_replacement(
+        path: Path, parent_descriptor: int | None
+    ) -> Path:
+        quarantine = path.with_name(f".{path.name}.race.quarantine")
+        if parent_descriptor is None:
+            os.rename(path, quarantine)
+        else:
+            os.rename(
+                path.name,
+                quarantine.name,
+                src_dir_fd=parent_descriptor,
+                dst_dir_fd=parent_descriptor,
+            )
+        path.write_bytes(replacement_bytes)
+        return quarantine
+
+    monkeypatch.setattr(
+        optimization,
+        "_quarantine_candidate_lock",
+        quarantine_with_replacement,
+        raising=False,
+    )
+
+
+def test_candidate_lock_failed_acquisition_preserves_post_claim_replacement(
     synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     repository, _matrix = synthetic_repository
     candidate_id = EXPECTED_IDS[0]
     lock_path = _candidate_lock_path(repository, candidate_id)
-    replacement_identity = repository / "replacement-lock.identity"
-    replacement_identity.write_text("identity", encoding="utf-8")
-    replacement_bytes = b'{"pid":999,"candidate_id":"other"}\n'
-    expected = RuntimeError("injected identity race")
-    descriptors: list[int] = []
-    closed: list[int] = []
-    raced = False
-    original_fstat = optimization.os.fstat
-    original_close = optimization.os.close
-    original_lstat = Path.lstat
-
-    def tracked_fstat(descriptor: int) -> os.stat_result:
-        descriptors.append(descriptor)
-        return original_fstat(descriptor)
-
-    def tracked_close(descriptor: int) -> None:
-        closed.append(descriptor)
-        original_close(descriptor)
-
-    def raced_lstat(path: Path) -> os.stat_result:
-        if raced and path == lock_path:
-            return original_lstat(replacement_identity)
-        return original_lstat(path)
-
-    def replace_then_fail(*_args: object, **_kwargs: object) -> str:
-        nonlocal raced
-        lock_path.write_bytes(replacement_bytes)
-        raced = True
-        raise expected
-
-    monkeypatch.setattr(optimization.os, "fstat", tracked_fstat)
-    monkeypatch.setattr(optimization.os, "close", tracked_close)
-    monkeypatch.setattr(Path, "lstat", raced_lstat)
-    monkeypatch.setattr(optimization.json, "dumps", replace_then_fail)
+    replacement_bytes = b'{"pid":222,"candidate_id":"replacement"}\n'
+    expected = RuntimeError("fail after lock creation")
+    _install_lock_replacement_after_quarantine(
+        monkeypatch, lock_path, replacement_bytes
+    )
+    monkeypatch.setattr(
+        optimization.json,
+        "dumps",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(expected),
+    )
 
     try:
         with pytest.raises(RuntimeError) as caught:
             optimization._acquire_candidate_lock(candidate_id, "0" * 64)
 
         assert caught.value is expected
-        assert closed == [descriptors[0]]
         assert lock_path.read_bytes() == replacement_bytes
         assert any(
-            "identity" in note for note in getattr(expected, "__notes__", ())
+            "ownership" in note or "replacement" in note
+            for note in getattr(expected, "__notes__", ())
         )
     finally:
-        if descriptors:
-            try:
-                original_close(descriptors[0])
-            except OSError:
-                pass
         lock_path.unlink(missing_ok=True)
+
+
+def test_candidate_lock_release_preserves_post_claim_replacement_and_fails(
+    synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repository, _matrix = synthetic_repository
+    candidate_id = EXPECTED_IDS[0]
+    lock_path = _candidate_lock_path(repository, candidate_id)
+    replacement_bytes = b'{"pid":333,"candidate_id":"replacement"}\n'
+    lock = optimization._acquire_candidate_lock(candidate_id, "0" * 64)
+    _install_lock_replacement_after_quarantine(
+        monkeypatch, lock_path, replacement_bytes
+    )
+
+    try:
+        with pytest.raises(DetectionOptimizationError, match="ownership|replacement"):
+            optimization._release_candidate_lock(lock)
+
+        assert lock_path.read_bytes() == replacement_bytes
+        with pytest.raises(OSError):
+            os.fstat(lock.descriptor)
+    finally:
+        try:
+            os.close(lock.descriptor)
+        except OSError:
+            pass
+        lock_path.unlink(missing_ok=True)
+
+
+def test_candidate_lock_quarantine_mismatch_is_restored_without_overwrite(
+    synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repository, _matrix = synthetic_repository
+    candidate_id = EXPECTED_IDS[0]
+    lock_path = _candidate_lock_path(repository, candidate_id)
+    mismatch_bytes = b'{"pid":444,"candidate_id":"mismatch"}\n'
+    displaced_owned = lock_path.with_name(f".{lock_path.name}.owned")
+    lock = optimization._acquire_candidate_lock(candidate_id, "0" * 64)
+
+    def quarantine_then_substitute(
+        path: Path, parent_descriptor: int | None
+    ) -> Path:
+        quarantine = path.with_name(f".{path.name}.mismatch.quarantine")
+        if parent_descriptor is None:
+            os.rename(path, quarantine)
+            os.rename(quarantine, displaced_owned)
+        else:
+            os.rename(
+                path.name,
+                quarantine.name,
+                src_dir_fd=parent_descriptor,
+                dst_dir_fd=parent_descriptor,
+            )
+            os.rename(
+                quarantine.name,
+                displaced_owned.name,
+                src_dir_fd=parent_descriptor,
+                dst_dir_fd=parent_descriptor,
+            )
+        quarantine.write_bytes(mismatch_bytes)
+        return quarantine
+
+    monkeypatch.setattr(
+        optimization,
+        "_quarantine_candidate_lock",
+        quarantine_then_substitute,
+        raising=False,
+    )
+
+    try:
+        with pytest.raises(DetectionOptimizationError, match="ownership|identity"):
+            optimization._release_candidate_lock(lock)
+
+        assert lock_path.read_bytes() == mismatch_bytes
+        assert not list(lock_path.parent.glob("*.quarantine"))
+    finally:
+        try:
+            os.close(lock.descriptor)
+        except OSError:
+            pass
+        lock_path.unlink(missing_ok=True)
+        displaced_owned.unlink(missing_ok=True)
+
+
+def test_candidate_lock_success_leaves_no_public_or_quarantine_entry(
+    synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+) -> None:
+    repository, _matrix = synthetic_repository
+    candidate_id = EXPECTED_IDS[0]
+    lock_path = _candidate_lock_path(repository, candidate_id)
+
+    lock = optimization._acquire_candidate_lock(candidate_id, "0" * 64)
+    optimization._release_candidate_lock(lock)
+
+    assert not lock_path.exists()
+    assert not list(lock_path.parent.glob(f".{lock_path.name}.*.quarantine"))
 
 
 @pytest.mark.parametrize("error_type", [KeyboardInterrupt, SystemExit, MemoryError])
