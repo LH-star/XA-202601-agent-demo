@@ -467,6 +467,7 @@ git commit -m "feat: compare detector candidates on validation"
 - Modify: `detection/README.md`
 - Modify: `tests/test_detection_optimization.py`
 - Modify: `tests/test_collaboration_docs.py`
+- Modify: `docs/superpowers/plans/2026-09-05-detection-performance-optimization.md`
 
 - [ ] **Step 1: Write failing CLI tests**
 
@@ -478,7 +479,7 @@ assert main(["train", "--matrix", str(matrix), "--candidate", "det_ir_raw_e50_ca
 assert main(["compare", "--matrix", str(matrix), "--output", str(leaderboard_json)]) == 0
 ```
 
-Assert the train operation forwards the three execution-only overrides. Assert existing output paths are rejected unless `--overwrite-artifacts` is supplied for `plan` and `compare`. The flag only controls JSON report replacement; it is not passed to candidate training.
+Assert the train operation forwards the three execution-only overrides. Assert existing output paths are rejected unless `--overwrite-artifacts` is supplied for `plan` and `compare`. Cover outside-`artifacts` paths, `..` escapes, symlink/reparse parents and outputs, directories, special files, non-UTF-8 input, strict JSON/NaN failures, temporary cleanup, and propagation of unexpected programming exceptions. The flag only controls JSON report replacement; it is not passed to candidate training.
 
 - [ ] **Step 2: Run CLI tests and verify RED**
 
@@ -494,7 +495,9 @@ train --matrix PATH --candidate ID [--device DEVICE] [--batch N] [--workers N]
 compare --matrix PATH --output PATH [--overwrite-artifacts]
 ```
 
-Print strict JSON success/failure objects. Return `0` on success and `2` for `DetectionOptimizationError`, filesystem, YAML or JSON failures. Write reports with UTF-8, indentation and `allow_nan=False`.
+Load the matrix exactly once and dispatch only `build_execution_plan`, `train_candidate`, or `compare_candidates`. Print one strict JSON success/failure object. Return `0` on success and `2` for handled contract, filesystem, Unicode, YAML, JSON, or value failures; do not catch `KeyboardInterrupt`, `SystemExit`, `MemoryError`, or unexpected programming exceptions.
+
+For plan/compare, accept output only as a strict child of repository `artifacts/`. Reject absolute external paths, `..` escapes, symlink/reparse output components, directories, and special files. Create missing parents only after validating each component. Existing reports require `--overwrite-artifacts`; even then, atomically replace only the exact regular non-link report file. Serialize with UTF-8, indentation, `ensure_ascii=False`, and `allow_nan=False`, read the temporary report back and compare it with the exact result object before promotion, and clean up temporary files on every failure. The overwrite flag must never reach training or authorize dataset, candidate model, formal model, registry, Pipeline, export, or deployment replacement.
 
 - [ ] **Step 4: Add README commands and boundary**
 
@@ -505,13 +508,16 @@ Document these commands in `detection/README.md`:
 & ".\.venv\Scripts\python.exe" -m tools.make_processed_yolo_dataset --input artifacts\yolo_dataset --output artifacts\yolo_dataset_denoise_light --mode denoise_light
 
 # Publish the SAR-only view for the processed candidate.
-& ".\.venv\Scripts\python.exe" -m tools.build_sensor_yolo_views --input artifacts\yolo_dataset_denoise_light
+& ".\.venv\Scripts\python.exe" -m tools.build_sensor_yolo_views --input artifacts\yolo_dataset_denoise_light --manifest docs\base_split_manifest.csv --output artifacts\yolo_dataset_denoise_light\views
 
 # Validate the four candidates and write an auditable command plan.
 & ".\.venv\Scripts\python.exe" -m tools.run_detection_optimization plan --matrix detection\configs\detection_optimization_v1.yaml --output artifacts\experiments\detection_optimization_v1\plan.json
 
-# Train one explicitly selected candidate on GPU.
+# Train each explicitly selected candidate.
 & ".\.venv\Scripts\python.exe" -m tools.run_detection_optimization train --matrix detection\configs\detection_optimization_v1.yaml --candidate det_ir_raw_e50_candidate
+& ".\.venv\Scripts\python.exe" -m tools.run_detection_optimization train --matrix detection\configs\detection_optimization_v1.yaml --candidate det_ir_raw_e100_candidate
+& ".\.venv\Scripts\python.exe" -m tools.run_detection_optimization train --matrix detection\configs\detection_optimization_v1.yaml --candidate det_sar_raw_e50_candidate
+& ".\.venv\Scripts\python.exe" -m tools.run_detection_optimization train --matrix detection\configs\detection_optimization_v1.yaml --candidate det_sar_denoise_light_e50_candidate
 
 # Compare all completed candidates using val metrics only.
 & ".\.venv\Scripts\python.exe" -m tools.run_detection_optimization compare --matrix detection\configs\detection_optimization_v1.yaml --output artifacts\experiments\detection_optimization_v1\leaderboard.json
@@ -534,7 +540,7 @@ Expected: all tests pass.
 - [ ] **Step 7: Commit Task 4**
 
 ```powershell
-git add tools/run_detection_optimization.py detection/README.md tests/test_detection_optimization.py tests/test_collaboration_docs.py
+git add tools/run_detection_optimization.py detection/README.md tests/test_detection_optimization.py tests/test_collaboration_docs.py docs/superpowers/plans/2026-09-05-detection-performance-optimization.md
 git commit -m "feat: add detector optimization workflow"
 ```
 
