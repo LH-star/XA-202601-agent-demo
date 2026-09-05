@@ -844,6 +844,66 @@ def test_plan_rejects_dataset_list_symlink_escape(
         build_execution_plan(matrix)
 
 
+@pytest.mark.parametrize("kind", ["images", "labels"])
+def test_plan_rejects_dataset_split_directory_symlink_escape(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+    kind: str,
+) -> None:
+    repository, matrix = complete_synthetic_repository
+    split_directory = repository / "artifacts/yolo_dataset" / kind / "test"
+    outside = repository.parent / f"outside-{kind}-test"
+    split_directory.rename(outside)
+    try:
+        split_directory.symlink_to(outside, target_is_directory=True)
+    except (NotImplementedError, OSError) as exc:
+        pytest.skip(f"directory symlinks are not supported on this platform: {exc}")
+
+    singular = "image" if kind == "images" else "label"
+    with pytest.raises(
+        DetectionOptimizationError,
+        match=rf"dataset {singular}.*symlink escape",
+    ):
+        build_execution_plan(matrix)
+
+
+def test_plan_rejects_individual_image_symlink_escape(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+) -> None:
+    repository, matrix = complete_synthetic_repository
+    image = repository / "artifacts/yolo_dataset/images/test/ir_test_0000.png"
+    outside = repository.parent / "outside-image.png"
+    image.rename(outside)
+    try:
+        image.symlink_to(outside)
+    except (NotImplementedError, OSError) as exc:
+        pytest.skip(f"file symlinks are not supported on this platform: {exc}")
+
+    with pytest.raises(
+        DetectionOptimizationError,
+        match=r"dataset image.*(?:escapes|symlink escape)",
+    ):
+        build_execution_plan(matrix)
+
+
+def test_plan_rejects_individual_label_symlink_escape(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+) -> None:
+    repository, matrix = complete_synthetic_repository
+    label = repository / "artifacts/yolo_dataset/labels/test/ir_test_0000.txt"
+    outside = repository.parent / "outside-label.txt"
+    label.rename(outside)
+    try:
+        label.symlink_to(outside)
+    except (NotImplementedError, OSError) as exc:
+        pytest.skip(f"file symlinks are not supported on this platform: {exc}")
+
+    with pytest.raises(
+        DetectionOptimizationError,
+        match=r"dataset label.*symlink escape",
+    ):
+        build_execution_plan(matrix)
+
+
 @pytest.mark.parametrize(
     ("original", "replacement", "message"),
     [

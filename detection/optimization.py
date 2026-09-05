@@ -667,6 +667,17 @@ def _canonical_dataset_root(candidate: DetectionExperimentConfig) -> Path:
     return root
 
 
+def _canonical_split_directory(dataset_root: Path, kind: str, split: str) -> Path:
+    directory = dataset_root / kind / split
+    resolved = directory.resolve()
+    if resolved != directory or not resolved.is_relative_to(dataset_root):
+        singular = "image" if kind == "images" else "label"
+        raise DetectionOptimizationError(
+            f"dataset {singular} {split} directory has a symlink escape: {directory}"
+        )
+    return resolved
+
+
 def _validate_dataset_view(
     candidate: DetectionExperimentConfig,
 ) -> dict[str, list[tuple[Path, Path]]]:
@@ -695,8 +706,12 @@ def _validate_dataset_view(
             raise DetectionOptimizationError(
                 f"{split} count mismatch: expected {expected_count}, got {len(entries)}"
             )
-        expected_image_parent = (dataset_root / "images" / split).resolve()
-        expected_label_parent = (dataset_root / "labels" / split).resolve()
+        expected_image_parent = _canonical_split_directory(
+            dataset_root, "images", split
+        )
+        expected_label_parent = _canonical_split_directory(
+            dataset_root, "labels", split
+        )
         expected_labels: list[Path] = []
         for entry in entries:
             image = _yolo_list_entry_path(entry, list_path)
@@ -720,6 +735,10 @@ def _validate_dataset_view(
                 raise DetectionOptimizationError(f"dataset image does not exist: {image}")
             relative = image.relative_to(expected_image_parent)
             label = (expected_label_parent / relative).with_suffix(".txt").resolve()
+            if not label.is_relative_to(expected_label_parent):
+                raise DetectionOptimizationError(
+                    f"dataset label has a symlink escape: {label}"
+                )
             expected_labels.append(label)
             selected[split].append((image, label))
 
