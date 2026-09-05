@@ -32,7 +32,16 @@
 
 最终测试文件名不提供 IR/SAR 或场景线索，因此 `sensor_v1` 用于在 `SceneAnalyzer` 之前从**像素**判别 `IR` 或 `SAR`，让既有 `det_ir`/`det_sar` 路由仍可使用。离线训练的二分类监督仅来自冻结 `docs/scene_manifest.csv` 的 `sensor_type` 列；在线推理不读取文件名、目录、scene 标签或 manifest。
 
-当前已交付训练、ONNX 导出和 Contracts v1 接口代码，但尚未训练、登记、上板或替换默认模型。它是补齐匿名输入能力的候选，不能把代码存在误写成模态准确率或 310B 成果。
+`sensor_v1` 的 verified GPU checkpoint、静态 ONNX、Ascend310B4 OM/ACL semantic parity、匿名文件名 `AUTO` routing 与 release freeze 均已完成。它仅是从图像像素解析 `IR`/`SAR` 的路由模型，不是场景模型，不产生检测 mAP，也不代表 Round 1 detector candidates 已晋级；Round 1 detector candidates 仍为 `unpromoted_pending_official_new_map50_and_krr`。
+
+在线推理永不读取文件名、路径、scene 或 manifest 标签。下列评估只在冻结 `test=106` 上离线量化 `sensor_v1`；manifest 的 `sensor_type` 仅作为评估真值，标签不参与推理。它不重新训练、不覆盖 checkpoint/ONNX/OM、不改板端，且不替代隐藏测试检测 mAP。
+
+```powershell
+# 冻结 test=106 的离线模态路由评估；输出 Accuracy、2×2 混淆矩阵、召回率与低置信度比例。
+& ".\.venv\Scripts\python.exe" -m scene_understanding.evaluate_sensor --config scene_understanding/configs/sensor_v1.yaml
+```
+
+结果写入 `artifacts/models/sensor/sensor_v1/metrics_test.json`。clean clone 或新 worktree 不包含被 Git 忽略的 sensor artifact；运行前必须恢复经 SHA256 校验的 `artifacts/models/sensor/sensor_v1/`，不得以重新训练替代恢复。
 
 ```powershell
 # 仅 train=540 训练、val=104 选择 checkpoint；test=106 不参与训练或选择。
