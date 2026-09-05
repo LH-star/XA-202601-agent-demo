@@ -1772,3 +1772,16 @@ def test_docs_define_anonymous_sensor_resolution_boundary() -> None:
     assert "不从文件名" in scene
     assert "--sensor AUTO" in deployment
     assert "SensorResolutionResult" in contracts
+
+
+def test_scene_readme_records_sensor_routing_evaluation_boundary() -> None:
+    """Keep the frozen sensor_v1 evidence and evaluation boundary discoverable."""
+    scene = (ROOT / "scene_understanding" / "README.md").read_text(encoding="utf-8")
+
+    for term in (
+        "evaluate_sensor",
+        "metrics_test.json",
+        "不重新训练",
+        "不替代隐藏测试检测 mAP",
+    ):
+        assert term in scene, f"scene_understanding/README.md missing: {term}"
