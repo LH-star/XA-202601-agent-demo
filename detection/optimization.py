@@ -5,10 +5,13 @@ from __future__ import annotations
 import csv
 from dataclasses import dataclass, replace
 import hashlib
+import json
 import math
+import os
 from pathlib import Path
 import re
-from typing import Mapping, Sequence
+import tempfile
+from typing import Callable, Mapping, Sequence
 
 from PIL import Image
 import yaml
@@ -16,7 +19,9 @@ import yaml
 from detection.experiment import (
     DetectionExperimentConfig,
     DetectionExperimentError,
+    TrainResult,
     load_experiment_config,
+    train_detector,
 )
 
 
@@ -1258,3 +1263,389 @@ def build_execution_plan(
         },
         "candidates": planned_candidates,
     }
+
+
+def _reject_json_constant(value: str) -> object:
+    raise DetectionOptimizationError(f"JSON constant is not permitted: {value}")
+
+
+def _strict_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if not isinstance(key, str) or not key:
+            raise DetectionOptimizationError("JSON object keys must be non-empty strings")
+        if key in result:
+            raise DetectionOptimizationError(f"duplicate JSON key: {key}")
+        result[key] = value
+    return result
+
+
+def _validate_json_value(value: object, name: str = "JSON") -> None:
+    if isinstance(value, Mapping):
+        for key, nested in value.items():
+            if not isinstance(key, str) or not key:
+                raise DetectionOptimizationError(
+                    f"{name} object keys must be non-empty strings"
+                )
+            _validate_json_value(nested, f"{name}.{key}")
+        return
+    if isinstance(value, list):
+        for index, nested in enumerate(value):
+            _validate_json_value(nested, f"{name}[{index}]")
+        return
+    if isinstance(value, float) and not math.isfinite(value):
+        raise DetectionOptimizationError(f"{name} must contain only finite values")
+
+
+def _load_strict_json(path: Path) -> dict[str, object]:
+    if not path.is_file():
+        raise DetectionOptimizationError(f"required metrics file does not exist: {path}")
+    try:
+        raw = json.loads(
+            path.read_text(encoding="utf-8"),
+            object_pairs_hook=_strict_json_object,
+            parse_constant=_reject_json_constant,
+        )
+    except DetectionOptimizationError:
+        raise
+    except (OSError, UnicodeError, json.JSONDecodeError, ValueError) as exc:
+        raise DetectionOptimizationError(f"cannot read strict JSON metrics: {path}: {exc}") from exc
+    if not isinstance(raw, dict):
+        raise DetectionOptimizationError(f"metrics report must be a JSON object: {path}")
+    _validate_json_value(raw, "metrics report")
+    return raw
+
+
+def _atomic_write_json(path: Path, payload: Mapping[str, object]) -> None:
+    _validate_json_value(payload)
+    try:
+        serialized = json.dumps(
+            payload,
+            ensure_ascii=False,
+            allow_nan=False,
+            indent=2,
+        ) + "\n"
+    except (TypeError, ValueError) as exc:
+        raise DetectionOptimizationError(f"report is not strict JSON: {exc}") from exc
+    temporary_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as stream:
+            temporary_path = Path(stream.name)
+            stream.write(serialized)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary_path, path)
+    except OSError as exc:
+        raise DetectionOptimizationError(f"cannot atomically write metrics: {path}: {exc}") from exc
+    finally:
+        if temporary_path is not None and temporary_path.exists():
+            temporary_path.unlink()
+
+
+def _require_equal(
+    report: Mapping[str, object], key: str, expected: object, report_name: str
+) -> None:
+    if report.get(key) != expected:
+        raise DetectionOptimizationError(
+            f"{report_name} {key} does not match the expected configuration"
+        )
+
+
+def _require_mapping(value: object, name: str) -> dict[str, object]:
+    if not isinstance(value, dict):
+        raise DetectionOptimizationError(f"{name} must be a JSON object")
+    return value
+
+
+def _validate_report(
+    report: Mapping[str, object],
+    config: DetectionExperimentConfig,
+    *,
+    report_name: str,
+) -> dict[str, float]:
+    _validate_json_value(report, report_name)
+    expected = {
+        "model_id": config.model_id,
+        "split": _SELECTION_SPLIT,
+        "model_version": config.version,
+        "detector_id": config.detector_id,
+        "sensor_type": config.sensor_type,
+        "dataset_version": config.dataset_version,
+        "process_version": config.process_version,
+        "native_image_size": list(config.native_image_size),
+        "model_input_size": [config.model_input_size, config.model_input_size],
+        "seed": config.seed,
+    }
+    for key, value in expected.items():
+        _require_equal(report, key, value, report_name)
+
+    if not config.weight_path.is_file():
+        raise DetectionOptimizationError(
+            f"required weight file does not exist: {config.weight_path}"
+        )
+    actual_weight_sha256 = _sha256(config.weight_path, f"{report_name} weight")
+    _require_equal(report, "weight_sha256", actual_weight_sha256, report_name)
+
+    provenance = _require_mapping(report.get("provenance"), f"{report_name} provenance")
+    expected_provenance = {
+        "config_sha256": _sha256(config.source_path, f"{report_name} config"),
+        "base_split_manifest_sha256": _sha256(
+            REPOSITORY_ROOT / "docs/base_split_manifest.csv",
+            "frozen base split manifest",
+        ),
+    }
+    for key, value in expected_provenance.items():
+        _require_equal(provenance, key, value, f"{report_name} provenance")
+
+    raw_metrics = _require_mapping(report.get("metrics"), f"{report_name} metrics")
+    metrics: dict[str, float] = {}
+    for key in ("precision", "recall", "map50", "map50_95"):
+        value = raw_metrics.get(key)
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(float(value))
+        ):
+            raise DetectionOptimizationError(
+                f"{report_name} metrics.{key} must be a finite number"
+            )
+        metrics[key] = float(value)
+    return metrics
+
+
+def _validate_execution(value: object, name: str) -> dict[str, object]:
+    execution = _require_mapping(value, name)
+    device = execution.get("device")
+    batch = execution.get("batch")
+    workers = execution.get("workers")
+    if not isinstance(device, str) or not device.strip():
+        raise DetectionOptimizationError(f"{name}.device must be a non-empty string")
+    if isinstance(batch, bool) or not isinstance(batch, int) or batch <= 0:
+        raise DetectionOptimizationError(f"{name}.batch must be a positive integer")
+    if isinstance(workers, bool) or not isinstance(workers, int) or workers < 0:
+        raise DetectionOptimizationError(
+            f"{name}.workers must be a non-negative integer"
+        )
+    return {"device": device, "batch": batch, "workers": workers}
+
+
+def _planned_candidate(
+    plan: Mapping[str, object], candidate_id: str
+) -> dict[str, object]:
+    candidates = plan.get("candidates")
+    if not isinstance(candidates, list):
+        raise DetectionOptimizationError("execution plan candidates must be a list")
+    for candidate in candidates:
+        if isinstance(candidate, dict) and candidate.get("candidate_id") == candidate_id:
+            return candidate
+    raise DetectionOptimizationError(f"candidate missing from execution plan: {candidate_id}")
+
+
+def _validate_optimization_block(
+    report: Mapping[str, object],
+    *,
+    candidate_id: str,
+    plan: Mapping[str, object],
+) -> tuple[dict[str, object], dict[str, object]]:
+    optimization = _require_mapping(
+        report.get("optimization"), "candidate optimization block"
+    )
+    expected = {
+        "candidate_id": candidate_id,
+        "matrix_sha256": plan.get("matrix_sha256"),
+        "selection_split": _SELECTION_SPLIT,
+        "test_used": False,
+        "test_integrity_checked": True,
+    }
+    for key, value in expected.items():
+        _require_equal(optimization, key, value, "candidate optimization block")
+    execution = _validate_execution(
+        optimization.get("effective_execution"),
+        "candidate optimization block effective_execution",
+    )
+    expected_evidence = _planned_candidate(plan, candidate_id).get("dataset_evidence")
+    _require_equal(
+        optimization,
+        "dataset_evidence",
+        expected_evidence,
+        "candidate optimization block",
+    )
+    evidence = _require_mapping(
+        optimization.get("dataset_evidence"),
+        "candidate optimization block dataset_evidence",
+    )
+    return execution, evidence
+
+
+def train_candidate(
+    matrix: OptimizationMatrix,
+    candidate_id: str,
+    *,
+    device: str | None = None,
+    batch: int | None = None,
+    workers: int | None = None,
+    trainer: Callable[..., TrainResult] = train_detector,
+) -> TrainResult:
+    """Train one named candidate after full preflight and bind its execution evidence."""
+    definition = next(
+        (item for item in matrix.candidates if item.candidate_id == candidate_id),
+        None,
+    )
+    if definition is None:
+        raise DetectionOptimizationError(f"unknown candidate_id: {candidate_id}")
+
+    override_execution = {
+        "device": matrix.device if device is None else device,
+        "batch": matrix.batch if batch is None else batch,
+        "workers": matrix.workers if workers is None else workers,
+    }
+    effective_execution = _validate_execution(
+        override_execution, "execution override"
+    )
+    plan = build_execution_plan(matrix, require_datasets=True)
+    config = build_candidate_config(matrix, candidate_id)
+    config = replace(config, **effective_execution)
+
+    if config.output_root.exists():
+        raise DetectionOptimizationError(
+            f"refusing existing artifact path: {config.output_root}"
+        )
+
+    formal_outputs = _formal_outputs(matrix.formal_configs)
+    result = trainer(config, overwrite=False)
+    for result_path, expected_path, name in (
+        (result.weight_path, config.weight_path, "weight_path"),
+        (result.metrics_path, config.metrics_path, "metrics_path"),
+    ):
+        path = Path(result_path)
+        if any(_paths_overlap(path.resolve(), formal.resolve()) for formal in formal_outputs.values()):
+            raise DetectionOptimizationError(f"trainer returned a formal {name}")
+        if path.resolve() != expected_path.resolve():
+            raise DetectionOptimizationError(
+                f"trainer {name} does not match candidate configuration"
+            )
+        if not path.is_file():
+            raise DetectionOptimizationError(f"trainer {name} does not exist: {path}")
+
+    produced_files = {
+        path.resolve()
+        for path in config.output_root.rglob("*")
+        if path.is_file() or path.is_symlink()
+    }
+    expected_files = {config.weight_path.resolve(), config.metrics_path.resolve()}
+    if produced_files != expected_files:
+        raise DetectionOptimizationError(
+            "trainer produced unexpected candidate artifacts"
+        )
+
+    report = _load_strict_json(config.metrics_path)
+    _validate_json_value(result.report, "trainer report")
+    if result.report != report:
+        raise DetectionOptimizationError(
+            "trainer report does not match the metrics file"
+        )
+    _validate_report(report, config, report_name="candidate report")
+    planned = _planned_candidate(plan, candidate_id)
+    augmented = dict(report)
+    augmented["optimization"] = {
+        "candidate_id": candidate_id,
+        "matrix_sha256": plan["matrix_sha256"],
+        "selection_split": _SELECTION_SPLIT,
+        "test_used": False,
+        "test_integrity_checked": True,
+        "effective_execution": effective_execution,
+        "dataset_evidence": planned["dataset_evidence"],
+    }
+    _atomic_write_json(config.metrics_path, augmented)
+    written = _load_strict_json(config.metrics_path)
+    return TrainResult(config.weight_path, config.metrics_path, written)
+
+
+def compare_candidates(matrix: OptimizationMatrix) -> dict[str, object]:
+    """Validate and rank all candidate reports using validation metrics only."""
+    plan = build_execution_plan(matrix, require_datasets=True)
+    baselines: dict[str, float] = {}
+    for sensor in ("IR", "SAR"):
+        try:
+            config = load_experiment_config(matrix.formal_configs[sensor])
+        except (KeyError, DetectionExperimentError) as exc:
+            raise DetectionOptimizationError(
+                f"cannot load formal baseline for {sensor}: {exc}"
+            ) from exc
+        report = _load_strict_json(config.metrics_path)
+        metrics = _validate_report(report, config, report_name=f"formal {sensor} report")
+        baselines[sensor] = metrics["map50"]
+
+    rankings: dict[str, list[dict[str, object]]] = {"IR": [], "SAR": []}
+    for definition in matrix.candidates:
+        config = build_candidate_config(matrix, definition.candidate_id)
+        report = _load_strict_json(config.metrics_path)
+        metrics = _validate_report(
+            report,
+            config,
+            report_name=f"candidate {definition.candidate_id} report",
+        )
+        execution, evidence = _validate_optimization_block(
+            report,
+            candidate_id=definition.candidate_id,
+            plan=plan,
+        )
+        baseline_map50 = baselines[definition.sensor_type]
+        gain = metrics["map50"] - baseline_map50
+        eligible = gain >= matrix.minimum_map50_gain
+        rankings[definition.sensor_type].append(
+            {
+                "candidate_id": definition.candidate_id,
+                "sensor_type": definition.sensor_type,
+                "process_version": definition.process_version,
+                "metrics": metrics,
+                "baseline_map50": baseline_map50,
+                "map50_gain": gain,
+                "eligible_for_promotion_review": eligible,
+                "eligibility_reason": (
+                    "minimum_val_map50_gain_met"
+                    if eligible
+                    else "minimum_val_map50_gain_not_met"
+                ),
+                "weight_sha256": _sha256(
+                    config.weight_path, f"candidate {definition.candidate_id} weight"
+                ),
+                "config_sha256": _sha256(
+                    config.source_path, f"candidate {definition.candidate_id} config"
+                ),
+                "execution": execution,
+                "dataset_evidence": evidence,
+            }
+        )
+
+    for sensor in rankings:
+        rankings[sensor].sort(
+            key=lambda item: (
+                -item["metrics"]["map50"],
+                -item["metrics"]["map50_95"],
+                -item["metrics"]["precision"],
+                -item["metrics"]["recall"],
+                item["candidate_id"],
+            )
+        )
+
+    result: dict[str, object] = {
+        "status": "candidate_comparison_complete",
+        "matrix_sha256": plan["matrix_sha256"],
+        "selection_split": _SELECTION_SPLIT,
+        "test_used": False,
+        "test_integrity_checked": True,
+        "registry_mutated": False,
+        "pipeline_mutated": False,
+        "rankings": rankings,
+    }
+    _validate_json_value(result, "comparison report")
+    json.dumps(result, allow_nan=False)
+    return result

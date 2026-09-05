@@ -56,7 +56,11 @@ and run names contain `candidate`; they cannot collide with `det_ir_v1` or
 
 - Base candidates train only on canonical R1 `train` rows.
 - Model selection uses only canonical R1 `val` rows: IR `77`, SAR `27`.
-- R1 `test` rows are not read by the optimization runner or leaderboard.
+- R1 `test` samples, labels and metrics never affect training, scoring,
+  eligibility or ranking. Dataset preflight may read test-list paths and hash
+  test images and labels solely to prove canonical split integrity and detect
+  leakage; reports record this distinction as `test_used=false` and
+  `test_integrity_checked=true`.
 - The denoise-light dataset is generated as a new artifact and preserves the
   canonical split and labels. It never overwrites raw images.
 - IR and SAR are independent modalities. No pairing, synchronized augmentation,
@@ -103,10 +107,11 @@ the `train` operation and an exact candidate ID.
 
 ### Validation Leaderboard
 
-Add a second read-only operation that consumes each candidate's training
-`metrics.json`, verifies `split == "val"`, sensor identity, candidate ID,
-configuration hash, weight hash, and finite metrics, then writes a strict JSON
-leaderboard under `artifacts/`.
+Add a second read-only operation that first repeats full dataset preflight, then
+consumes each candidate's training `metrics.json`, verifies `split == "val"`,
+sensor identity, candidate ID, configuration hash, base-manifest hash, weight
+hash, effective execution settings, exact dataset evidence and finite values,
+then writes a strict JSON leaderboard under `artifacts/`.
 
 Candidates are ranked independently per sensor by validation mAP50. The report
 also records precision, recall and mAP50-95. It makes no registry or Pipeline

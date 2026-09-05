@@ -1448,3 +1448,638 @@ def test_execution_plan_does_not_reference_test_evaluator() -> None:
 
     assert "detection.evaluate" not in source
     assert "evaluate_detector" not in source
+
+
+def _training_report(
+    config: experiment.DetectionExperimentConfig,
+    *,
+    metrics: dict[str, float] | None = None,
+    optimization_block: dict[str, object] | None = None,
+) -> dict[str, object]:
+    report: dict[str, object] = {
+        "model_id": config.model_id,
+        "split": "val",
+        "metrics": metrics
+        or {"precision": 0.8, "recall": 0.7, "map50": 0.81, "map50_95": 0.6},
+        "speed_ms": {},
+        "model_version": config.version,
+        "detector_id": config.detector_id,
+        "sensor_type": config.sensor_type,
+        "dataset_version": config.dataset_version,
+        "process_version": config.process_version,
+        "native_image_size": list(config.native_image_size),
+        "model_input_size": [config.model_input_size, config.model_input_size],
+        "seed": config.seed,
+        "weight_sha256": _sha256(config.weight_path),
+        "provenance": {
+            "config_sha256": _sha256(config.source_path),
+            "base_split_manifest_sha256": _sha256(
+                optimization.REPOSITORY_ROOT / "docs/base_split_manifest.csv"
+            ),
+            "environment": {"python": "test"},
+        },
+    }
+    if optimization_block is not None:
+        report["optimization"] = optimization_block
+    return report
+
+
+def _candidate_plan_entry(
+    plan: dict[str, object], candidate_id: str
+) -> dict[str, object]:
+    return next(
+        item
+        for item in plan["candidates"]  # type: ignore[union-attr]
+        if item["candidate_id"] == candidate_id
+    )
+
+
+def _write_candidate_result(
+    matrix: optimization.OptimizationMatrix,
+    plan: dict[str, object],
+    candidate_id: str,
+    *,
+    metrics: dict[str, float] | None = None,
+) -> tuple[experiment.DetectionExperimentConfig, dict[str, object]]:
+    config = build_candidate_config(matrix, candidate_id)
+    config.output_root.mkdir(parents=True)
+    config.weight_path.write_bytes(f"weight:{candidate_id}".encode())
+    planned = _candidate_plan_entry(plan, candidate_id)
+    block = {
+        "candidate_id": candidate_id,
+        "matrix_sha256": plan["matrix_sha256"],
+        "selection_split": "val",
+        "test_used": False,
+        "test_integrity_checked": True,
+        "effective_execution": {
+            "device": config.device,
+            "batch": config.batch,
+            "workers": config.workers,
+        },
+        "dataset_evidence": planned["dataset_evidence"],
+    }
+    report = _training_report(config, metrics=metrics, optimization_block=block)
+    config.metrics_path.write_text(
+        json.dumps(report, allow_nan=False) + "\n", encoding="utf-8"
+    )
+    return config, report
+
+
+def _write_formal_baseline(
+    matrix: optimization.OptimizationMatrix,
+    sensor: str,
+    *,
+    map50: float,
+) -> tuple[experiment.DetectionExperimentConfig, dict[str, object]]:
+    config = load_experiment_config(matrix.formal_configs[sensor])
+    config.output_root.mkdir(parents=True)
+    config.weight_path.write_bytes(f"formal:{sensor}".encode())
+    report = _training_report(
+        config,
+        metrics={
+            "precision": 0.7,
+            "recall": 0.65,
+            "map50": map50,
+            "map50_95": 0.55,
+        },
+    )
+    config.metrics_path.write_text(
+        json.dumps(report, allow_nan=False) + "\n", encoding="utf-8"
+    )
+    return config, report
+
+
+def _write_complete_comparison_artifacts(
+    matrix: optimization.OptimizationMatrix,
+) -> tuple[dict[str, object], dict[str, experiment.DetectionExperimentConfig]]:
+    plan = build_execution_plan(matrix)
+    configs: dict[str, experiment.DetectionExperimentConfig] = {}
+    candidate_metrics = {
+        "det_ir_raw_e50_candidate": {
+            "precision": 0.80,
+            "recall": 0.70,
+            "map50": 0.804,
+            "map50_95": 0.60,
+        },
+        "det_ir_raw_e100_candidate": {
+            "precision": 0.82,
+            "recall": 0.72,
+            "map50": 0.805,
+            "map50_95": 0.61,
+        },
+        "det_sar_raw_e50_candidate": {
+            "precision": 0.76,
+            "recall": 0.71,
+            "map50": 0.79,
+            "map50_95": 0.58,
+        },
+        "det_sar_denoise_light_e50_candidate": {
+            "precision": 0.77,
+            "recall": 0.73,
+            "map50": 0.81,
+            "map50_95": 0.59,
+        },
+    }
+    for candidate_id, metrics in candidate_metrics.items():
+        config, _report = _write_candidate_result(
+            matrix, plan, candidate_id, metrics=metrics
+        )
+        configs[candidate_id] = config
+    ir, _ = _write_formal_baseline(matrix, "IR", map50=0.8)
+    sar, _ = _write_formal_baseline(matrix, "SAR", map50=0.78)
+    configs["IR"] = ir
+    configs["SAR"] = sar
+    return plan, configs
+
+
+@pytest.mark.parametrize(
+    ("overrides", "expected_execution"),
+    [
+        ({}, {"device": "0", "batch": 8, "workers": 4}),
+        (
+            {"device": "cuda:1", "batch": 3, "workers": 0},
+            {"device": "cuda:1", "batch": 3, "workers": 0},
+        ),
+    ],
+)
+def test_train_candidate_dispatches_once_and_binds_execution_provenance(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+    overrides: dict[str, object],
+    expected_execution: dict[str, object],
+) -> None:
+    _repository, matrix = complete_synthetic_repository
+    calls: list[tuple[experiment.DetectionExperimentConfig, bool]] = []
+
+    def trainer(
+        config: experiment.DetectionExperimentConfig, *, overwrite: bool
+    ) -> experiment.TrainResult:
+        calls.append((config, overwrite))
+        config.output_root.mkdir(parents=True)
+        config.weight_path.write_bytes(b"candidate-weight")
+        report = _training_report(config)
+        config.metrics_path.write_text(
+            json.dumps(report, allow_nan=False) + "\n", encoding="utf-8"
+        )
+        return experiment.TrainResult(config.weight_path, config.metrics_path, report)
+
+    result = optimization.train_candidate(
+        matrix,
+        "det_ir_raw_e50_candidate",
+        trainer=trainer,
+        **overrides,
+    )
+
+    assert len(calls) == 1
+    config, overwrite = calls[0]
+    assert overwrite is False
+    assert config.source_path == matrix.source_path
+    assert config.data_path == matrix.candidates[0].data_yaml
+    assert config.epochs == 50
+    assert config.run_name == "det_ir_raw_e50_candidate"
+    assert config.output_root == matrix.candidates[0].output_root
+    assert {
+        "device": config.device,
+        "batch": config.batch,
+        "workers": config.workers,
+    } == expected_execution
+    written = json.loads(result.metrics_path.read_text(encoding="utf-8"))
+    assert result.report == written
+    assert written["optimization"] == {
+        "candidate_id": "det_ir_raw_e50_candidate",
+        "matrix_sha256": _sha256(matrix.source_path),
+        "selection_split": "val",
+        "test_used": False,
+        "test_integrity_checked": True,
+        "effective_execution": expected_execution,
+        "dataset_evidence": _candidate_plan_entry(
+            build_execution_plan(matrix), "det_ir_raw_e50_candidate"
+        )["dataset_evidence"],
+    }
+
+
+def test_train_candidate_rejects_unknown_id_before_preflight_or_trainer(
+    synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _repository, matrix = synthetic_repository
+    monkeypatch.setattr(
+        optimization,
+        "build_execution_plan",
+        lambda *_args, **_kwargs: pytest.fail("preflight must not run"),
+    )
+
+    with pytest.raises(DetectionOptimizationError, match="unknown candidate_id: missing"):
+        optimization.train_candidate(
+            matrix,
+            "missing",
+            trainer=lambda *_args, **_kwargs: pytest.fail("trainer must not run"),
+        )
+
+
+@pytest.mark.parametrize(
+    ("overrides", "field"),
+    [
+        ({"device": ""}, "device"),
+        ({"device": "   "}, "device"),
+        ({"batch": 0}, "batch"),
+        ({"batch": -1}, "batch"),
+        ({"batch": True}, "batch"),
+        ({"workers": -1}, "workers"),
+        ({"workers": False}, "workers"),
+    ],
+)
+def test_train_candidate_rejects_invalid_overrides_before_trainer(
+    synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+    overrides: dict[str, object],
+    field: str,
+) -> None:
+    _repository, matrix = synthetic_repository
+    with pytest.raises(DetectionOptimizationError, match=field):
+        optimization.train_candidate(
+            matrix,
+            EXPECTED_IDS[0],
+            trainer=lambda *_args, **_kwargs: pytest.fail("trainer must not run"),
+            **overrides,
+        )
+
+
+def test_train_candidate_runs_full_preflight_before_trainer(
+    synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+) -> None:
+    _repository, matrix = synthetic_repository
+    with pytest.raises(DetectionOptimizationError, match="dataset"):
+        optimization.train_candidate(
+            matrix,
+            EXPECTED_IDS[0],
+            trainer=lambda *_args, **_kwargs: pytest.fail("trainer must not run"),
+        )
+
+
+@pytest.mark.parametrize("mismatch", ["weight_path", "metrics_path", "report"])
+def test_train_candidate_rejects_fake_result_mismatch(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+    mismatch: str,
+) -> None:
+    repository, matrix = complete_synthetic_repository
+
+    def trainer(
+        config: experiment.DetectionExperimentConfig, *, overwrite: bool
+    ) -> experiment.TrainResult:
+        assert overwrite is False
+        config.output_root.mkdir(parents=True)
+        config.weight_path.write_bytes(b"candidate-weight")
+        report = _training_report(config)
+        config.metrics_path.write_text(json.dumps(report) + "\n", encoding="utf-8")
+        return experiment.TrainResult(
+            repository / "wrong.pt" if mismatch == "weight_path" else config.weight_path,
+            repository / "wrong.json" if mismatch == "metrics_path" else config.metrics_path,
+            {**report, "split": "test"} if mismatch == "report" else report,
+        )
+
+    with pytest.raises(DetectionOptimizationError):
+        optimization.train_candidate(matrix, EXPECTED_IDS[0], trainer=trainer)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("split", "test"),
+        ("model_id", "wrong"),
+        ("sensor_type", "SAR"),
+        ("process_version", "wrong"),
+        ("dataset_version", "wrong"),
+        ("seed", 1),
+    ],
+)
+def test_train_candidate_rejects_report_identity_drift(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+    field: str,
+    value: object,
+) -> None:
+    _repository, matrix = complete_synthetic_repository
+
+    def trainer(
+        config: experiment.DetectionExperimentConfig, *, overwrite: bool
+    ) -> experiment.TrainResult:
+        assert overwrite is False
+        config.output_root.mkdir(parents=True)
+        config.weight_path.write_bytes(b"candidate-weight")
+        report = _training_report(config)
+        report[field] = value
+        config.metrics_path.write_text(json.dumps(report) + "\n", encoding="utf-8")
+        return experiment.TrainResult(config.weight_path, config.metrics_path, report)
+
+    with pytest.raises(DetectionOptimizationError, match=field):
+        optimization.train_candidate(matrix, EXPECTED_IDS[0], trainer=trainer)
+
+
+def test_train_candidate_rejects_missing_files_at_expected_result_paths(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+) -> None:
+    _repository, matrix = complete_synthetic_repository
+
+    def trainer(
+        config: experiment.DetectionExperimentConfig, *, overwrite: bool
+    ) -> experiment.TrainResult:
+        assert overwrite is False
+        return experiment.TrainResult(config.weight_path, config.metrics_path, {})
+
+    with pytest.raises(DetectionOptimizationError, match="does not exist"):
+        optimization.train_candidate(matrix, EXPECTED_IDS[0], trainer=trainer)
+
+
+def test_train_candidate_rejects_unexpected_new_artifact(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+) -> None:
+    _repository, matrix = complete_synthetic_repository
+
+    def trainer(
+        config: experiment.DetectionExperimentConfig, *, overwrite: bool
+    ) -> experiment.TrainResult:
+        assert overwrite is False
+        config.output_root.mkdir(parents=True)
+        config.weight_path.write_bytes(b"candidate-weight")
+        report = _training_report(config)
+        config.metrics_path.write_text(json.dumps(report) + "\n", encoding="utf-8")
+        (config.output_root / "unexpected.bin").write_bytes(b"unexpected")
+        return experiment.TrainResult(config.weight_path, config.metrics_path, report)
+
+    with pytest.raises(DetectionOptimizationError, match="unexpected candidate artifacts"):
+        optimization.train_candidate(matrix, EXPECTED_IDS[0], trainer=trainer)
+
+
+def test_train_candidate_rejects_formal_result_paths(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+) -> None:
+    _repository, matrix = complete_synthetic_repository
+    formal = load_experiment_config(matrix.formal_configs["IR"])
+
+    def trainer(
+        _config: experiment.DetectionExperimentConfig, *, overwrite: bool
+    ) -> experiment.TrainResult:
+        assert overwrite is False
+        formal.output_root.mkdir(parents=True)
+        formal.weight_path.write_bytes(b"formal")
+        report = _training_report(formal)
+        formal.metrics_path.write_text(json.dumps(report) + "\n", encoding="utf-8")
+        return experiment.TrainResult(formal.weight_path, formal.metrics_path, report)
+
+    with pytest.raises(DetectionOptimizationError, match="formal"):
+        optimization.train_candidate(matrix, EXPECTED_IDS[0], trainer=trainer)
+
+
+@pytest.mark.parametrize("artifact", ["output_root", "weight", "metrics"])
+def test_train_candidate_rejects_preexisting_candidate_artifacts(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+    artifact: str,
+) -> None:
+    _repository, matrix = complete_synthetic_repository
+    config = build_candidate_config(matrix, EXPECTED_IDS[0])
+    if artifact == "output_root":
+        config.output_root.mkdir(parents=True)
+    elif artifact == "weight":
+        config.output_root.mkdir(parents=True)
+        config.weight_path.write_bytes(b"old")
+    else:
+        config.output_root.mkdir(parents=True)
+        config.metrics_path.write_text("{}", encoding="utf-8")
+
+    with pytest.raises(DetectionOptimizationError, match="existing artifact"):
+        optimization.train_candidate(
+            matrix,
+            EXPECTED_IDS[0],
+            trainer=lambda *_args, **_kwargs: pytest.fail("trainer must not run"),
+        )
+
+
+def test_compare_candidates_ranks_per_sensor_and_applies_exact_threshold(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+) -> None:
+    _repository, matrix = complete_synthetic_repository
+    plan, _configs = _write_complete_comparison_artifacts(matrix)
+
+    report = optimization.compare_candidates(matrix)
+
+    assert report["status"] == "candidate_comparison_complete"
+    assert report["matrix_sha256"] == plan["matrix_sha256"]
+    assert report["selection_split"] == "val"
+    assert report["test_used"] is False
+    assert report["test_integrity_checked"] is True
+    assert report["registry_mutated"] is False
+    assert report["pipeline_mutated"] is False
+    assert [item["candidate_id"] for item in report["rankings"]["IR"]] == [
+        "det_ir_raw_e100_candidate",
+        "det_ir_raw_e50_candidate",
+    ]
+    assert report["rankings"]["IR"][0]["map50_gain"] == pytest.approx(0.005)
+    assert report["rankings"]["IR"][0]["eligible_for_promotion_review"] is True
+    assert report["rankings"]["IR"][1]["eligible_for_promotion_review"] is False
+    assert report["rankings"]["IR"][0]["execution"] == {
+        "device": "0",
+        "batch": 8,
+        "workers": 4,
+    }
+    assert report["rankings"]["IR"][0]["dataset_evidence"] == (
+        _candidate_plan_entry(plan, "det_ir_raw_e100_candidate")["dataset_evidence"]
+    )
+    json.dumps(report, allow_nan=False)
+
+
+def test_compare_candidates_uses_candidate_id_as_ascending_final_tie_break(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+) -> None:
+    _repository, matrix = complete_synthetic_repository
+    plan, configs = _write_complete_comparison_artifacts(matrix)
+    tied = {"precision": 0.8, "recall": 0.7, "map50": 0.81, "map50_95": 0.6}
+    for candidate_id in EXPECTED_IDS[:2]:
+        config = configs[candidate_id]
+        block = json.loads(config.metrics_path.read_text(encoding="utf-8"))["optimization"]
+        report = _training_report(config, metrics=tied, optimization_block=block)
+        config.metrics_path.write_text(json.dumps(report) + "\n", encoding="utf-8")
+
+    result = optimization.compare_candidates(matrix)
+
+    assert [item["candidate_id"] for item in result["rankings"]["IR"]] == sorted(
+        EXPECTED_IDS[:2]
+    )
+    assert plan["selection_split"] == "val"
+
+
+@pytest.mark.parametrize(
+    ("target", "mutation", "message"),
+    [
+        ("candidate", lambda r: r.update(split="test"), "split"),
+        ("candidate", lambda r: r.update(model_id="wrong"), "model_id"),
+        ("candidate", lambda r: r.update(sensor_type="SAR"), "sensor_type"),
+        ("candidate", lambda r: r.update(process_version="wrong"), "process_version"),
+        ("candidate", lambda r: r.update(seed=1), "seed"),
+        ("candidate", lambda r: r.update(dataset_version="wrong"), "dataset_version"),
+        ("candidate", lambda r: r.update(model_version="wrong"), "model_version"),
+        ("candidate", lambda r: r.update(native_image_size=[1, 1]), "native_image_size"),
+        ("candidate", lambda r: r.update(model_input_size=[1, 1]), "model_input_size"),
+        ("formal", lambda r: r.update(split="test"), "split"),
+        ("formal", lambda r: r.update(detector_id="wrong"), "detector_id"),
+        ("formal", lambda r: r.update(process_version="denoise_light"), "process_version"),
+    ],
+)
+def test_compare_candidates_rejects_report_identity_drift(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+    target: str,
+    mutation: object,
+    message: str,
+) -> None:
+    _repository, matrix = complete_synthetic_repository
+    _plan, configs = _write_complete_comparison_artifacts(matrix)
+    config = configs[EXPECTED_IDS[0] if target == "candidate" else "IR"]
+    report = json.loads(config.metrics_path.read_text(encoding="utf-8"))
+    mutation(report)  # type: ignore[operator]
+    config.metrics_path.write_text(json.dumps(report) + "\n", encoding="utf-8")
+
+    with pytest.raises(DetectionOptimizationError, match=message):
+        optimization.compare_candidates(matrix)
+
+
+@pytest.mark.parametrize("missing", ["candidate_metrics", "candidate_weight", "baseline_metrics", "baseline_weight"])
+def test_compare_candidates_requires_complete_candidate_and_baseline_artifacts(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+    missing: str,
+) -> None:
+    _repository, matrix = complete_synthetic_repository
+    _plan, configs = _write_complete_comparison_artifacts(matrix)
+    paths = {
+        "candidate_metrics": configs[EXPECTED_IDS[0]].metrics_path,
+        "candidate_weight": configs[EXPECTED_IDS[0]].weight_path,
+        "baseline_metrics": configs["IR"].metrics_path,
+        "baseline_weight": configs["IR"].weight_path,
+    }
+    paths[missing].unlink()
+
+    with pytest.raises(DetectionOptimizationError, match="does not exist"):
+        optimization.compare_candidates(matrix)
+
+
+@pytest.mark.parametrize(
+    ("bad_json", "message"),
+    [
+        ('{"split":"val","split":"val"}', "duplicate"),
+        ('{"nested":{"":1}}', "non-empty"),
+        ('{"nested":{"value":NaN}}', "constant"),
+        ('{"nested":{"value":Infinity}}', "constant"),
+        ('{"nested":{"value":-Infinity}}', "constant"),
+    ],
+)
+def test_compare_candidates_rejects_non_strict_json(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+    bad_json: str,
+    message: str,
+) -> None:
+    _repository, matrix = complete_synthetic_repository
+    _plan, configs = _write_complete_comparison_artifacts(matrix)
+    configs[EXPECTED_IDS[0]].metrics_path.write_text(bad_json, encoding="utf-8")
+
+    with pytest.raises(DetectionOptimizationError, match=message):
+        optimization.compare_candidates(matrix)
+
+
+def test_compare_candidates_rejects_nested_nonfinite_values_after_parsing(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _repository, matrix = complete_synthetic_repository
+    _plan, _configs = _write_complete_comparison_artifacts(matrix)
+    original = optimization._load_strict_json
+
+    def poisoned(path: Path) -> dict[str, object]:
+        report = original(path)
+        if "optimization" in report:
+            report["nested"] = {"value": math.inf}
+        return report
+
+    monkeypatch.setattr(optimization, "_load_strict_json", poisoned)
+    with pytest.raises(DetectionOptimizationError, match="finite"):
+        optimization.compare_candidates(matrix)
+
+
+@pytest.mark.parametrize(
+    ("drift", "message"),
+    [
+        ("candidate_config", "config_sha256"),
+        ("formal_config", "config_sha256"),
+        ("base_manifest", "base_split_manifest_sha256"),
+        ("candidate_weight", "weight_sha256"),
+        ("formal_weight", "weight_sha256"),
+        ("optimization_candidate", "candidate_id"),
+        ("optimization_matrix", "matrix_sha256"),
+        ("optimization_split", "selection_split"),
+        ("optimization_test", "test_used"),
+        ("optimization_execution", "effective_execution"),
+        ("optimization_evidence", "dataset_evidence"),
+    ],
+)
+def test_compare_candidates_rejects_provenance_drift(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+    drift: str,
+    message: str,
+) -> None:
+    repository, matrix = complete_synthetic_repository
+    _plan, configs = _write_complete_comparison_artifacts(matrix)
+    candidate = configs[EXPECTED_IDS[0]]
+    formal = configs["IR"]
+    report_path = candidate.metrics_path
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    if drift == "candidate_config":
+        report["provenance"]["config_sha256"] = "0" * 64
+    elif drift == "formal_config":
+        report_path = formal.metrics_path
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+        report["provenance"]["config_sha256"] = "0" * 64
+    elif drift == "base_manifest":
+        report["provenance"]["base_split_manifest_sha256"] = "0" * 64
+    elif drift == "candidate_weight":
+        candidate.weight_path.write_bytes(b"changed")
+    elif drift == "formal_weight":
+        formal.weight_path.write_bytes(b"changed")
+    elif drift == "optimization_candidate":
+        report["optimization"]["candidate_id"] = "wrong"
+    elif drift == "optimization_matrix":
+        report["optimization"]["matrix_sha256"] = "0" * 64
+    elif drift == "optimization_split":
+        report["optimization"]["selection_split"] = "test"
+    elif drift == "optimization_test":
+        report["optimization"]["test_used"] = True
+    elif drift == "optimization_execution":
+        report["optimization"]["effective_execution"]["batch"] = 0
+    else:
+        report["optimization"]["dataset_evidence"]["sample_count"] = 1
+    if drift not in {"candidate_weight", "formal_weight"}:
+        report_path.write_text(json.dumps(report) + "\n", encoding="utf-8")
+
+    with pytest.raises(DetectionOptimizationError, match=message):
+        optimization.compare_candidates(matrix)
+    assert repository.exists()
+
+
+def test_compare_candidates_recomputes_preflight_before_reading_metrics(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+) -> None:
+    repository, matrix = complete_synthetic_repository
+    _write_complete_comparison_artifacts(matrix)
+    (repository / "artifacts/yolo_dataset/views/ir/val.txt").write_text(
+        "", encoding="utf-8"
+    )
+
+    with pytest.raises(DetectionOptimizationError, match="val"):
+        optimization.compare_candidates(matrix)
+
+
+def test_new_operations_do_not_import_or_call_forbidden_surfaces() -> None:
+    source = Path(optimization.__file__).read_text(encoding="utf-8")
+    for forbidden in (
+        "evaluate_detector",
+        "detection.evaluate",
+        "model_registry",
+        "Pipeline",
+        "export_detector_onnx",
+        "deployment",
+    ):
+        assert forbidden not in source

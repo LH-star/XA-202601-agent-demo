@@ -4,7 +4,7 @@
 
 **Goal:** Build a validation-only, reproducible four-candidate YOLOv8n optimization workflow without changing frozen test evidence, formal model resources, or the Ascend release.
 
-**Architecture:** A single matrix references the existing strict formal IR/SAR configurations and defines isolated candidate overrides. A new `detection.optimization` module validates the matrix, constructs candidate `DetectionExperimentConfig` objects without relaxing `load_experiment_config()`, produces deterministic execution plans, runs one explicitly named candidate through the existing trainer, and compares only `metrics.json` files whose split is `val`.
+**Architecture:** A single matrix references the existing strict formal IR/SAR configurations and defines isolated candidate overrides. A new `detection.optimization` module validates the matrix, constructs candidate `DetectionExperimentConfig` objects without relaxing `load_experiment_config()`, produces deterministic execution plans, runs one explicitly named candidate through the existing trainer, and compares only `metrics.json` files whose split is `val`. `test_used=false` means test samples, labels and metrics do not affect training, scoring, eligibility or ranking; full preflight may hash test-list entries and test files only to verify canonical split integrity and records `test_integrity_checked=true`.
 
 **Tech Stack:** Python 3.10+, dataclasses, pathlib, hashlib, json, math, PyYAML, existing Ultralytics detection experiment layer, pytest.
 
@@ -308,7 +308,7 @@ git commit -m "feat: validate detector optimization plans"
 - Modify: `detection/optimization.py`
 - Modify: `tests/test_detection_optimization.py`
 
-- [ ] **Step 1: Write failing train-dispatch tests**
+- [x] **Step 1: Write failing train-dispatch tests**
 
 Define the operation:
 
@@ -327,7 +327,7 @@ def train_candidate(
 
 The test uses a recording fake trainer and asserts that only the exact requested candidate is passed, `overwrite` is false, the split remains canonical, and no formal output path is used. Cover explicit execution-only overrides for `device`, `batch`, and `workers`; reject an empty device, non-positive batch, or negative worker count. These overrides must not change the candidate ID, data version, epochs, run name, output root, or matrix provenance hash. An unknown ID must raise `DetectionOptimizationError("unknown candidate_id: ...")` before the trainer is called.
 
-- [ ] **Step 2: Write failing leaderboard tests**
+- [x] **Step 2: Write failing leaderboard tests**
 
 Define:
 
@@ -350,7 +350,7 @@ report["pipeline_mutated"] is False
 
 Add failures for `split != "val"`, wrong sensor/model ID, config hash drift, weight hash drift, NaN/Infinity, missing candidate metrics and formal baseline metrics. A gain of exactly `0.005` is eligible; a smaller gain is not.
 
-- [ ] **Step 3: Run Task 3 tests and verify RED**
+- [x] **Step 3: Run Task 3 tests and verify RED**
 
 ```powershell
 & "..\..\.venv\Scripts\python.exe" -m pytest -q tests/test_detection_optimization.py -p no:cacheprovider
@@ -358,9 +358,16 @@ Add failures for `split != "val"`, wrong sensor/model ID, config hash drift, wei
 
 Expected: failures identify missing `train_candidate` and `compare_candidates`.
 
-- [ ] **Step 4: Implement dispatch and comparison**
+- [x] **Step 4: Implement dispatch and comparison**
 
 `train_candidate()` must run full preflight first, apply only validated execution overrides with `dataclasses.replace`, and call the existing trainer exactly once with `overwrite=False`.
+
+After training, it must require the exact candidate weight and metrics paths,
+validate the trainer report against the effective candidate configuration, and
+atomically augment the newly created metrics file with the candidate ID,
+matrix hash, validation-only flags, effective `device`/`batch`/`workers`, and
+the exact dataset evidence from that preflight. This execution provenance is
+part of result identity because batch overrides can change model outcomes.
 
 `compare_candidates()` must parse JSON with `parse_constant` rejection, validate finite numeric values, recompute every candidate configuration and weight SHA256, and rank separately by sensor using descending `(map50, map50_95, precision, recall, candidate_id)` with candidate ID as the final deterministic tie-breaker. Record:
 
@@ -381,11 +388,19 @@ Expected: failures identify missing `train_candidate` and `compare_candidates`.
 
 Do not call `evaluate_detector`, registry code, Pipeline code, ONNX export or deployment code.
 
-- [ ] **Step 5: Verify Task 3**
+- [x] **Step 5: Verify Task 3**
 
 Run the focused tests. Expected: all pass.
 
-- [ ] **Step 6: Commit Task 3**
+Execution provenance (2026-09-05): implementation started from clean HEAD
+`60227b8` on `codex/performance-evaluation-v1`. The initial RED run reported
+`52 failed, 104 passed`, with failures identifying the absent dispatch and
+comparison APIs. The focused GREEN run reported `62 passed, 104 deselected`.
+The required regression command against optimization and experiment tests then
+reported `190 passed in 710.12s`. No candidate training or test evaluation was
+run; trainers and artifacts in Task 3 tests were synthetic.
+
+- [x] **Step 6: Commit Task 3**
 
 ```powershell
 git add detection/optimization.py tests/test_detection_optimization.py
