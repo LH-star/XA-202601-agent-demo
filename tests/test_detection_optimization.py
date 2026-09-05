@@ -3103,17 +3103,23 @@ def test_cli_overwrite_atomically_replaces_only_the_exact_report(
         source: str,
         target: str,
         source_handle: int | None,
+        *,
+        replace_existing: bool,
     ) -> None:
         replacements.append((source, target))
-        if source == output.name:
-            assert json.loads(guard.read_text(source, source_handle)) == {"old": True}  # type: ignore[attr-defined]
-            assert target.endswith(".bak")
-        else:
-            assert source.endswith(".tmp")
-            assert target == output.name
-            backups = list(output.parent.glob(f".{output.name}.*.bak"))
-            assert len(backups) == 1
-        original_replace(guard, source, target, source_handle)
+        assert source.endswith(".tmp")
+        assert target == output.name
+        assert replace_existing is True
+        assert json.loads(output.read_text(encoding="utf-8")) == {"old": True}
+        backups = list(output.parent.glob(f".{output.name}.*.bak"))
+        assert len(backups) == 1
+        original_replace(
+            guard,
+            source,
+            target,
+            source_handle,
+            replace_existing=replace_existing,
+        )
 
     monkeypatch.setattr(optimization_cli, "_replace_entry", replace)
     result = optimization_cli.main(
@@ -3128,7 +3134,7 @@ def test_cli_overwrite_atomically_replaces_only_the_exact_report(
     )
 
     assert result == 0
-    assert len(replacements) == 2
+    assert len(replacements) == 1
     assert json.loads(output.read_text(encoding="utf-8")) == summary
     assert not list(output.parent.glob(f".{output.name}.*.tmp"))
     assert _read_cli_stdout(capsys)["ok"] is True
@@ -3296,7 +3302,9 @@ def test_cli_json_write_failure_cleans_temporary_file(
     monkeypatch.setattr(
         optimization_cli,
         "_replace_entry",
-        lambda *_args: (_ for _ in ()).throw(OSError("promotion failed")),
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            OSError("promotion failed")
+        ),
     )
 
     result = optimization_cli.main(
@@ -3679,13 +3687,21 @@ def test_cli_parent_substitution_cannot_replace_external_sentinel(
         source: str,
         target: str,
         source_handle: int | None,
+        *,
+        replace_existing: bool,
     ) -> None:
         nonlocal raced
         if not raced:
             raced = True
             output.parent.rename(displaced)
             output.parent.symlink_to(outside, target_is_directory=True)
-        original_replace(guard, source, target, source_handle)
+        original_replace(
+            guard,
+            source,
+            target,
+            source_handle,
+            replace_existing=replace_existing,
+        )
 
     monkeypatch.setattr(optimization_cli, "_replace_entry", racing_replace)
     result = optimization_cli.main(
@@ -3785,3 +3801,271 @@ def test_cli_error_sanitizes_arbitrary_absolute_parent_paths(
     assert "alice" not in error
     assert "C:/" not in error
     assert "/home/" not in error
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows handle identity regression")
+def test_cli_rejects_substituted_windows_parent_handle_identity(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    repository, _matrix, _loaded = _configure_cli_repository(tmp_path, monkeypatch)
+    output = repository / REPORT_ROOT / "nested/plan.json"
+    output.parent.mkdir(parents=True)
+    displaced = repository / REPORT_ROOT / "displaced"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    sentinel = outside / output.name
+    sentinel.write_bytes(b"external-sentinel")
+    monkeypatch.setattr(
+        optimization_cli,
+        "build_execution_plan",
+        lambda *_args, **_kwargs: {"selection_split": "val"},
+    )
+    original_open = optimization_cli._open_windows_directory
+    raced = False
+
+    def open_with_substitution(path: Path) -> int:
+        nonlocal raced
+        if path == output.parent and not raced:
+            raced = True
+            output.parent.rename(displaced)
+            outside.rename(output.parent)
+            try:
+                return original_open(path)
+            finally:
+                output.parent.rename(outside)
+                displaced.rename(output.parent)
+        return original_open(path)
+
+    monkeypatch.setattr(
+        optimization_cli,
+        "_open_windows_directory",
+        open_with_substitution,
+    )
+
+    assert optimization_cli.main(
+        ["plan", "--matrix", "matrix.yaml", "--output", str(output)]
+    ) == 2
+    assert raced is True
+    assert sentinel.read_bytes() == b"external-sentinel"
+    assert "opened report parent identity does not match" in str(
+        _read_cli_stdout(capsys)["error"]
+    )
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows pinned creation regression")
+def test_cli_never_creates_temporary_report_through_substituted_path(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    repository, _matrix, _loaded = _configure_cli_repository(tmp_path, monkeypatch)
+    output = repository / REPORT_ROOT / "nested/plan.json"
+    output.parent.mkdir(parents=True)
+    displaced = repository / REPORT_ROOT / "displaced"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    sentinel = outside / "sentinel.bin"
+    sentinel.write_bytes(b"external-sentinel")
+    monkeypatch.setattr(
+        optimization_cli,
+        "build_execution_plan",
+        lambda *_args, **_kwargs: {"selection_split": "val"},
+    )
+    original_open = optimization_cli.os.open
+
+    def open_with_substitution(
+        path: str | bytes | os.PathLike[str] | os.PathLike[bytes],
+        flags: int,
+        mode: int = 0o777,
+        *,
+        dir_fd: int | None = None,
+    ) -> int:
+        candidate = Path(path)
+        if (
+            dir_fd is None
+            and candidate.parent == output.parent
+            and candidate.name.endswith(".tmp")
+        ):
+            output.parent.rename(displaced)
+            output.parent.symlink_to(outside, target_is_directory=True)
+            try:
+                return original_open(path, flags, mode)
+            finally:
+                output.parent.unlink()
+                displaced.rename(output.parent)
+        if dir_fd is None:
+            return original_open(path, flags, mode)
+        return original_open(path, flags, mode, dir_fd=dir_fd)
+
+    monkeypatch.setattr(optimization_cli.os, "open", open_with_substitution)
+
+    assert optimization_cli.main(
+        ["plan", "--matrix", "matrix.yaml", "--output", str(output)]
+    ) == 0
+    assert json.loads(output.read_text(encoding="utf-8")) == {
+        "selection_split": "val"
+    }
+    assert list(outside.iterdir()) == [sentinel]
+    assert _read_cli_stdout(capsys)["ok"] is True
+
+
+def test_cli_overwrite_restores_old_report_when_replace_completes_then_throws(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    repository, _matrix, _loaded = _configure_cli_repository(tmp_path, monkeypatch)
+    output = repository / REPORT_ROOT / "plan.json"
+    output.parent.mkdir(parents=True)
+    old_bytes = b'{"old":true}\n'
+    output.write_bytes(old_bytes)
+    monkeypatch.setattr(
+        optimization_cli,
+        "build_execution_plan",
+        lambda *_args, **_kwargs: {"selection_split": "val"},
+    )
+    original_replace = optimization_cli._replace_entry
+    completed = False
+
+    def replace_then_throw(*args: object, **kwargs: object) -> None:
+        nonlocal completed
+        original_replace(*args, **kwargs)
+        if not completed:
+            completed = True
+            raise OSError("replace completed before failure surfaced")
+
+    monkeypatch.setattr(optimization_cli, "_replace_entry", replace_then_throw)
+
+    assert optimization_cli.main(
+        [
+            "plan",
+            "--matrix",
+            "matrix.yaml",
+            "--output",
+            str(output),
+            "--overwrite-artifacts",
+        ]
+    ) == 2
+    assert completed is True
+    assert output.read_bytes() == old_bytes
+    assert not list(output.parent.glob(f".{output.name}.*.tmp"))
+    assert not list(output.parent.glob(f".{output.name}.*.bak"))
+    assert "replace completed before failure surfaced" in str(
+        _read_cli_stdout(capsys)["error"]
+    )
+
+
+def test_cli_no_overwrite_atomically_rejects_concurrent_target_creation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    repository, _matrix, _loaded = _configure_cli_repository(tmp_path, monkeypatch)
+    output = repository / REPORT_ROOT / "plan.json"
+    concurrent_bytes = b'{"concurrent":true}\n'
+    monkeypatch.setattr(
+        optimization_cli,
+        "build_execution_plan",
+        lambda *_args, **_kwargs: {"selection_split": "val"},
+    )
+    original_replace = optimization_cli._replace_entry
+    raced = False
+
+    def create_target_then_replace(*args: object, **kwargs: object) -> None:
+        nonlocal raced
+        if not raced:
+            raced = True
+            output.write_bytes(concurrent_bytes)
+        original_replace(*args, **kwargs)
+
+    monkeypatch.setattr(
+        optimization_cli,
+        "_replace_entry",
+        create_target_then_replace,
+    )
+
+    assert optimization_cli.main(
+        ["plan", "--matrix", "matrix.yaml", "--output", str(output)]
+    ) == 2
+    assert raced is True
+    assert output.read_bytes() == concurrent_bytes
+    assert "appeared" in str(_read_cli_stdout(capsys)["error"])
+
+
+@pytest.mark.parametrize(
+    "leaking_message",
+    [
+        "cannot access C:/Users/Alice Smith/private",
+        "cannot access /home/Alice Smith/private",
+    ],
+)
+def test_cli_error_redacts_complete_absolute_path_containing_spaces(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    leaking_message: str,
+) -> None:
+    _repository, _matrix, _loaded = _configure_cli_repository(tmp_path, monkeypatch)
+
+    def fail(*_args: object, **_kwargs: object) -> dict[str, object]:
+        raise OSError(leaking_message)
+
+    monkeypatch.setattr(optimization_cli, "compare_candidates", fail)
+    assert optimization_cli.main(
+        [
+            "compare",
+            "--matrix",
+            "matrix.yaml",
+            "--output",
+            str(REPORT_ROOT / "report.json"),
+        ]
+    ) == 2
+    assert _read_cli_stdout(capsys)["error"] == "cannot access <external-path>"
+
+
+def test_cli_keyboard_interrupt_propagates_when_rollback_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    repository, _matrix, _loaded = _configure_cli_repository(tmp_path, monkeypatch)
+    output = repository / REPORT_ROOT / "plan.json"
+    output.parent.mkdir(parents=True)
+    output.write_text('{"old":true}\n', encoding="utf-8")
+    monkeypatch.setattr(
+        optimization_cli,
+        "build_execution_plan",
+        lambda *_args, **_kwargs: {"selection_split": "val"},
+    )
+    original_replace = optimization_cli._replace_entry
+
+    def fail_rollback(*args: object, **kwargs: object) -> None:
+        source = str(args[1])
+        if source.endswith(".bak"):
+            raise OSError("rollback failed")
+        original_replace(*args, **kwargs)
+
+    def interrupt_verification(*_args: object) -> None:
+        raise KeyboardInterrupt("stop")
+
+    monkeypatch.setattr(optimization_cli, "_replace_entry", fail_rollback)
+    monkeypatch.setattr(
+        optimization_cli,
+        "_verify_promoted_report",
+        interrupt_verification,
+    )
+
+    with pytest.raises(KeyboardInterrupt, match="stop"):
+        optimization_cli.main(
+            [
+                "plan",
+                "--matrix",
+                "matrix.yaml",
+                "--output",
+                str(output),
+                "--overwrite-artifacts",
+            ]
+        )
+    assert capsys.readouterr().out == ""

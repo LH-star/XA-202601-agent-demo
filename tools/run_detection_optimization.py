@@ -226,6 +226,146 @@ def _open_windows_entry(path: Path) -> int:
     return int(handle)
 
 
+def _windows_handle_identity(handle: int) -> tuple[int, int]:
+    import ctypes
+    from ctypes import wintypes
+
+    class ByHandleFileInformation(ctypes.Structure):
+        _fields_ = [
+            ("file_attributes", wintypes.DWORD),
+            ("creation_time", wintypes.FILETIME),
+            ("last_access_time", wintypes.FILETIME),
+            ("last_write_time", wintypes.FILETIME),
+            ("volume_serial_number", wintypes.DWORD),
+            ("file_size_high", wintypes.DWORD),
+            ("file_size_low", wintypes.DWORD),
+            ("number_of_links", wintypes.DWORD),
+            ("file_index_high", wintypes.DWORD),
+            ("file_index_low", wintypes.DWORD),
+        ]
+
+    information = ByHandleFileInformation()
+    get_information = ctypes.WinDLL(
+        "kernel32", use_last_error=True
+    ).GetFileInformationByHandle
+    get_information.argtypes = (
+        wintypes.HANDLE,
+        ctypes.POINTER(ByHandleFileInformation),
+    )
+    get_information.restype = wintypes.BOOL
+    if not get_information(handle, ctypes.byref(information)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    file_index = information.file_index_high << 32 | information.file_index_low
+    return information.volume_serial_number, file_index
+
+
+def _create_windows_entry(parent_handle: int, name: str) -> int:
+    import ctypes
+    from ctypes import wintypes
+
+    class UnicodeString(ctypes.Structure):
+        _fields_ = [
+            ("length", wintypes.USHORT),
+            ("maximum_length", wintypes.USHORT),
+            ("buffer", wintypes.LPWSTR),
+        ]
+
+    class ObjectAttributes(ctypes.Structure):
+        _fields_ = [
+            ("length", wintypes.ULONG),
+            ("root_directory", wintypes.HANDLE),
+            ("object_name", ctypes.POINTER(UnicodeString)),
+            ("attributes", wintypes.ULONG),
+            ("security_descriptor", wintypes.LPVOID),
+            ("security_quality_of_service", wintypes.LPVOID),
+        ]
+
+    class IoStatusBlock(ctypes.Structure):
+        _fields_ = [
+            ("status", ctypes.c_void_p),
+            ("information", ctypes.c_size_t),
+        ]
+
+    name_buffer = ctypes.create_unicode_buffer(name)
+    encoded_length = len(name.encode("utf-16-le"))
+    object_name = UnicodeString(
+        encoded_length,
+        encoded_length + ctypes.sizeof(wintypes.WCHAR),
+        ctypes.cast(name_buffer, wintypes.LPWSTR),
+    )
+    attributes = ObjectAttributes(
+        ctypes.sizeof(ObjectAttributes),
+        parent_handle,
+        ctypes.pointer(object_name),
+        0x00000040,
+        None,
+        None,
+    )
+    io_status = IoStatusBlock()
+    handle = wintypes.HANDLE()
+    create_file = ctypes.WinDLL("ntdll").NtCreateFile
+    create_file.argtypes = (
+        ctypes.POINTER(wintypes.HANDLE),
+        wintypes.DWORD,
+        ctypes.POINTER(ObjectAttributes),
+        ctypes.POINTER(IoStatusBlock),
+        ctypes.POINTER(ctypes.c_longlong),
+        wintypes.ULONG,
+        wintypes.ULONG,
+        wintypes.ULONG,
+        wintypes.ULONG,
+        wintypes.LPVOID,
+        wintypes.ULONG,
+    )
+    create_file.restype = wintypes.LONG
+    _raise_windows_status(
+        create_file(
+            ctypes.byref(handle),
+            0x80000000 | 0x40000000 | 0x00100000 | 0x00010000,
+            ctypes.byref(attributes),
+            ctypes.byref(io_status),
+            None,
+            0x00000080,
+            0x00000001 | 0x00000002 | 0x00000004,
+            2,
+            0x00000020 | 0x00000040 | 0x00200000,
+            None,
+            0,
+        )
+    )
+    return int(handle.value)
+
+
+def _write_windows_entry(handle: int, payload: bytes) -> None:
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    write_file = kernel32.WriteFile
+    write_file.argtypes = (
+        wintypes.HANDLE,
+        wintypes.LPCVOID,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+        wintypes.LPVOID,
+    )
+    write_file.restype = wintypes.BOOL
+    buffer = ctypes.create_string_buffer(payload)
+    written = wintypes.DWORD()
+    if not write_file(
+        handle,
+        buffer,
+        len(payload),
+        ctypes.byref(written),
+        None,
+    ):
+        raise ctypes.WinError(ctypes.get_last_error())
+    if written.value != len(payload):
+        raise OSError("short write while creating report transaction file")
+    if not kernel32.FlushFileBuffers(handle):
+        raise ctypes.WinError(ctypes.get_last_error())
+
+
 def _raise_windows_status(status: int) -> None:
     if status == 0:
         return
@@ -238,7 +378,13 @@ def _raise_windows_status(status: int) -> None:
     raise ctypes.WinError(convert(status))
 
 
-def _rename_windows_entry(handle: int, parent_handle: int, target: str) -> None:
+def _rename_windows_entry(
+    handle: int,
+    parent_handle: int,
+    target: str,
+    *,
+    replace_existing: bool,
+) -> None:
     import ctypes
     from ctypes import wintypes
 
@@ -266,7 +412,7 @@ def _rename_windows_entry(handle: int, parent_handle: int, target: str) -> None:
         buffer,
         ctypes.POINTER(FileRenameInformation),
     ).contents
-    information.replace_if_exists = 1
+    information.replace_if_exists = int(replace_existing)
     information.root_directory = parent_handle
     information.file_name_length = len(encoded)
     ctypes.memmove(
@@ -324,7 +470,7 @@ def _delete_windows_entry(handle: int) -> None:
     )
 
 
-def _read_windows_entry(handle: int) -> str:
+def _read_windows_entry(handle: int) -> bytes:
     import ctypes
     from ctypes import wintypes
 
@@ -362,7 +508,7 @@ def _read_windows_entry(handle: int) -> str:
         raise ctypes.WinError(ctypes.get_last_error())
     if read.value != size.value:
         raise OSError("short read while verifying promoted report")
-    return buffer.raw.decode("utf-8")
+    return buffer.raw
 
 
 def _close_windows_handle(handle: int) -> None:
@@ -400,7 +546,7 @@ class _ParentGuard:
                 self._acquire_posix()
             self.verify()
             return self
-        except BaseException:
+        except Exception:
             self._close()
             raise
 
@@ -424,9 +570,15 @@ class _ParentGuard:
             handle = _open_windows_directory(path)
             self.handles.append(handle)
             current = _lstat_if_exists(path)
-            if current is None or not _same_file(before, current):
+            if (
+                current is None
+                or not _same_file(before, current)
+                or _windows_handle_identity(handle)
+                != (before.st_dev, before.st_ino)
+            ):
                 raise DetectionOptimizationError(
-                    f"report parent changed while acquiring identity: {path}"
+                    "opened report parent identity does not match the verified "
+                    f"path: {path}"
                 )
             self.identities.append(current)
 
@@ -509,15 +661,34 @@ class _ParentGuard:
         except FileNotFoundError:
             return None
 
-    def open_new(self, name: str) -> int:
-        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
-        flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    def create(self, name: str, payload: bytes) -> int | None:
         descriptor = self.parent_descriptor
         if descriptor is None:
-            return os.open(self.output.parent / name, flags, 0o600)
-        return os.open(name, flags, 0o600, dir_fd=descriptor)
+            handle = _create_windows_entry(self.handles[-1], name)
+            self.entry_handles.append(handle)
+            _write_windows_entry(handle, payload)
+            return handle
 
-    def open_for_update(self, name: str) -> int | None:
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+        flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+        file_descriptor = os.open(name, flags, 0o600, dir_fd=descriptor)
+        try:
+            view = memoryview(payload)
+            while view:
+                written = os.write(file_descriptor, view)
+                if written == 0:
+                    raise OSError("short write while creating report transaction file")
+                view = view[written:]
+            os.fsync(file_descriptor)
+        finally:
+            os.close(file_descriptor)
+        return None
+
+    def open_for_update(
+        self,
+        name: str,
+        expected: os.stat_result,
+    ) -> int | None:
         if self.parent_descriptor is not None:
             return None
         self.verify()
@@ -525,7 +696,17 @@ class _ParentGuard:
         self.entry_handles.append(handle)
         try:
             self.verify()
-        except BaseException:
+            current = self.stat(name)
+            if (
+                current is None
+                or not _same_file(expected, current)
+                or _windows_handle_identity(handle)
+                != (expected.st_dev, expected.st_ino)
+            ):
+                raise DetectionOptimizationError(
+                    f"opened report entry identity does not match: {name}"
+                )
+        except Exception:
             self.entry_handles.remove(handle)
             _close_windows_handle(handle)
             raise
@@ -535,36 +716,86 @@ class _ParentGuard:
         self.entry_handles.remove(handle)
         _close_windows_handle(handle)
 
-    def read_text(self, name: str, handle: int | None = None) -> str:
+    def read_bytes(self, name: str, handle: int | None = None) -> bytes:
         descriptor = self.parent_descriptor
         if descriptor is None:
             if handle is not None:
                 return _read_windows_entry(handle)
-            return (self.output.parent / name).read_text(encoding="utf-8")
+            raise DetectionOptimizationError(
+                "Windows report reads require an anchored entry handle"
+            )
         flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
         file_descriptor = os.open(name, flags, dir_fd=descriptor)
-        with os.fdopen(file_descriptor, mode="r", encoding="utf-8") as stream:
+        with os.fdopen(file_descriptor, mode="rb") as stream:
             return stream.read()
 
-    def replace(self, source: str, target: str, source_handle: int | None) -> None:
+    def read_text(self, name: str, handle: int | None = None) -> str:
+        return self.read_bytes(name, handle).decode("utf-8")
+
+    def matches(
+        self,
+        name: str,
+        expected: os.stat_result,
+        handle: int | None,
+    ) -> bool:
+        current = self.stat(name)
+        if current is None or not _same_file(expected, current):
+            return False
+        if handle is not None:
+            return _windows_handle_identity(handle) == (
+                expected.st_dev,
+                expected.st_ino,
+            )
+        return True
+
+    def replace(
+        self,
+        source: str,
+        target: str,
+        source_handle: int | None,
+        *,
+        replace_existing: bool,
+    ) -> None:
         descriptor = self.parent_descriptor
         if descriptor is None:
             if source_handle is None:
                 raise DetectionOptimizationError(
                     "Windows report replacement requires an anchored source handle"
                 )
-            _rename_windows_entry(source_handle, self.handles[-1], target)
+            _rename_windows_entry(
+                source_handle,
+                self.handles[-1],
+                target,
+                replace_existing=replace_existing,
+            )
             return
-        os.replace(
+        if replace_existing:
+            os.replace(
+                source,
+                target,
+                src_dir_fd=descriptor,
+                dst_dir_fd=descriptor,
+            )
+            return
+        os.link(
             source,
             target,
             src_dir_fd=descriptor,
             dst_dir_fd=descriptor,
+            follow_symlinks=False,
         )
+        os.unlink(source, dir_fd=descriptor)
 
-    def unlink(self, name: str, handle: int | None = None) -> None:
+    def unlink(
+        self,
+        name: str,
+        handle: int | None = None,
+        expected: os.stat_result | None = None,
+    ) -> None:
         descriptor = self.parent_descriptor
         if descriptor is None and handle is not None:
+            if expected is not None and not self.matches(name, expected, handle):
+                return
             _delete_windows_entry(handle)
             return
         try:
@@ -581,8 +812,23 @@ def _replace_entry(
     source: str,
     target: str,
     source_handle: int | None,
+    *,
+    replace_existing: bool = True,
 ) -> None:
-    guard.replace(source, target, source_handle)
+    guard.replace(
+        source,
+        target,
+        source_handle,
+        replace_existing=replace_existing,
+    )
+
+
+def _create_entry(
+    guard: _ParentGuard,
+    name: str,
+    payload: bytes,
+) -> int | None:
+    return guard.create(name, payload)
 
 
 def _prepare_output(
@@ -633,11 +879,15 @@ def _verify_promoted_report(
     output: Path,
     payload: Mapping[str, object],
     handle: int | None,
+    expected: os.stat_result,
 ) -> None:
     guard.verify()
     promoted = guard.stat(output.name)
-    if promoted is None or _is_link_or_reparse(promoted) or not stat.S_ISREG(
-        promoted.st_mode
+    if (
+        promoted is None
+        or _is_link_or_reparse(promoted)
+        or not stat.S_ISREG(promoted.st_mode)
+        or not guard.matches(output.name, expected, handle)
     ):
         raise DetectionOptimizationError(
             f"atomic promotion did not create a regular report: {output}"
@@ -653,6 +903,12 @@ def _verify_promoted_report(
         )
 
 
+def _add_failure_note(error: BaseException, message: str) -> None:
+    add_note = getattr(error, "add_note", None)
+    if add_note is not None:
+        add_note(message)
+
+
 def _write_report(
     output: Path,
     report_root: Path,
@@ -660,24 +916,36 @@ def _write_report(
     payload: Mapping[str, object],
 ) -> None:
     serialized = _serialize_json(payload, indent=2)
+    serialized_bytes = serialized.encode("utf-8")
     nonce = secrets.token_hex(16)
     temporary = f".{output.name}.{nonce}.tmp"
     backup = f".{output.name}.{nonce}.bak" if original is not None else None
-    old_staged = False
-    promotion_attempted = False
     temporary_handle: int | None = None
+    temporary_identity: os.stat_result | None = None
     original_handle: int | None = None
+    backup_handle: int | None = None
+    backup_identity: os.stat_result | None = None
+    publication_attempted = False
+    committed = False
+    rollback_failed = False
 
     with _ParentGuard(output, report_root) as guard:
         try:
-            descriptor = guard.open_new(temporary)
-            with os.fdopen(descriptor, mode="w", encoding="utf-8") as stream:
-                stream.write(serialized)
-                stream.flush()
-                os.fsync(stream.fileno())
+            temporary_handle = _create_entry(
+                guard,
+                temporary,
+                serialized_bytes,
+            )
+            temporary_identity = guard.stat(temporary)
+            if temporary_identity is None or not stat.S_ISREG(
+                temporary_identity.st_mode
+            ):
+                raise DetectionOptimizationError(
+                    "report transaction did not create a regular temporary file"
+                )
 
             read_back = json.loads(
-                guard.read_text(temporary),
+                guard.read_text(temporary, temporary_handle),
                 object_pairs_hook=_strict_object,
                 parse_constant=_reject_constant,
             )
@@ -686,7 +954,6 @@ def _write_report(
                     "temporary report does not match the operation result"
                 )
 
-            temporary_handle = guard.open_for_update(temporary)
             guard.verify()
             current = guard.stat(output.name)
             if original is None:
@@ -706,42 +973,140 @@ def _write_report(
                 )
 
             if backup is not None:
-                original_handle = guard.open_for_update(output.name)
-                _replace_entry(guard, output.name, backup, original_handle)
-                old_staged = True
-            promotion_attempted = True
-            _replace_entry(guard, temporary, output.name, temporary_handle)
-            temporary = ""
+                assert current is not None
+                original_handle = guard.open_for_update(output.name, current)
+                old_bytes = guard.read_bytes(output.name, original_handle)
+                guard.verify()
+                if not guard.matches(output.name, current, original_handle):
+                    raise DetectionOptimizationError(
+                        f"existing report changed while making backup: {output}"
+                    )
+                backup_handle = _create_entry(guard, backup, old_bytes)
+                backup_identity = guard.stat(backup)
+                if backup_identity is None or guard.read_bytes(
+                    backup,
+                    backup_handle,
+                ) != old_bytes:
+                    raise DetectionOptimizationError(
+                        "report backup does not match the existing report"
+                    )
+                if original_handle is not None:
+                    guard.close_entry(original_handle)
+                    original_handle = None
 
-            _verify_promoted_report(guard, output, payload, temporary_handle)
-            if backup is not None:
-                guard.unlink(backup, original_handle)
-                old_staged = False
-        except BaseException as original_error:
-            rollback_error: BaseException | None = None
+            publication_attempted = True
             try:
-                if old_staged and backup is not None:
-                    if promotion_attempted:
-                        guard.unlink(output.name, temporary_handle)
-                        if temporary_handle is not None:
+                _replace_entry(
+                    guard,
+                    temporary,
+                    output.name,
+                    temporary_handle,
+                    replace_existing=original is not None,
+                )
+            except FileExistsError as exc:
+                raise DetectionOptimizationError(
+                    f"output appeared before atomic promotion: {output}"
+                ) from exc
+
+            _verify_promoted_report(
+                guard,
+                output,
+                payload,
+                temporary_handle,
+                temporary_identity,
+            )
+            committed = True
+        finally:
+            active_error = sys.exc_info()[1]
+            if publication_attempted and not committed:
+                if backup is not None and backup_identity is not None:
+                    try:
+                        if (
+                            temporary_handle is not None
+                            and temporary_identity is not None
+                            and guard.matches(
+                                output.name,
+                                temporary_identity,
+                                temporary_handle,
+                            )
+                        ):
                             guard.close_entry(temporary_handle)
                             temporary_handle = None
-                            temporary = ""
-                    _replace_entry(guard, backup, output.name, original_handle)
-                    old_staged = False
-                elif promotion_attempted:
-                    guard.unlink(output.name, temporary_handle)
-            except BaseException as exc:
-                rollback_error = exc
-            if rollback_error is not None:
-                raise DetectionOptimizationError(
-                    f"report publication failed: {original_error}; "
-                    f"rollback failed: {rollback_error}"
-                ) from original_error
-            raise
-        finally:
-            if temporary:
-                guard.unlink(temporary, temporary_handle)
+                        _replace_entry(
+                            guard,
+                            backup,
+                            output.name,
+                            backup_handle,
+                            replace_existing=True,
+                        )
+                        backup = None
+                    except (DetectionOptimizationError, OSError) as rollback_error:
+                        try:
+                            restored = guard.matches(
+                                output.name,
+                                backup_identity,
+                                backup_handle,
+                            )
+                        except (DetectionOptimizationError, OSError):
+                            restored = False
+                        if restored:
+                            backup = None
+                        else:
+                            rollback_failed = True
+                        if active_error is None:
+                            raise
+                        _add_failure_note(
+                            active_error,
+                            f"report rollback failed: {rollback_error}",
+                        )
+                elif temporary_identity is not None:
+                    try:
+                        if guard.matches(
+                            output.name,
+                            temporary_identity,
+                            temporary_handle,
+                        ):
+                            guard.unlink(
+                                output.name,
+                                temporary_handle,
+                                temporary_identity,
+                            )
+                    except (DetectionOptimizationError, OSError) as cleanup_error:
+                        if active_error is None:
+                            raise
+                        _add_failure_note(
+                            active_error,
+                            f"published report cleanup failed: {cleanup_error}"
+                        )
+
+            if temporary and temporary_identity is not None:
+                try:
+                    guard.unlink(
+                        temporary,
+                        temporary_handle,
+                        temporary_identity,
+                    )
+                except (DetectionOptimizationError, OSError) as cleanup_error:
+                    if active_error is None:
+                        raise
+                    _add_failure_note(
+                        active_error,
+                        f"temporary report cleanup failed: {cleanup_error}"
+                    )
+            if (
+                backup is not None
+                and backup_identity is not None
+                and not rollback_failed
+            ):
+                try:
+                    guard.unlink(backup, backup_handle, backup_identity)
+                except (DetectionOptimizationError, OSError) as cleanup_error:
+                    if active_error is None:
+                        raise
+                    _add_failure_note(
+                        active_error,
+                        f"report backup cleanup failed: {cleanup_error}"
+                    )
 
 
 def _display_path(value: object) -> str:
@@ -775,13 +1140,16 @@ def _input_path_variants(path: Path) -> set[str]:
 
 
 _WINDOWS_ABSOLUTE_PATH = re.compile(
-    r"(?<![A-Za-z0-9_.:/<>-])[A-Za-z]:/(?:[^\s\"'<>]+)"
+    r"(?<![A-Za-z0-9_.:/<>-])[A-Za-z]:/"
+    r"(?:(?!:\s)[^\r\n\"'<>\[\](){},;])+"
 )
 _UNC_ABSOLUTE_PATH = re.compile(
-    r"(?<![A-Za-z0-9_.:/<>-])//(?:[^\s\"'<>]+)"
+    r"(?<![A-Za-z0-9_.:/<>-])//"
+    r"(?:(?!:\s)[^\r\n\"'<>\[\](){},;])+"
 )
 _POSIX_ABSOLUTE_PATH = re.compile(
-    r"(?<![A-Za-z0-9_.:/<>-])/(?![/.])(?:[^\s\"'<>]+)"
+    r"(?<![A-Za-z0-9_.:/<>-])/(?![/.])"
+    r"(?:(?!:\s)[^\r\n\"'<>\[\](){},;])+"
 )
 
 
