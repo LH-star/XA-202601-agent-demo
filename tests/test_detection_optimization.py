@@ -5,11 +5,13 @@ from __future__ import annotations
 from copy import deepcopy
 import csv
 from dataclasses import fields
+from decimal import Decimal
 import hashlib
 from io import BytesIO
 import json
 import math
 from pathlib import Path
+import shutil
 
 from PIL import Image
 import pytest
@@ -1615,6 +1617,23 @@ def _write_complete_comparison_artifacts(
     return plan, configs
 
 
+def _fake_candidate_training_result(
+    config: experiment.DetectionExperimentConfig,
+    *,
+    split: str = "val",
+) -> experiment.TrainResult:
+    run_directory = config.run_project / config.run_name
+    run_weight = run_directory / "weights/best.pt"
+    run_weight.parent.mkdir(parents=True)
+    run_weight.write_bytes(b"run-weight")
+    config.output_root.mkdir(parents=True)
+    config.weight_path.write_bytes(b"candidate-weight")
+    report = _training_report(config)
+    report["split"] = split
+    config.metrics_path.write_text(json.dumps(report) + "\n", encoding="utf-8")
+    return experiment.TrainResult(config.weight_path, config.metrics_path, report)
+
+
 @pytest.mark.parametrize(
     ("overrides", "expected_execution"),
     [
@@ -1678,6 +1697,77 @@ def test_train_candidate_dispatches_once_and_binds_execution_provenance(
             build_execution_plan(matrix), "det_ir_raw_e50_candidate"
         )["dataset_evidence"],
     }
+
+
+def test_train_candidate_real_trainer_never_decodes_test_images(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repository, matrix = complete_synthetic_repository
+    class_names = {0: "soldier", 1: "small_aircraft", 2: "warship", 3: "tank"}
+    for dataset_path in (
+        repository / "artifacts/yolo_dataset/views/ir/dataset.yaml",
+        repository / "artifacts/yolo_dataset/views/sar/dataset.yaml",
+        repository
+        / "artifacts/yolo_dataset_denoise_light/views/sar/dataset.yaml",
+    ):
+        dataset = yaml.safe_load(dataset_path.read_text(encoding="utf-8"))
+        dataset["names"] = class_names
+        dataset_path.write_text(
+            yaml.safe_dump(dataset, sort_keys=False), encoding="utf-8"
+        )
+    monkeypatch.setattr(
+        experiment,
+        "_FROZEN_SPLIT_MANIFEST",
+        repository / "docs/base_split_manifest.csv",
+    )
+    original_open = experiment.Image.open
+    decoded_splits: set[str] = set()
+
+    def guarded_open(path: object, *args: object, **kwargs: object) -> object:
+        image_path = Path(path)  # type: ignore[arg-type]
+        if "test" in image_path.parts:
+            pytest.fail(f"candidate training decoded test image: {image_path}")
+        decoded_splits.update(set(image_path.parts) & {"train", "val"})
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(experiment.Image, "open", guarded_open)
+
+    class FakeYolo:
+        def __init__(self, _model: str) -> None:
+            pass
+
+        def train(self, **kwargs: object) -> object:
+            save_dir = Path(str(kwargs["project"])) / str(kwargs["name"])
+            weight = save_dir / "weights/best.pt"
+            weight.parent.mkdir(parents=True)
+            weight.write_bytes(b"candidate-weight")
+            return type(
+                "TrainingResult",
+                (),
+                {
+                    "save_dir": save_dir,
+                    "results_dict": {
+                        "precision": 0.8,
+                        "recall": 0.7,
+                        "map50": 0.81,
+                        "map50_95": 0.6,
+                    },
+                },
+            )()
+
+    result = optimization.train_candidate(
+        matrix,
+        "det_ir_raw_e50_candidate",
+        trainer=lambda config, overwrite: experiment.train_detector(
+            config,
+            yolo_factory=FakeYolo,
+            overwrite=overwrite,
+        ),
+    )
+
+    assert result.report["optimization"]["test_used"] is False
+    assert decoded_splits == {"train", "val"}
 
 
 def test_train_candidate_rejects_unknown_id_before_preflight_or_trainer(
@@ -1875,6 +1965,203 @@ def test_train_candidate_rejects_preexisting_candidate_artifacts(
         )
 
 
+def test_train_candidate_rejects_preexisting_exact_run_directory(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+) -> None:
+    _repository, matrix = complete_synthetic_repository
+    config = build_candidate_config(matrix, EXPECTED_IDS[0])
+    (config.run_project / config.run_name).mkdir(parents=True)
+
+    with pytest.raises(DetectionOptimizationError, match="existing run"):
+        optimization.train_candidate(
+            matrix,
+            EXPECTED_IDS[0],
+            trainer=lambda *_args, **_kwargs: pytest.fail("trainer must not run"),
+        )
+
+
+def test_train_candidate_cleans_failed_dispatch_and_can_retry(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+) -> None:
+    _repository, matrix = complete_synthetic_repository
+    config = build_candidate_config(matrix, EXPECTED_IDS[0])
+    run_directory = config.run_project / config.run_name
+
+    with pytest.raises(DetectionOptimizationError, match="split"):
+        optimization.train_candidate(
+            matrix,
+            EXPECTED_IDS[0],
+            trainer=lambda candidate, overwrite: _fake_candidate_training_result(
+                candidate, split="test"
+            ),
+        )
+
+    assert not config.output_root.exists()
+    assert not run_directory.exists()
+
+    result = optimization.train_candidate(
+        matrix,
+        EXPECTED_IDS[0],
+        trainer=lambda candidate, overwrite: _fake_candidate_training_result(candidate),
+    )
+
+    assert result.metrics_path.is_file()
+
+
+def test_train_candidate_cleanup_never_touches_wrong_returned_path(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+) -> None:
+    repository, matrix = complete_synthetic_repository
+    config = build_candidate_config(matrix, EXPECTED_IDS[0])
+    run_directory = config.run_project / config.run_name
+    arbitrary = repository / "arbitrary.pt"
+
+    def trainer(
+        candidate: experiment.DetectionExperimentConfig, *, overwrite: bool
+    ) -> experiment.TrainResult:
+        result = _fake_candidate_training_result(candidate)
+        arbitrary.write_bytes(b"must-remain")
+        return experiment.TrainResult(arbitrary, result.metrics_path, result.report)
+
+    with pytest.raises(DetectionOptimizationError, match="weight_path"):
+        optimization.train_candidate(matrix, EXPECTED_IDS[0], trainer=trainer)
+
+    assert arbitrary.read_bytes() == b"must-remain"
+    assert not config.output_root.exists()
+    assert not run_directory.exists()
+
+
+def test_train_candidate_reports_original_and_cleanup_failure(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _repository, matrix = complete_synthetic_repository
+    config = build_candidate_config(matrix, EXPECTED_IDS[0])
+    run_directory = config.run_project / config.run_name
+    original_rmtree = shutil.rmtree
+
+    def failing_rmtree(path: object, *args: object, **kwargs: object) -> None:
+        if Path(path) == config.output_root:
+            raise OSError("injected output cleanup failure")
+        original_rmtree(path, *args, **kwargs)
+
+    monkeypatch.setattr(shutil, "rmtree", failing_rmtree)
+
+    with pytest.raises(DetectionOptimizationError) as exc_info:
+        optimization.train_candidate(
+            matrix,
+            EXPECTED_IDS[0],
+            trainer=lambda candidate, overwrite: _fake_candidate_training_result(
+                candidate, split="test"
+            ),
+        )
+
+    assert "split" in str(exc_info.value)
+    assert "injected output cleanup failure" in str(exc_info.value)
+    assert config.output_root.exists()
+    assert not run_directory.exists()
+
+
+def test_train_candidate_rejects_lexical_result_alias(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+) -> None:
+    _repository, matrix = complete_synthetic_repository
+    config = build_candidate_config(matrix, EXPECTED_IDS[0])
+
+    def trainer(
+        candidate: experiment.DetectionExperimentConfig, *, overwrite: bool
+    ) -> experiment.TrainResult:
+        result = _fake_candidate_training_result(candidate)
+        (candidate.output_root / "alias").mkdir()
+        alias = candidate.output_root / "alias/../model.pt"
+        return experiment.TrainResult(alias, result.metrics_path, result.report)
+
+    with pytest.raises(DetectionOptimizationError, match="weight_path"):
+        optimization.train_candidate(matrix, EXPECTED_IDS[0], trainer=trainer)
+
+    assert not config.output_root.exists()
+
+
+@pytest.mark.parametrize("artifact", ["weight", "metrics"])
+def test_train_candidate_rejects_symlinked_expected_result_artifact(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+    artifact: str,
+) -> None:
+    repository, matrix = complete_synthetic_repository
+    config = build_candidate_config(matrix, EXPECTED_IDS[0])
+    outside = repository / f"outside-{artifact}.bin"
+
+    def trainer(
+        candidate: experiment.DetectionExperimentConfig, *, overwrite: bool
+    ) -> experiment.TrainResult:
+        run_directory = candidate.run_project / candidate.run_name
+        (run_directory / "weights").mkdir(parents=True)
+        candidate.output_root.mkdir(parents=True)
+        if artifact == "weight":
+            outside.write_bytes(b"external-weight")
+            try:
+                candidate.weight_path.symlink_to(outside)
+            except OSError as exc:
+                pytest.skip(f"file symlinks unavailable: {exc}")
+            report = _training_report(candidate)
+            candidate.metrics_path.write_text(
+                json.dumps(report) + "\n", encoding="utf-8"
+            )
+        else:
+            candidate.weight_path.write_bytes(b"candidate-weight")
+            report = _training_report(candidate)
+            outside.write_text(json.dumps(report) + "\n", encoding="utf-8")
+            try:
+                candidate.metrics_path.symlink_to(outside)
+            except OSError as exc:
+                pytest.skip(f"file symlinks unavailable: {exc}")
+        return experiment.TrainResult(
+            candidate.weight_path, candidate.metrics_path, report
+        )
+
+    with pytest.raises(DetectionOptimizationError, match="link|reparse|cleanup"):
+        optimization.train_candidate(matrix, EXPECTED_IDS[0], trainer=trainer)
+
+    assert outside.exists()
+    assert outside.read_bytes()
+
+
+def test_train_candidate_cleanup_refuses_reparsed_output_root(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+) -> None:
+    repository, matrix = complete_synthetic_repository
+    config = build_candidate_config(matrix, EXPECTED_IDS[0])
+    outside = repository / "outside-output"
+    outside.mkdir()
+
+    def trainer(
+        candidate: experiment.DetectionExperimentConfig, *, overwrite: bool
+    ) -> experiment.TrainResult:
+        candidate.output_root.parent.mkdir(parents=True)
+        try:
+            candidate.output_root.symlink_to(outside, target_is_directory=True)
+        except OSError as exc:
+            pytest.skip(f"directory symlinks unavailable: {exc}")
+        candidate.weight_path.write_bytes(b"external-weight")
+        report = _training_report(candidate)
+        candidate.metrics_path.write_text(
+            json.dumps({**report, "split": "test"}) + "\n", encoding="utf-8"
+        )
+        run_directory = candidate.run_project / candidate.run_name
+        run_directory.mkdir(parents=True)
+        return experiment.TrainResult(
+            candidate.weight_path,
+            candidate.metrics_path,
+            {**report, "split": "test"},
+        )
+
+    with pytest.raises(DetectionOptimizationError, match="cleanup.*link|link.*cleanup"):
+        optimization.train_candidate(matrix, EXPECTED_IDS[0], trainer=trainer)
+
+    assert (outside / "model.pt").read_bytes() == b"external-weight"
+    assert config.output_root.is_symlink()
+
+
 def test_compare_candidates_ranks_per_sensor_and_applies_exact_threshold(
     complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
 ) -> None:
@@ -1956,6 +2243,51 @@ def test_compare_candidates_rejects_gain_just_below_decimal_threshold(
 
     assert ranked["map50_gain"] == 0.004999
     assert ranked["eligible_for_promotion_review"] is False
+
+
+def test_compare_candidates_preserves_serialized_decimal_below_threshold(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+) -> None:
+    _repository, matrix = complete_synthetic_repository
+    _plan, configs = _write_complete_comparison_artifacts(matrix)
+    formal = configs["IR"]
+    formal_source = formal.metrics_path.read_text(encoding="utf-8")
+    formal.metrics_path.write_text(
+        formal_source.replace(
+            '"map50": 0.8', '"map50": 0.810000000000000000000', 1
+        ),
+        encoding="utf-8",
+    )
+    candidate = configs["det_ir_raw_e100_candidate"]
+    candidate_source = candidate.metrics_path.read_text(encoding="utf-8")
+    candidate.metrics_path.write_text(
+        candidate_source.replace(
+            '"map50": 0.805', '"map50": 0.814999999999999999999', 1
+        ),
+        encoding="utf-8",
+    )
+
+    report = optimization.compare_candidates(matrix)
+    ranked = next(
+        item
+        for item in report["rankings"]["IR"]
+        if item["candidate_id"] == "det_ir_raw_e100_candidate"
+    )
+
+    assert ranked["eligible_for_promotion_review"] is False
+    assert json.dumps(report, allow_nan=False)
+
+
+def test_strict_json_parser_preserves_decimal_text(tmp_path: Path) -> None:
+    path = tmp_path / "metrics.json"
+    path.write_text(
+        '{"value":0.814999999999999999999}\n', encoding="utf-8"
+    )
+
+    report = optimization._load_strict_json(path)
+
+    assert report["value"] == Decimal("0.814999999999999999999")
+    assert type(report["value"]) is Decimal
 
 
 def test_compare_preflight_never_decodes_test_images(
@@ -2078,9 +2410,14 @@ def test_compare_candidates_rejects_non_strict_json(
         optimization.compare_candidates(matrix)
 
 
+@pytest.mark.parametrize(
+    "nonfinite",
+    [math.inf, Decimal("NaN"), Decimal("Infinity")],
+)
 def test_compare_candidates_rejects_nested_nonfinite_values_after_parsing(
     complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
     monkeypatch: pytest.MonkeyPatch,
+    nonfinite: object,
 ) -> None:
     _repository, matrix = complete_synthetic_repository
     _plan, _configs = _write_complete_comparison_artifacts(matrix)
@@ -2089,7 +2426,7 @@ def test_compare_candidates_rejects_nested_nonfinite_values_after_parsing(
     def poisoned(path: Path) -> dict[str, object]:
         report = original(path)
         if "optimization" in report:
-            report["nested"] = {"value": math.inf}
+            report["nested"] = {"value": nonfinite}
         return report
 
     monkeypatch.setattr(optimization, "_load_strict_json", poisoned)

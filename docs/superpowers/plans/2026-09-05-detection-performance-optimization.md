@@ -368,8 +368,23 @@ atomically augment the newly created metrics file with the candidate ID,
 matrix hash, validation-only flags, effective `device`/`batch`/`workers`, and
 the exact dataset evidence from that preflight. This execution provenance is
 part of result identity because batch overrides can change model outcomes.
+The exact candidate output root and run directory must be absent before
+dispatch. If dispatch or postvalidation fails, remove only newly created exact
+candidate roots after verifying that every path remains a non-link,
+non-reparse descendant of its approved parent. Preserve both errors if cleanup
+cannot complete, and never clean a formal, aliased or arbitrary
+trainer-returned path. `train_detector()` uses split-aware dataset validation:
+train/val images are decoded for native-size checks, while test is limited to
+membership, path and SHA256 integrity.
 
-`compare_candidates()` must parse JSON with `parse_constant` rejection, validate finite numeric values and exact boolean trust fields, recompute every candidate configuration and weight SHA256, and rank separately by sensor using descending `(map50, map50_95, precision, recall, candidate_id)` with candidate ID as the final deterministic tie-breaker. Eligibility and gain use exact decimal arithmetic constructed from stable metric text; the gain is converted back to a finite JSON number for the existing report schema. Record:
+`compare_candidates()` must parse JSON with `parse_constant` rejection and
+`parse_float=Decimal`, validate finite numeric values and exact boolean trust
+fields, recompute every candidate configuration and weight SHA256, and rank
+separately by sensor using descending `(map50, map50_95, precision, recall,
+candidate_id)` with candidate ID as the final deterministic tie-breaker.
+Eligibility and gain preserve the parsed decimal values through subtraction
+and threshold comparison; only final report fields are converted to finite JSON
+numbers for the existing schema. Record:
 
 ```python
 {
@@ -378,8 +393,8 @@ part of result identity because batch overrides can change model outcomes.
     "process_version": definition.process_version,
     "metrics": metrics,
     "baseline_map50": baseline_map50,
-    "map50_gain": float(Decimal(str(map50)) - Decimal(str(baseline_map50))),
-    "eligible_for_promotion_review": exact_gain >= Decimal(str(matrix.minimum_map50_gain)),
+    "map50_gain": float(map50 - baseline_map50),
+    "eligible_for_promotion_review": (map50 - baseline_map50) >= Decimal("0.005"),
     "eligibility_reason": "minimum_val_map50_gain_met" or "minimum_val_map50_gain_not_met",
     "weight_sha256": weight_sha256,
     "config_sha256": config_sha256,
@@ -404,6 +419,14 @@ Follow-up review provenance (2026-09-05): six focused regressions first failed
 on test-image decoding, unstable float gains, and integer boolean lookalikes.
 After the fixes, those six passed together. The required optimization and
 experiment regression then reported `196 passed in 548.92s`; no candidate
+training or test evaluation was run.
+
+Quality-review hardening provenance (2026-09-05): focused RED probes exposed
+transitive test-image decoding in training, lossy JSON float parsing, missing
+retry cleanup and path-alias acceptance. After the narrow experiment and
+optimization fixes, all 16 focused probes passed. The required optimization
+and experiment regression then reported `210 passed in 642.88s`; the real
+trainer path was exercised only with a fake YOLO backend, and no candidate
 training or test evaluation was run.
 
 - [x] **Step 6: Commit Task 3**

@@ -11,6 +11,8 @@ import math
 import os
 from pathlib import Path
 import re
+import shutil
+import stat
 import tempfile
 from typing import Callable, Mapping, Sequence
 
@@ -1295,8 +1297,22 @@ def _validate_json_value(value: object, name: str = "JSON") -> None:
         for index, nested in enumerate(value):
             _validate_json_value(nested, f"{name}[{index}]")
         return
+    if isinstance(value, Decimal) and not value.is_finite():
+        raise DetectionOptimizationError(f"{name} must contain only finite values")
     if isinstance(value, float) and not math.isfinite(value):
         raise DetectionOptimizationError(f"{name} must contain only finite values")
+
+
+def _json_ready(value: object) -> object:
+    if isinstance(value, Mapping):
+        return {key: _json_ready(nested) for key, nested in value.items()}
+    if isinstance(value, list):
+        return [_json_ready(nested) for nested in value]
+    if isinstance(value, Decimal):
+        if not value.is_finite():
+            raise DetectionOptimizationError("JSON must contain only finite values")
+        return float(value)
+    return value
 
 
 def _load_strict_json(path: Path) -> dict[str, object]:
@@ -1307,6 +1323,7 @@ def _load_strict_json(path: Path) -> dict[str, object]:
             path.read_text(encoding="utf-8"),
             object_pairs_hook=_strict_json_object,
             parse_constant=_reject_json_constant,
+            parse_float=Decimal,
         )
     except DetectionOptimizationError:
         raise
@@ -1320,9 +1337,10 @@ def _load_strict_json(path: Path) -> dict[str, object]:
 
 def _atomic_write_json(path: Path, payload: Mapping[str, object]) -> None:
     _validate_json_value(payload)
+    ready = _json_ready(payload)
     try:
         serialized = json.dumps(
-            payload,
+            ready,
             ensure_ascii=False,
             allow_nan=False,
             indent=2,
@@ -1371,7 +1389,7 @@ def _validate_report(
     config: DetectionExperimentConfig,
     *,
     report_name: str,
-) -> dict[str, float]:
+) -> dict[str, Decimal]:
     _validate_json_value(report, report_name)
     expected = {
         "model_id": config.model_id,
@@ -1407,18 +1425,19 @@ def _validate_report(
         _require_equal(provenance, key, value, f"{report_name} provenance")
 
     raw_metrics = _require_mapping(report.get("metrics"), f"{report_name} metrics")
-    metrics: dict[str, float] = {}
+    metrics: dict[str, Decimal] = {}
     for key in ("precision", "recall", "map50", "map50_95"):
         value = raw_metrics.get(key)
         if (
             isinstance(value, bool)
-            or not isinstance(value, (int, float))
-            or not math.isfinite(float(value))
+            or not isinstance(value, (int, float, Decimal))
+            or (isinstance(value, Decimal) and not value.is_finite())
+            or (isinstance(value, float) and not math.isfinite(value))
         ):
             raise DetectionOptimizationError(
                 f"{report_name} metrics.{key} must be a finite number"
             )
-        metrics[key] = float(value)
+        metrics[key] = value if isinstance(value, Decimal) else Decimal(str(value))
     return metrics
 
 
@@ -1492,6 +1511,154 @@ def _validate_optimization_block(
     return execution, evidence
 
 
+def _lstat_if_exists(path: Path) -> os.stat_result | None:
+    try:
+        return path.lstat()
+    except FileNotFoundError:
+        return None
+
+
+def _is_link_or_reparse(metadata: os.stat_result) -> bool:
+    if stat.S_ISLNK(metadata.st_mode):
+        return True
+    attributes = getattr(metadata, "st_file_attributes", 0)
+    reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+    return bool(reparse_flag and attributes & reparse_flag)
+
+
+def _require_safe_path(
+    path: Path,
+    approved_parent: Path,
+    name: str,
+) -> os.stat_result | None:
+    repository = REPOSITORY_ROOT.absolute()
+    if not path.is_absolute() or not approved_parent.is_absolute():
+        raise DetectionOptimizationError(f"{name} must be absolute")
+    try:
+        relative_parent = approved_parent.relative_to(repository)
+        relative_path = path.relative_to(approved_parent)
+    except ValueError as exc:
+        raise DetectionOptimizationError(
+            f"{name} must remain under its approved parent: {approved_parent}"
+        ) from exc
+    if not relative_path.parts or ".." in relative_path.parts:
+        raise DetectionOptimizationError(
+            f"{name} must remain strictly under its approved parent: {approved_parent}"
+        )
+
+    current = repository
+    for part in (*relative_parent.parts, *relative_path.parts):
+        current = current / part
+        metadata = _lstat_if_exists(current)
+        if metadata is not None and _is_link_or_reparse(metadata):
+            raise DetectionOptimizationError(
+                f"{name} must not contain a link or reparse point: {current}"
+            )
+    if not path.resolve().is_relative_to(approved_parent.resolve()):
+        raise DetectionOptimizationError(
+            f"{name} escapes its approved parent: {approved_parent}"
+        )
+    return _lstat_if_exists(path)
+
+
+def _require_absent_execution_root(
+    path: Path,
+    approved_parent: Path,
+    name: str,
+) -> bool:
+    if path.parent != approved_parent:
+        raise DetectionOptimizationError(
+            f"{name} must be an exact child of {approved_parent}"
+        )
+    existed = _require_safe_path(path, approved_parent, name) is not None
+    if existed:
+        existing_name = (
+            "artifact path" if name == "candidate output_root" else "run directory"
+        )
+        raise DetectionOptimizationError(
+            f"refusing existing {existing_name}: {path}"
+        )
+    return existed
+
+
+def _require_exact_regular_artifact(
+    result_path: object,
+    expected_path: Path,
+    approved_parent: Path,
+    name: str,
+    formal_outputs: Mapping[str, Path],
+) -> Path:
+    try:
+        path = Path(result_path)  # type: ignore[arg-type]
+    except TypeError as exc:
+        raise DetectionOptimizationError(f"trainer {name} must be a path") from exc
+    if any(
+        _paths_overlap(path.resolve(), formal.resolve())
+        for formal in formal_outputs.values()
+    ):
+        raise DetectionOptimizationError(f"trainer returned a formal {name}")
+    if path != expected_path or str(path) != str(expected_path):
+        raise DetectionOptimizationError(
+            f"trainer {name} does not match the exact candidate path"
+        )
+    metadata = _require_safe_path(path, approved_parent, f"trainer {name}")
+    if metadata is None:
+        raise DetectionOptimizationError(f"trainer {name} does not exist: {path}")
+    if not stat.S_ISREG(metadata.st_mode):
+        raise DetectionOptimizationError(
+            f"trainer {name} must be a regular file: {path}"
+        )
+    return path
+
+
+def _safe_tree_files(
+    root: Path,
+    approved_parent: Path,
+    name: str,
+) -> set[Path]:
+    metadata = _require_safe_path(root, approved_parent, name)
+    if metadata is None:
+        return set()
+    if not stat.S_ISDIR(metadata.st_mode):
+        raise DetectionOptimizationError(f"{name} must be a directory: {root}")
+    files: set[Path] = set()
+    pending = [root]
+    while pending:
+        directory = pending.pop()
+        try:
+            children = list(directory.iterdir())
+        except OSError as exc:
+            raise DetectionOptimizationError(
+                f"cannot inspect {name}: {directory}: {exc}"
+            ) from exc
+        for child in children:
+            child_metadata = child.lstat()
+            if _is_link_or_reparse(child_metadata):
+                raise DetectionOptimizationError(
+                    f"{name} contains a link or reparse point: {child}"
+                )
+            if stat.S_ISDIR(child_metadata.st_mode):
+                pending.append(child)
+            elif stat.S_ISREG(child_metadata.st_mode):
+                files.add(child)
+            else:
+                raise DetectionOptimizationError(
+                    f"{name} contains a non-regular artifact: {child}"
+                )
+    return files
+
+
+def _cleanup_created_tree(
+    root: Path,
+    approved_parent: Path,
+    name: str,
+) -> None:
+    if _lstat_if_exists(root) is None:
+        return
+    _safe_tree_files(root, approved_parent, name)
+    shutil.rmtree(root)
+
+
 def train_candidate(
     matrix: OptimizationMatrix,
     candidate_id: str,
@@ -1521,65 +1688,116 @@ def train_candidate(
     config = build_candidate_config(matrix, candidate_id)
     config = replace(config, **effective_execution)
 
-    if config.output_root.exists():
-        raise DetectionOptimizationError(
-            f"refusing existing artifact path: {config.output_root}"
-        )
-
     formal_outputs = _formal_outputs(matrix.formal_configs)
-    result = trainer(config, overwrite=False)
-    for result_path, expected_path, name in (
-        (result.weight_path, config.weight_path, "weight_path"),
-        (result.metrics_path, config.metrics_path, "metrics_path"),
-    ):
-        path = Path(result_path)
-        if any(_paths_overlap(path.resolve(), formal.resolve()) for formal in formal_outputs.values()):
-            raise DetectionOptimizationError(f"trainer returned a formal {name}")
-        if path.resolve() != expected_path.resolve():
+    output_parent = (REPOSITORY_ROOT / _CANDIDATE_OUTPUT_PARENT).absolute()
+    run_directory = config.run_project / config.run_name
+    output_existed = _require_absent_execution_root(
+        config.output_root,
+        output_parent,
+        "candidate output_root",
+    )
+    run_existed = _require_absent_execution_root(
+        run_directory,
+        config.run_project,
+        "candidate run directory",
+    )
+
+    dispatched = False
+    try:
+        dispatched = True
+        result = trainer(config, overwrite=False)
+        _require_exact_regular_artifact(
+            result.weight_path,
+            config.weight_path,
+            output_parent,
+            "weight_path",
+            formal_outputs,
+        )
+        _require_exact_regular_artifact(
+            result.metrics_path,
+            config.metrics_path,
+            output_parent,
+            "metrics_path",
+            formal_outputs,
+        )
+
+        produced_files = _safe_tree_files(
+            config.output_root,
+            output_parent,
+            "candidate output_root",
+        )
+        expected_files = {config.weight_path, config.metrics_path}
+        if produced_files != expected_files:
             raise DetectionOptimizationError(
-                f"trainer {name} does not match candidate configuration"
+                "trainer produced unexpected candidate artifacts"
             )
-        if not path.is_file():
-            raise DetectionOptimizationError(f"trainer {name} does not exist: {path}")
 
-    produced_files = {
-        path.resolve()
-        for path in config.output_root.rglob("*")
-        if path.is_file() or path.is_symlink()
-    }
-    expected_files = {config.weight_path.resolve(), config.metrics_path.resolve()}
-    if produced_files != expected_files:
-        raise DetectionOptimizationError(
-            "trainer produced unexpected candidate artifacts"
+        report = _load_strict_json(config.metrics_path)
+        _validate_json_value(result.report, "trainer report")
+        normalized_result_report = json.loads(
+            json.dumps(result.report, ensure_ascii=False, allow_nan=False),
+            object_pairs_hook=_strict_json_object,
+            parse_constant=_reject_json_constant,
+            parse_float=Decimal,
         )
-
-    report = _load_strict_json(config.metrics_path)
-    _validate_json_value(result.report, "trainer report")
-    if result.report != report:
-        raise DetectionOptimizationError(
-            "trainer report does not match the metrics file"
+        if normalized_result_report != report:
+            raise DetectionOptimizationError(
+                "trainer report does not match the metrics file"
+            )
+        _validate_report(report, config, report_name="candidate report")
+        planned = _planned_candidate(plan, candidate_id)
+        augmented = dict(report)
+        augmented["optimization"] = {
+            "candidate_id": candidate_id,
+            "matrix_sha256": plan["matrix_sha256"],
+            "selection_split": _SELECTION_SPLIT,
+            "test_used": False,
+            "test_integrity_checked": True,
+            "effective_execution": effective_execution,
+            "dataset_evidence": planned["dataset_evidence"],
+        }
+        _atomic_write_json(config.metrics_path, augmented)
+        written = _load_strict_json(config.metrics_path)
+        return TrainResult(
+            config.weight_path,
+            config.metrics_path,
+            _json_ready(written),  # type: ignore[arg-type]
         )
-    _validate_report(report, config, report_name="candidate report")
-    planned = _planned_candidate(plan, candidate_id)
-    augmented = dict(report)
-    augmented["optimization"] = {
-        "candidate_id": candidate_id,
-        "matrix_sha256": plan["matrix_sha256"],
-        "selection_split": _SELECTION_SPLIT,
-        "test_used": False,
-        "test_integrity_checked": True,
-        "effective_execution": effective_execution,
-        "dataset_evidence": planned["dataset_evidence"],
-    }
-    _atomic_write_json(config.metrics_path, augmented)
-    written = _load_strict_json(config.metrics_path)
-    return TrainResult(config.weight_path, config.metrics_path, written)
+    except BaseException as original:
+        cleanup_failures: list[str] = []
+        if dispatched:
+            for root, parent, name, existed in (
+                (
+                    config.output_root,
+                    output_parent,
+                    "candidate output_root",
+                    output_existed,
+                ),
+                (
+                    run_directory,
+                    config.run_project,
+                    "candidate run directory",
+                    run_existed,
+                ),
+            ):
+                if existed:
+                    continue
+                try:
+                    _cleanup_created_tree(root, parent, name)
+                except Exception as cleanup_error:
+                    cleanup_failures.append(f"{name}: {cleanup_error}")
+        if cleanup_failures:
+            raise DetectionOptimizationError(
+                f"candidate execution failed: {original}; cleanup failed: "
+                + "; ".join(cleanup_failures)
+            ) from original
+        raise
 
 
 def compare_candidates(matrix: OptimizationMatrix) -> dict[str, object]:
     """Validate and rank all candidate reports using validation metrics only."""
     plan = build_execution_plan(matrix, require_datasets=True)
-    baselines: dict[str, float] = {}
+    baselines: dict[str, Decimal] = {}
     for sensor in ("IR", "SAR"):
         try:
             config = load_experiment_config(matrix.formal_configs[sensor])
@@ -1606,8 +1824,7 @@ def compare_candidates(matrix: OptimizationMatrix) -> dict[str, object]:
             plan=plan,
         )
         baseline_map50 = baselines[definition.sensor_type]
-        exact_gain = Decimal(str(metrics["map50"])) - Decimal(str(baseline_map50))
-        gain = float(exact_gain)
+        exact_gain = metrics["map50"] - baseline_map50
         eligible = exact_gain >= Decimal(str(matrix.minimum_map50_gain))
         rankings[definition.sensor_type].append(
             {
@@ -1616,7 +1833,7 @@ def compare_candidates(matrix: OptimizationMatrix) -> dict[str, object]:
                 "process_version": definition.process_version,
                 "metrics": metrics,
                 "baseline_map50": baseline_map50,
-                "map50_gain": gain,
+                "map50_gain": exact_gain,
                 "eligible_for_promotion_review": eligible,
                 "eligibility_reason": (
                     "minimum_val_map50_gain_met"
@@ -1644,6 +1861,10 @@ def compare_candidates(matrix: OptimizationMatrix) -> dict[str, object]:
                 item["candidate_id"],
             )
         )
+        for item in rankings[sensor]:
+            item["metrics"] = _json_ready(item["metrics"])
+            item["baseline_map50"] = _json_ready(item["baseline_map50"])
+            item["map50_gain"] = _json_ready(item["map50_gain"])
 
     result: dict[str, object] = {
         "status": "candidate_comparison_complete",

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+from dataclasses import replace
 import hashlib
 import json
 from pathlib import Path
@@ -16,6 +17,7 @@ import torch
 import yaml
 from PIL import Image
 
+import detection.experiment as experiment
 from detection.experiment import (
     DetectionExperimentError,
     _validate_frozen_sensor_view,
@@ -44,7 +46,7 @@ def test_runtime_environment_uses_plain_json_yaml_strings() -> None:
 def write_frozen_sensor_view(tmp_path: Path) -> tuple[Path, Path, dict[int, str], Path]:
     root = tmp_path / "yolo_dataset"
     view = root / "views" / "ir"
-    names = {0: "soldier", 1: "small_aircraft"}
+    names = {0: "soldier", 1: "small_aircraft", 2: "warship", 3: "tank"}
     records: list[dict[str, str]] = []
     for split, filename in (("train", "ir_train.png"), ("val", "ir_val.png"), ("test", "ir_test.png")):
         image = root / "images" / split / filename
@@ -270,6 +272,60 @@ def test_train_detector_copies_best_weight_and_writes_metrics(tmp_path: Path) ->
         "ultralytics",
         "opencv",
     }
+
+
+def test_train_detector_decodes_train_val_but_never_test_images(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    dataset, manifest, _names, _root = write_frozen_sensor_view(
+        tmp_path / "artifacts"
+    )
+    config = load_experiment_config(ROOT / "detection/configs/det_ir_v1.yaml")
+    config = replace(
+        config.with_paths(
+            data_path=dataset,
+            output_root=tmp_path / "output",
+            run_project=tmp_path / "runs",
+        ),
+        expected_split_counts={"train": 1, "val": 1, "test": 1},
+    )
+    monkeypatch.setattr(experiment, "REPOSITORY_ROOT", tmp_path)
+    monkeypatch.setattr(experiment, "_FROZEN_SPLIT_MANIFEST", manifest)
+    original_open = experiment.Image.open
+    decoded_splits: set[str] = set()
+
+    def guarded_open(path: object, *args: object, **kwargs: object) -> object:
+        image_path = Path(path)  # type: ignore[arg-type]
+        if "test" in image_path.parts:
+            pytest.fail(f"training decoded held-out test image: {image_path}")
+        decoded_splits.update(set(image_path.parts) & {"train", "val"})
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(experiment.Image, "open", guarded_open)
+
+    class FakeYolo:
+        def __init__(self, _model: str) -> None:
+            pass
+
+        def train(self, **kwargs: object) -> SimpleNamespace:
+            save_dir = Path(str(kwargs["project"])) / str(kwargs["name"])
+            weight = save_dir / "weights/best.pt"
+            weight.parent.mkdir(parents=True)
+            weight.write_bytes(b"weight")
+            return SimpleNamespace(
+                save_dir=save_dir,
+                results_dict={
+                    "precision": 0.8,
+                    "recall": 0.7,
+                    "map50": 0.6,
+                    "map50_95": 0.4,
+                },
+            )
+
+    train_detector(config, yolo_factory=FakeYolo)
+
+    assert decoded_splits == {"train", "val"}
 
 
 def test_train_detector_refuses_to_silently_suffix_an_existing_run_name(tmp_path: Path) -> None:

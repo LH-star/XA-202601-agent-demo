@@ -84,8 +84,11 @@ The optimization module first loads the referenced formal config with the
 existing strict `load_experiment_config()`, then constructs an isolated
 `DetectionExperimentConfig` using validated candidate overrides. It calls the
 existing `train_detector()` implementation, so training and metric collection
-are reused without weakening the formal config loader. Candidate configs are
-not accepted by `python -m detection.train`.
+are reused without weakening the formal config loader. Training validates and
+decodes the canonical train/val images for native-size integrity, while the
+test split remains limited to membership, path and SHA256 checks. Evaluation
+and export retain their stronger all-split image validation. Candidate configs
+are not accepted by `python -m detection.train`.
 
 ### Optimization Plan Validator
 
@@ -115,6 +118,9 @@ then writes a strict JSON leaderboard under `artifacts/`.
 Candidates are ranked independently per sensor by validation mAP50. The report
 also records precision, recall and mAP50-95. It makes no registry or Pipeline
 change and uses status `candidate_comparison_complete`, never `promoted`.
+Metrics are parsed losslessly as decimal values and remain decimal through the
+`0.005` eligibility decision; only the final strict-JSON report converts them
+to finite standard JSON numbers.
 
 ## Selection Gate
 
@@ -134,8 +140,16 @@ benchmark before replacing any formal resource.
 ## Failure Handling
 
 - Missing datasets or metrics fail before any comparison is written.
-- Existing run or artifact directories are rejected unless the existing
-  explicit overwrite behavior is selected by the operator.
+- Exact candidate run and artifact directories must not exist before training;
+  candidate training never overwrites either location.
+- A failed dispatched run removes only newly created, exact expected candidate
+  run and artifact directories after verifying they remain non-link,
+  non-reparse paths beneath their approved parents. Unsafe or failed cleanup is
+  reported together with the original failure, and arbitrary trainer-returned
+  paths are never cleanup targets.
+- Trainer result paths must lexically equal the expected candidate artifact
+  paths. Aliases, symlinks, reparse points and unexpected artifacts are hard
+  failures.
 - A mismatched split, sensor, model ID, config hash or weight hash is a hard
   error.
 - NaN and Infinity are rejected before serialization; final JSON uses
