@@ -182,13 +182,76 @@ def _write_sensor_view(
     return manifest_rows
 
 
+def _augmentation_report(
+    *,
+    mode: str = "denoise_light",
+    ir_mode: str = "denoise_light",
+    sar_mode: str = "denoise_light",
+) -> str:
+    parameters = {
+        "raw": (),
+        "denoise_light": ("- median_filter_size: 3",),
+        "brightness": ("- factor: 1.05",),
+        "sharpen": ("- radius: 1.0", "- percent: 125", "- threshold: 4"),
+    }
+    lines = [
+        "# Augmentation Report",
+        "",
+        "Input dataset: `artifacts/yolo_dataset`",
+        "Output dataset: `.`",
+        f"Mode: `{mode}`",
+        f"IR mode: `{ir_mode}`",
+        f"SAR mode: `{sar_mode}`",
+        "Brightness factor override: None",
+        "",
+        (
+            "Labels were copied without modification. No IR/SAR paired or "
+            "synchronized augmentation was applied."
+        ),
+        "",
+        "## Parameters",
+        "",
+    ]
+    for sensor, effective_mode in (("IR", ir_mode), ("SAR", sar_mode)):
+        backend = "copy" if effective_mode == "raw" else "pillow"
+        lines.extend(
+            (
+                f"### {sensor} / {effective_mode}",
+                f"- backend: {backend}",
+                *parameters[effective_mode],
+                "",
+            )
+        )
+    lines.extend(
+        (
+            "## Counts",
+            "",
+            "- train: 160",
+            "- val: 27",
+            "- test: 23",
+            "",
+            "## Sensor Counts",
+            "",
+            "- SAR: 210",
+            "",
+            "## Mode Counts",
+            "",
+            f"- {sar_mode}: 210",
+            "",
+        )
+    )
+    return "\n".join(lines)
+
+
 def _write_processed_metadata(root: Path, rows: list[dict[str, str]]) -> None:
     with (root / "split_manifest.csv").open("w", newline="", encoding="utf-8") as stream:
         writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
         writer.writeheader()
         writer.writerows(rows)
     (root / "split_manifest.json").write_text("{}\n", encoding="utf-8")
-    (root / "augmentation_report.md").write_text("# synthetic\n", encoding="utf-8")
+    (root / "augmentation_report.md").write_text(
+        _augmentation_report(), encoding="utf-8"
+    )
 
 
 def _write_frozen_manifest(repository: Path, rows: list[dict[str, str]]) -> Path:
@@ -736,6 +799,7 @@ def test_valid_raw_and_processed_datasets_pass_preflight(
     )
     assert processed["dataset_evidence"]["sample_count"] == 210
     assert len(processed["dataset_evidence"]["image_content_sha256"]) == 64
+    assert len(processed["dataset_evidence"]["augmentation_report_sha256"]) == 64
     raw_image = repository / "artifacts/yolo_dataset/images/train/sar_train_0000.png"
     processed_image = (
         repository
@@ -749,6 +813,166 @@ def test_valid_raw_and_processed_datasets_pass_preflight(
     )
     assert row["image_sha256"] == _sha256(raw_image)
     assert row["image_sha256"] != _sha256(processed_image)
+
+
+def test_plan_accepts_global_and_sensor_override_augmentation_reports(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+) -> None:
+    repository, matrix = complete_synthetic_repository
+    report_path = (
+        repository
+        / "artifacts/yolo_dataset_denoise_light/augmentation_report.md"
+    )
+
+    global_report_sha256 = _sha256(report_path)
+    global_plan = build_execution_plan(matrix)
+    report_path.write_text(
+        _augmentation_report(mode="raw", ir_mode="raw", sar_mode="denoise_light"),
+        encoding="utf-8",
+    )
+    override_plan = build_execution_plan(matrix)
+
+    global_candidate = next(
+        item
+        for item in global_plan["candidates"]
+        if item["process_version"] == "denoise_light"
+    )
+    override_candidate = next(
+        item
+        for item in override_plan["candidates"]
+        if item["process_version"] == "denoise_light"
+    )
+    assert global_candidate["dataset_evidence"]["augmentation_report_sha256"] == (
+        global_report_sha256
+    )
+    assert override_candidate["dataset_evidence"]["augmentation_report_sha256"] == (
+        _sha256(report_path)
+    )
+    assert global_candidate["dataset_evidence"]["augmentation_report_sha256"] != (
+        override_candidate["dataset_evidence"]["augmentation_report_sha256"]
+    )
+
+
+@pytest.mark.parametrize("effective_mode", ["brightness", "sharpen", "raw"])
+def test_plan_rejects_wrong_effective_augmentation_mode(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+    effective_mode: str,
+) -> None:
+    repository, matrix = complete_synthetic_repository
+    report_path = (
+        repository
+        / "artifacts/yolo_dataset_denoise_light/augmentation_report.md"
+    )
+    report_path.write_text(
+        _augmentation_report(sar_mode=effective_mode), encoding="utf-8"
+    )
+
+    with pytest.raises(
+        DetectionOptimizationError,
+        match="SAR mode must equal candidate process_version denoise_light",
+    ):
+        build_execution_plan(matrix)
+
+
+def test_plan_rejects_duplicate_or_missing_augmentation_contract_fields(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+) -> None:
+    repository, matrix = complete_synthetic_repository
+    report_path = (
+        repository
+        / "artifacts/yolo_dataset_denoise_light/augmentation_report.md"
+    )
+    valid = _augmentation_report()
+    invalid_reports = (
+        (
+            valid.replace(
+                "Mode: `denoise_light`", "Mode: `denoise_light`\nMode: `raw`", 1
+            ),
+            "exactly one Mode field",
+        ),
+        (
+            valid.replace(
+                "IR mode: `denoise_light`",
+                "IR mode: `denoise_light`\nIR mode: `raw`",
+            ),
+            "exactly one IR mode field",
+        ),
+        (
+            valid.replace(
+                "SAR mode: `denoise_light`",
+                "SAR mode: `denoise_light`\nSAR mode: `raw`",
+            ),
+            "exactly one SAR mode field",
+        ),
+        (valid.replace("SAR mode: `denoise_light`\n", ""), "exactly one SAR mode field"),
+        (valid.replace("### SAR / denoise_light\n", ""), "exactly one SAR heading"),
+        (
+            valid.replace("### SAR / denoise_light", "### SAR / raw"),
+            "SAR heading does not match its mode field",
+        ),
+        (
+            valid.replace(
+                "### SAR / denoise_light", "### SAR / `denoise_light`"
+            ),
+            "malformed SAR heading",
+        ),
+        (
+            valid.replace(
+                "### SAR / denoise_light",
+                "### SAR / denoise_light\n### SAR / denoise_light",
+            ),
+            "exactly one SAR heading",
+        ),
+    )
+
+    for report, message in invalid_reports:
+        report_path.write_text(report, encoding="utf-8")
+        with pytest.raises(DetectionOptimizationError, match=message):
+            build_execution_plan(matrix)
+
+
+@pytest.mark.parametrize(
+    "spoofed_field",
+    [
+        "SAR mode: denoise_light",
+        "SAR mode: ``denoise_light``",
+        "SAR mode: `denoise_light` `raw`",
+    ],
+)
+def test_plan_rejects_malformed_or_backtick_spoofed_augmentation_mode(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+    spoofed_field: str,
+) -> None:
+    repository, matrix = complete_synthetic_repository
+    report_path = (
+        repository
+        / "artifacts/yolo_dataset_denoise_light/augmentation_report.md"
+    )
+    report_path.write_text(
+        _augmentation_report().replace(
+            "SAR mode: `denoise_light`", spoofed_field
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(DetectionOptimizationError, match="malformed SAR mode field"):
+        build_execution_plan(matrix)
+
+
+def test_plan_rejects_non_utf8_augmentation_report(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+) -> None:
+    repository, matrix = complete_synthetic_repository
+    report_path = (
+        repository
+        / "artifacts/yolo_dataset_denoise_light/augmentation_report.md"
+    )
+    report_path.write_bytes(b"# Augmentation Report\nSAR mode: `denoise_light`\n\xff")
+
+    with pytest.raises(
+        DetectionOptimizationError, match="cannot read augmentation_report.md as UTF-8"
+    ):
+        build_execution_plan(matrix)
 
 
 def test_plan_rejects_wrong_formal_count(

@@ -7,6 +7,7 @@ from dataclasses import dataclass, replace
 import hashlib
 import math
 from pathlib import Path
+import re
 from typing import Mapping, Sequence
 
 from PIL import Image
@@ -949,6 +950,72 @@ def _manifest_path(
     return resolved
 
 
+_REPORT_MODE_VALUE = r"[a-z][a-z0-9_]*"
+
+
+def _validate_augmentation_report(
+    path: Path,
+    candidate: DetectionExperimentConfig,
+) -> str:
+    try:
+        content = path.read_bytes()
+        lines = content.decode("utf-8").splitlines()
+    except UnicodeError as exc:
+        raise DetectionOptimizationError(
+            f"cannot read augmentation_report.md as UTF-8: {path}"
+        ) from exc
+    except OSError as exc:
+        raise DetectionOptimizationError(
+            f"cannot read augmentation_report.md: {path}"
+        ) from exc
+
+    modes: dict[str, str] = {}
+    for field in ("Mode", "IR mode", "SAR mode"):
+        prefix = f"{field}:"
+        matching_lines = [line for line in lines if line.startswith(prefix)]
+        pattern = rf"{re.escape(field)}: `({_REPORT_MODE_VALUE})`"
+        if any(re.fullmatch(pattern, line) is None for line in matching_lines):
+            raise DetectionOptimizationError(
+                f"augmentation_report.md has malformed {field} field"
+            )
+        if len(matching_lines) != 1:
+            raise DetectionOptimizationError(
+                f"augmentation_report.md must contain exactly one {field} field"
+            )
+        match = re.fullmatch(pattern, matching_lines[0])
+        assert match is not None
+        modes[field] = match.group(1)
+
+    headings: dict[str, str] = {}
+    for sensor in ("IR", "SAR"):
+        prefix = f"### {sensor} /"
+        matching_lines = [line for line in lines if line.startswith(prefix)]
+        pattern = rf"### {sensor} / ({_REPORT_MODE_VALUE})"
+        if any(re.fullmatch(pattern, line) is None for line in matching_lines):
+            raise DetectionOptimizationError(
+                f"augmentation_report.md has malformed {sensor} heading"
+            )
+        if len(matching_lines) != 1:
+            raise DetectionOptimizationError(
+                f"augmentation_report.md must contain exactly one {sensor} heading"
+            )
+        match = re.fullmatch(pattern, matching_lines[0])
+        assert match is not None
+        headings[sensor] = match.group(1)
+        if headings[sensor] != modes[f"{sensor} mode"]:
+            raise DetectionOptimizationError(
+                f"augmentation_report.md {sensor} heading does not match its mode field"
+            )
+
+    effective_mode = modes[f"{candidate.sensor_type} mode"]
+    if effective_mode != candidate.process_version:
+        raise DetectionOptimizationError(
+            f"augmentation_report.md {candidate.sensor_type} mode must equal "
+            f"candidate process_version {candidate.process_version}"
+        )
+    return hashlib.sha256(content).hexdigest()
+
+
 def _validate_processed_manifest(
     dataset_root: Path,
     candidate: DetectionExperimentConfig,
@@ -968,6 +1035,7 @@ def _validate_processed_manifest(
             raise DetectionOptimizationError(
                 f"processed dataset metadata has a symlink escape: {path}"
             )
+    report_sha256 = _validate_augmentation_report(metadata[2], candidate)
 
     manifest_path = metadata[0]
     required = {
@@ -1106,7 +1174,9 @@ def _validate_processed_manifest(
         raise DetectionOptimizationError(
             f"processed manifest membership does not match the {sensor_type} view"
         )
-    return _content_evidence(dataset_root, selected)
+    evidence = _content_evidence(dataset_root, selected)
+    evidence["augmentation_report_sha256"] = report_sha256
+    return evidence
 
 
 def build_execution_plan(
