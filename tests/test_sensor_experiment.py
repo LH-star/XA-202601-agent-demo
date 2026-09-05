@@ -70,6 +70,7 @@ def test_sensor_onnx_handoff_is_static_binary_grayscale(tmp_path: Path) -> None:
         ("model_id", "sensor_v2", "model_id"),
         ("classes", ["SAR", "IR"], "classes"),
         ("manifest_path", "docs/other.csv", "manifest_path"),
+        ("device", "cuda", "device"),
     ],
 )
 def test_sensor_config_rejects_contract_drift(

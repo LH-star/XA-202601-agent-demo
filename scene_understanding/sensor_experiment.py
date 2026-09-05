@@ -151,6 +151,9 @@ def load_sensor_config(path: str | Path) -> SensorExperimentConfig:
     learning_rate = raw.get("learning_rate")
     if isinstance(learning_rate, bool) or not isinstance(learning_rate, (int, float)) or learning_rate <= 0:
         raise SensorExperimentError("learning_rate must be positive")
+    device = _required_text(raw, "device")
+    if device != "cpu":
+        raise SensorExperimentError("device must be cpu for frozen sensor evaluation")
     return SensorExperimentConfig(
         source_path=source_path,
         model_id=model_id,
@@ -161,7 +164,7 @@ def load_sensor_config(path: str | Path) -> SensorExperimentConfig:
         epochs=_positive_int(raw, "epochs"),
         batch_size=_positive_int(raw, "batch_size"),
         learning_rate=float(learning_rate),
-        device=_required_text(raw, "device"),
+        device=device,
         num_workers=_positive_int(raw, "num_workers", zero_allowed=True),
         data_version="base_split_v1",
         classes=_SENSOR_CLASSES,
