@@ -73,6 +73,10 @@ class SensorExperimentConfig:
     def reference_output_path(self) -> Path:
         return self.output_root / "reference_output.npy"
 
+    @property
+    def metrics_path(self) -> Path:
+        return self.output_root / "metrics_test.json"
+
 
 def _required_text(raw: Mapping[str, object], name: str) -> str:
     value = raw.get(name)

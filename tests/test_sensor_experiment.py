@@ -23,6 +23,14 @@ def test_sensor_config_freezes_the_canonical_base_split_and_binary_classes() -> 
     assert config.onnx_opset == 17
 
 
+def test_sensor_config_uses_a_canonical_test_metrics_path() -> None:
+    from scene_understanding.sensor_experiment import load_sensor_config
+
+    config = load_sensor_config(ROOT / "scene_understanding" / "configs" / "sensor_v1.yaml")
+
+    assert config.metrics_path == config.output_root / "metrics_test.json"
+
+
 def test_sensor_loaders_exclude_test_and_target_sensor_type() -> None:
     from scene_understanding.sensor_experiment import load_sensor_config, validate_sensor_manifest
     from scene_understanding.train_sensor import build_formal_sensor_loaders
