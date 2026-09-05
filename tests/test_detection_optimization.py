@@ -2614,6 +2614,126 @@ def test_candidate_lock_initialization_preserves_control_flow_exceptions(
     assert not _candidate_lock_path(repository, candidate_id).exists()
 
 
+@pytest.mark.parametrize("failure_point", ["fstat", "json.dumps"])
+@pytest.mark.parametrize(
+    "error_type", [KeyboardInterrupt, SystemExit, MemoryError, RuntimeError, OSError]
+)
+def test_candidate_lock_post_open_failure_closes_and_removes_owned_lock(
+    synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+    monkeypatch: pytest.MonkeyPatch,
+    failure_point: str,
+    error_type: type[BaseException],
+) -> None:
+    repository, _matrix = synthetic_repository
+    candidate_id = EXPECTED_IDS[0]
+    lock_path = _candidate_lock_path(repository, candidate_id)
+    expected = error_type(f"injected {failure_point} failure")
+    descriptors: list[int] = []
+    closed: list[int] = []
+    original_fstat = optimization.os.fstat
+    original_close = optimization.os.close
+    original_dumps = optimization.json.dumps
+
+    def tracked_fstat(descriptor: int) -> os.stat_result:
+        if descriptor not in descriptors:
+            descriptors.append(descriptor)
+        if failure_point == "fstat":
+            raise expected
+        return original_fstat(descriptor)
+
+    def tracked_close(descriptor: int) -> None:
+        closed.append(descriptor)
+        original_close(descriptor)
+
+    def failing_dumps(*args: object, **kwargs: object) -> str:
+        if failure_point == "json.dumps":
+            raise expected
+        return original_dumps(*args, **kwargs)
+
+    monkeypatch.setattr(optimization.os, "fstat", tracked_fstat)
+    monkeypatch.setattr(optimization.os, "close", tracked_close)
+    monkeypatch.setattr(optimization.json, "dumps", failing_dumps)
+
+    try:
+        with pytest.raises(error_type) as caught:
+            optimization._acquire_candidate_lock(candidate_id, "0" * 64)
+
+        assert caught.value is expected
+        assert descriptors
+        assert closed == [descriptors[0]]
+        with pytest.raises(OSError):
+            original_fstat(descriptors[0])
+        assert not lock_path.exists()
+    finally:
+        if descriptors:
+            try:
+                original_close(descriptors[0])
+            except OSError:
+                pass
+        lock_path.unlink(missing_ok=True)
+
+
+def test_candidate_lock_partial_cleanup_preserves_replacement_identity(
+    synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repository, _matrix = synthetic_repository
+    candidate_id = EXPECTED_IDS[0]
+    lock_path = _candidate_lock_path(repository, candidate_id)
+    replacement_identity = repository / "replacement-lock.identity"
+    replacement_identity.write_text("identity", encoding="utf-8")
+    replacement_bytes = b'{"pid":999,"candidate_id":"other"}\n'
+    expected = RuntimeError("injected identity race")
+    descriptors: list[int] = []
+    closed: list[int] = []
+    raced = False
+    original_fstat = optimization.os.fstat
+    original_close = optimization.os.close
+    original_lstat = Path.lstat
+
+    def tracked_fstat(descriptor: int) -> os.stat_result:
+        descriptors.append(descriptor)
+        return original_fstat(descriptor)
+
+    def tracked_close(descriptor: int) -> None:
+        closed.append(descriptor)
+        original_close(descriptor)
+
+    def raced_lstat(path: Path) -> os.stat_result:
+        if raced and path == lock_path:
+            return original_lstat(replacement_identity)
+        return original_lstat(path)
+
+    def replace_then_fail(*_args: object, **_kwargs: object) -> str:
+        nonlocal raced
+        lock_path.write_bytes(replacement_bytes)
+        raced = True
+        raise expected
+
+    monkeypatch.setattr(optimization.os, "fstat", tracked_fstat)
+    monkeypatch.setattr(optimization.os, "close", tracked_close)
+    monkeypatch.setattr(Path, "lstat", raced_lstat)
+    monkeypatch.setattr(optimization.json, "dumps", replace_then_fail)
+
+    try:
+        with pytest.raises(RuntimeError) as caught:
+            optimization._acquire_candidate_lock(candidate_id, "0" * 64)
+
+        assert caught.value is expected
+        assert closed == [descriptors[0]]
+        assert lock_path.read_bytes() == replacement_bytes
+        assert any(
+            "identity" in note for note in getattr(expected, "__notes__", ())
+        )
+    finally:
+        if descriptors:
+            try:
+                original_close(descriptors[0])
+            except OSError:
+                pass
+        lock_path.unlink(missing_ok=True)
+
+
 @pytest.mark.parametrize("error_type", [KeyboardInterrupt, SystemExit, MemoryError])
 def test_candidate_cleanup_preserves_control_flow_exceptions(
     complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],

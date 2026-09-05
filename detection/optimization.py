@@ -1931,6 +1931,60 @@ def _add_cleanup_note(error: BaseException, message: str) -> None:
         add_note(message)
 
 
+def _cleanup_open_candidate_lock(
+    candidate_id: str,
+    lock_path: Path,
+    descriptor: int,
+    expected_metadata: os.stat_result | None,
+) -> None:
+    held: os.stat_result | None = None
+    try:
+        held = os.stat(descriptor)
+        if expected_metadata is not None and not _same_file(held, expected_metadata):
+            raise DetectionOptimizationError(
+                f"candidate lock descriptor identity changed: {lock_path}"
+            )
+        current = lock_path.lstat()
+        if (
+            _is_link_or_reparse(current)
+            or not stat.S_ISREG(current.st_mode)
+            or not _same_file(current, held)
+        ):
+            raise DetectionOptimizationError(
+                f"candidate lock path identity changed: {lock_path}"
+            )
+    finally:
+        active = sys.exc_info()[1]
+        try:
+            os.close(descriptor)
+        except OSError as close_error:
+            if active is not None:
+                _add_cleanup_note(
+                    active, f"candidate lock descriptor close failed: {close_error}"
+                )
+            else:
+                raise DetectionOptimizationError(
+                    f"cannot close candidate lock for {candidate_id}: {close_error}"
+                ) from close_error
+
+    assert held is not None
+    try:
+        current = lock_path.lstat()
+        if (
+            _is_link_or_reparse(current)
+            or not stat.S_ISREG(current.st_mode)
+            or not _same_file(current, held)
+        ):
+            raise DetectionOptimizationError(
+                f"candidate lock path identity changed before cleanup: {lock_path}"
+            )
+        lock_path.unlink()
+    except (OSError, DetectionOptimizationError) as exc:
+        raise DetectionOptimizationError(
+            f"cannot clean candidate lock for {candidate_id}: {exc}"
+        ) from exc
+
+
 def _release_candidate_lock(lock: _CandidateLock) -> None:
     try:
         current = lock.path.lstat()
@@ -1993,24 +2047,25 @@ def _acquire_candidate_lock(
     except OSError as exc:
         raise _locked_error(candidate_id, lock_path) from exc
 
-    lock = _CandidateLock(candidate_id, lock_path, descriptor, os.fstat(descriptor))
-    ownership = {
-        "pid": os.getpid(),
-        "candidate_id": candidate_id,
-        "matrix_sha256": matrix_sha256,
-    }
-    payload = (
-        json.dumps(
-            ownership,
-            ensure_ascii=False,
-            allow_nan=False,
-            separators=(",", ":"),
-        )
-        + "\n"
-    ).encode("utf-8")
+    lock: _CandidateLock | None = None
     initialized = False
-    cleanup_attempted = False
     try:
+        metadata = os.fstat(descriptor)
+        lock = _CandidateLock(candidate_id, lock_path, descriptor, metadata)
+        ownership = {
+            "pid": os.getpid(),
+            "candidate_id": candidate_id,
+            "matrix_sha256": matrix_sha256,
+        }
+        payload = (
+            json.dumps(
+                ownership,
+                ensure_ascii=False,
+                allow_nan=False,
+                separators=(",", ":"),
+            )
+            + "\n"
+        ).encode("utf-8")
         offset = 0
         while offset < len(payload):
             written = os.write(descriptor, payload[offset:])
@@ -2019,29 +2074,26 @@ def _acquire_candidate_lock(
             offset += written
         os.fsync(descriptor)
         initialized = True
-    except (OSError, DetectionOptimizationError) as original:
-        cleanup_attempted = True
-        try:
-            _release_candidate_lock(lock)
-        except (OSError, DetectionOptimizationError) as release_error:
-            raise DetectionOptimizationError(
-                f"cannot initialize candidate lock for {candidate_id}: {original}; "
-                f"lock release failed: {release_error}"
-            ) from original
-        raise DetectionOptimizationError(
-            f"cannot initialize candidate lock for {candidate_id}: {original}"
-        ) from original
+        return lock
     finally:
         active = sys.exc_info()[1]
-        if not initialized and not cleanup_attempted and active is not None:
+        if not initialized:
             try:
-                _release_candidate_lock(lock)
-            except (OSError, DetectionOptimizationError) as release_error:
-                _add_cleanup_note(
-                    active,
-                    f"candidate lock initialization cleanup failed: {release_error}",
+                _cleanup_open_candidate_lock(
+                    candidate_id,
+                    lock_path,
+                    descriptor,
+                    lock.metadata if lock is not None else None,
                 )
-    return lock
+            except (OSError, DetectionOptimizationError) as cleanup_error:
+                if active is not None:
+                    _add_cleanup_note(
+                        active,
+                        "candidate lock initialization cleanup failed: "
+                        f"{cleanup_error}",
+                    )
+                else:
+                    raise
 
 
 def _train_candidate_locked(
