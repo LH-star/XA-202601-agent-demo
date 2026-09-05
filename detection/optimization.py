@@ -41,6 +41,7 @@ _FORMAL_SENSOR_COUNTS = {
 }
 _FORMAL_RUN_PROJECT = "artifacts/runs/detection"
 _CANDIDATE_OUTPUT_PARENT = "artifacts/models/detection_candidates"
+_OPTIMIZATION_LOCK_DIRECTORY = "artifacts/optimization_locks"
 _MATRIX_COMMAND_PATH = "detection/configs/detection_optimization_v1.yaml"
 _FORMAL_CONFIG_PATHS = {
     "IR": "detection/configs/det_ir_v1.yaml",
@@ -109,6 +110,14 @@ _EXPECTED_CANDIDATES = (
 
 class DetectionOptimizationError(ValueError):
     """Raised when the detector optimization matrix violates its frozen contract."""
+
+
+@dataclass(slots=True)
+class _CandidateLock:
+    candidate_id: str
+    path: Path
+    descriptor: int
+    metadata: os.stat_result
 
 
 @dataclass(frozen=True, slots=True)
@@ -1659,31 +1668,159 @@ def _cleanup_created_tree(
     shutil.rmtree(root)
 
 
-def train_candidate(
+def _candidate_lock_path(candidate_id: str) -> Path:
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", candidate_id):
+        raise DetectionOptimizationError("candidate_id is not safe for lock ownership")
+    return (
+        REPOSITORY_ROOT / _OPTIMIZATION_LOCK_DIRECTORY / f"{candidate_id}.lock"
+    ).absolute()
+
+
+def _locked_error(candidate_id: str, lock_path: Path) -> DetectionOptimizationError:
+    return DetectionOptimizationError(
+        f"candidate training is locked for {candidate_id}: {lock_path}"
+    )
+
+
+def _validate_lock_directory(lock_directory: Path, candidate_id: str) -> None:
+    repository = REPOSITORY_ROOT.absolute()
+    prohibited_roots = (
+        (repository / _CANDIDATE_OUTPUT_PARENT).absolute(),
+        (repository / _FORMAL_RUN_PROJECT).absolute(),
+        (repository / "models/versions").absolute(),
+    )
+    if any(_paths_overlap(lock_directory, root) for root in prohibited_roots):
+        raise DetectionOptimizationError(
+            f"candidate lock overlaps protected outputs: {candidate_id}"
+        )
+    try:
+        metadata = _require_safe_path(
+            lock_directory,
+            repository,
+            "optimization lock directory",
+        )
+        if metadata is None:
+            lock_directory.mkdir(parents=True, exist_ok=True)
+            metadata = _require_safe_path(
+                lock_directory,
+                repository,
+                "optimization lock directory",
+            )
+    except (DetectionOptimizationError, OSError) as exc:
+        raise _locked_error(candidate_id, lock_directory / f"{candidate_id}.lock") from exc
+    if metadata is None or not stat.S_ISDIR(metadata.st_mode):
+        raise _locked_error(candidate_id, lock_directory / f"{candidate_id}.lock")
+
+
+def _same_file(left: os.stat_result, right: os.stat_result) -> bool:
+    return os.path.samestat(left, right)
+
+
+def _release_candidate_lock(lock: _CandidateLock) -> None:
+    try:
+        current = lock.path.lstat()
+        held = os.fstat(lock.descriptor)
+        if (
+            _is_link_or_reparse(current)
+            or not stat.S_ISREG(current.st_mode)
+            or not _same_file(current, held)
+            or not _same_file(current, lock.metadata)
+        ):
+            raise DetectionOptimizationError(
+                f"candidate lock ownership changed: {lock.path}"
+            )
+    except (OSError, DetectionOptimizationError) as exc:
+        try:
+            os.close(lock.descriptor)
+        except OSError:
+            pass
+        raise DetectionOptimizationError(
+            f"cannot release candidate lock for {lock.candidate_id}: {exc}"
+        ) from exc
+
+    try:
+        os.close(lock.descriptor)
+    except OSError as exc:
+        raise DetectionOptimizationError(
+            f"cannot release candidate lock for {lock.candidate_id}: {exc}"
+        ) from exc
+
+    try:
+        current = lock.path.lstat()
+        if (
+            _is_link_or_reparse(current)
+            or not stat.S_ISREG(current.st_mode)
+            or not _same_file(current, lock.metadata)
+        ):
+            raise DetectionOptimizationError(
+                f"candidate lock ownership changed: {lock.path}"
+            )
+        lock.path.unlink()
+    except (OSError, DetectionOptimizationError) as exc:
+        raise DetectionOptimizationError(
+            f"cannot release candidate lock for {lock.candidate_id}: {exc}"
+        ) from exc
+
+
+def _acquire_candidate_lock(
+    candidate_id: str,
+    matrix_sha256: str,
+) -> _CandidateLock:
+    lock_path = _candidate_lock_path(candidate_id)
+    lock_directory = lock_path.parent
+    _validate_lock_directory(lock_directory, candidate_id)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    flags |= getattr(os, "O_BINARY", 0)
+    flags |= getattr(os, "O_CLOEXEC", 0)
+    flags |= getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(lock_path, flags, 0o600)
+    except OSError as exc:
+        raise _locked_error(candidate_id, lock_path) from exc
+
+    lock = _CandidateLock(candidate_id, lock_path, descriptor, os.fstat(descriptor))
+    ownership = {
+        "pid": os.getpid(),
+        "candidate_id": candidate_id,
+        "matrix_sha256": matrix_sha256,
+    }
+    payload = (
+        json.dumps(
+            ownership,
+            ensure_ascii=False,
+            allow_nan=False,
+            separators=(",", ":"),
+        )
+        + "\n"
+    ).encode("utf-8")
+    try:
+        offset = 0
+        while offset < len(payload):
+            written = os.write(descriptor, payload[offset:])
+            if written <= 0:
+                raise OSError("short write while recording lock ownership")
+            offset += written
+        os.fsync(descriptor)
+    except BaseException as original:
+        try:
+            _release_candidate_lock(lock)
+        except Exception as release_error:
+            raise DetectionOptimizationError(
+                f"cannot initialize candidate lock for {candidate_id}: {original}; "
+                f"lock release failed: {release_error}"
+            ) from original
+        raise DetectionOptimizationError(
+            f"cannot initialize candidate lock for {candidate_id}: {original}"
+        ) from original
+    return lock
+
+
+def _train_candidate_locked(
     matrix: OptimizationMatrix,
     candidate_id: str,
-    *,
-    device: str | None = None,
-    batch: int | None = None,
-    workers: int | None = None,
-    trainer: Callable[..., TrainResult] = train_detector,
+    effective_execution: Mapping[str, object],
+    trainer: Callable[..., TrainResult],
 ) -> TrainResult:
-    """Train one named candidate after full preflight and bind its execution evidence."""
-    definition = next(
-        (item for item in matrix.candidates if item.candidate_id == candidate_id),
-        None,
-    )
-    if definition is None:
-        raise DetectionOptimizationError(f"unknown candidate_id: {candidate_id}")
-
-    override_execution = {
-        "device": matrix.device if device is None else device,
-        "batch": matrix.batch if batch is None else batch,
-        "workers": matrix.workers if workers is None else workers,
-    }
-    effective_execution = _validate_execution(
-        override_execution, "execution override"
-    )
     plan = build_execution_plan(matrix, require_datasets=True)
     config = build_candidate_config(matrix, candidate_id)
     config = replace(config, **effective_execution)
@@ -1792,6 +1929,60 @@ def train_candidate(
                 + "; ".join(cleanup_failures)
             ) from original
         raise
+
+
+def train_candidate(
+    matrix: OptimizationMatrix,
+    candidate_id: str,
+    *,
+    device: str | None = None,
+    batch: int | None = None,
+    workers: int | None = None,
+    trainer: Callable[..., TrainResult] = train_detector,
+) -> TrainResult:
+    """Train one named candidate after full preflight and bind its execution evidence."""
+    definition = next(
+        (item for item in matrix.candidates if item.candidate_id == candidate_id),
+        None,
+    )
+    if definition is None:
+        raise DetectionOptimizationError(f"unknown candidate_id: {candidate_id}")
+
+    lock = _acquire_candidate_lock(
+        candidate_id,
+        _sha256(matrix.source_path, "optimization matrix"),
+    )
+    primary_failure: BaseException | None = None
+    try:
+        effective_execution = _validate_execution(
+            {
+                "device": matrix.device if device is None else device,
+                "batch": matrix.batch if batch is None else batch,
+                "workers": matrix.workers if workers is None else workers,
+            },
+            "execution override",
+        )
+        return _train_candidate_locked(
+            matrix,
+            candidate_id,
+            effective_execution,
+            trainer,
+        )
+    except BaseException as original:
+        primary_failure = original
+        raise
+    finally:
+        try:
+            _release_candidate_lock(lock)
+        except Exception as release_error:
+            if primary_failure is not None:
+                raise DetectionOptimizationError(
+                    f"candidate execution failed: {primary_failure}; "
+                    f"lock release failed: {release_error}"
+                ) from primary_failure
+            raise DetectionOptimizationError(
+                f"candidate lock release failed for {candidate_id}: {release_error}"
+            ) from release_error
 
 
 def compare_candidates(matrix: OptimizationMatrix) -> dict[str, object]:

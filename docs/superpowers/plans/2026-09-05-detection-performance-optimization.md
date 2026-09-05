@@ -362,6 +362,21 @@ Expected: failures identify missing `train_candidate` and `compare_candidates`.
 
 `train_candidate()` must run full preflight first, apply only validated execution overrides with `dataclasses.replace`, and call the existing trainer exactly once with `overwrite=False`.
 
+Before full preflight, acquire an exclusive per-candidate cross-process lock by
+atomically creating
+`artifacts/optimization_locks/<candidate_id>.lock`. The ignored fixed lock
+directory must be a safe non-link, non-reparse path that cannot overlap formal,
+candidate or run outputs. Hold the owning descriptor through preflight,
+training, postvalidation, atomic provenance writing, rollback and final lock
+release. A contending or unsafe lock fails immediately without inspecting
+candidate artifacts or calling the trainer. Release only the exact file owned
+by the call; if release fails, report it without hiding any primary failure.
+A crashed process may leave a stale lock. Recovery is deliberately manual:
+only after establishing that no process still owns that exact candidate
+operation may the operator remove the exact lock file. Never guess from PID
+liveness and never remove candidate or run artifacts as part of stale-lock
+recovery.
+
 After training, it must require the exact candidate weight and metrics paths,
 validate the trainer report against the effective candidate configuration, and
 atomically augment the newly created metrics file with the candidate ID,
@@ -428,6 +443,15 @@ optimization fixes, all 16 focused probes passed. The required optimization
 and experiment regression then reported `210 passed in 642.88s`; the real
 trainer path was exercised only with a fake YOLO backend, and no candidate
 training or test evaluation was run.
+
+Concurrency hardening provenance (2026-09-05): all eight focused lock probes
+failed before implementation because same-candidate calls could reach artifact
+checks, no lock existed during training, stale and symlink locks were ignored,
+release failures could not be reported, and override validation preceded lock
+contention. After the atomic per-candidate lock was added, the eight focused
+probes passed in `33.28s`. The final required optimization and experiment
+regression then reported `218 passed in 673.85s`; no candidate training or test
+evaluation was run.
 
 - [x] **Step 6: Commit Task 3**
 

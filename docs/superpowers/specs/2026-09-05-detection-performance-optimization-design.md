@@ -140,6 +140,16 @@ benchmark before replacing any formal resource.
 ## Failure Handling
 
 - Missing datasets or metrics fail before any comparison is written.
+- Candidate training owns an exclusive cross-process lock at
+  `artifacts/optimization_locks/<candidate_id>.lock`, created atomically and
+  held from before full preflight through training, provenance writing,
+  rollback and lock release. Lock paths and parents must remain non-link,
+  non-reparse paths outside formal, candidate and run outputs.
+- An existing lock fails closed without inspecting or deleting candidate
+  artifacts. A stale lock is removed manually only after the operator has
+  established that no process owns that exact candidate operation; recovery
+  removes only the exact lock file, never candidate or run artifacts, and does
+  not infer ownership from PID liveness.
 - Exact candidate run and artifact directories must not exist before training;
   candidate training never overwrites either location.
 - A failed dispatched run removes only newly created, exact expected candidate

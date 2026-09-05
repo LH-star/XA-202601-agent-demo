@@ -12,6 +12,7 @@ import json
 import math
 from pathlib import Path
 import shutil
+from threading import Event, Thread
 
 from PIL import Image
 import pytest
@@ -1634,6 +1635,10 @@ def _fake_candidate_training_result(
     return experiment.TrainResult(config.weight_path, config.metrics_path, report)
 
 
+def _candidate_lock_path(repository: Path, candidate_id: str) -> Path:
+    return repository / "artifacts/optimization_locks" / f"{candidate_id}.lock"
+
+
 @pytest.mark.parametrize(
     ("overrides", "expected_execution"),
     [
@@ -1978,6 +1983,307 @@ def test_train_candidate_rejects_preexisting_exact_run_directory(
             EXPECTED_IDS[0],
             trainer=lambda *_args, **_kwargs: pytest.fail("trainer must not run"),
         )
+
+
+def test_train_candidate_serializes_same_candidate_across_threads(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+) -> None:
+    repository, matrix = complete_synthetic_repository
+    candidate_id = EXPECTED_IDS[0]
+    config = build_candidate_config(matrix, candidate_id)
+    run_directory = config.run_project / config.run_name
+    lock_path = _candidate_lock_path(repository, candidate_id)
+    trainer_entered = Event()
+    release_trainer = Event()
+    trainer_calls: list[str] = []
+    results: list[experiment.TrainResult] = []
+    failures: list[BaseException] = []
+
+    def holding_trainer(
+        candidate: experiment.DetectionExperimentConfig, *, overwrite: bool
+    ) -> experiment.TrainResult:
+        trainer_calls.append(candidate.model_id)
+        result = _fake_candidate_training_result(candidate)
+        trainer_entered.set()
+        assert release_trainer.wait(timeout=30)
+        ownership = json.loads(lock_path.read_text(encoding="utf-8"))
+        assert ownership == {
+            "pid": ownership["pid"],
+            "candidate_id": candidate_id,
+            "matrix_sha256": _sha256(matrix.source_path),
+        }
+        assert isinstance(ownership["pid"], int)
+        return result
+
+    def run_first() -> None:
+        try:
+            results.append(
+                optimization.train_candidate(
+                    matrix, candidate_id, trainer=holding_trainer
+                )
+            )
+        except BaseException as exc:
+            failures.append(exc)
+
+    first = Thread(target=run_first, daemon=True)
+    first.start()
+    assert trainer_entered.wait(timeout=30)
+    try:
+        assert config.weight_path.is_file()
+        assert config.metrics_path.is_file()
+        assert run_directory.is_dir()
+
+        with pytest.raises(
+            DetectionOptimizationError,
+            match=rf"locked.*{candidate_id}|{candidate_id}.*locked",
+        ):
+            optimization.train_candidate(
+                matrix,
+                candidate_id,
+                trainer=lambda *_args, **_kwargs: pytest.fail(
+                    "second trainer must not run"
+                ),
+            )
+
+        assert config.weight_path.is_file()
+        assert config.metrics_path.is_file()
+        assert run_directory.is_dir()
+    finally:
+        release_trainer.set()
+        first.join(timeout=30)
+
+    assert not first.is_alive()
+    assert failures == []
+    assert len(results) == 1
+    assert trainer_calls == [config.model_id]
+    assert config.weight_path.is_file()
+    assert config.metrics_path.is_file()
+    assert run_directory.is_dir()
+    assert not lock_path.exists()
+
+
+def test_train_candidate_failure_releases_lock_and_allows_retry(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+) -> None:
+    repository, matrix = complete_synthetic_repository
+    candidate_id = EXPECTED_IDS[0]
+    config = build_candidate_config(matrix, candidate_id)
+    run_directory = config.run_project / config.run_name
+    lock_path = _candidate_lock_path(repository, candidate_id)
+
+    def failing_trainer(
+        candidate: experiment.DetectionExperimentConfig, *, overwrite: bool
+    ) -> experiment.TrainResult:
+        assert lock_path.is_file()
+        return _fake_candidate_training_result(candidate, split="test")
+
+    with pytest.raises(DetectionOptimizationError, match="split"):
+        optimization.train_candidate(matrix, candidate_id, trainer=failing_trainer)
+
+    assert not lock_path.exists()
+    assert not config.output_root.exists()
+    assert not run_directory.exists()
+
+    def retry_trainer(
+        candidate: experiment.DetectionExperimentConfig, *, overwrite: bool
+    ) -> experiment.TrainResult:
+        assert lock_path.is_file()
+        return _fake_candidate_training_result(candidate)
+
+    result = optimization.train_candidate(
+        matrix, candidate_id, trainer=retry_trainer
+    )
+
+    assert result.metrics_path.is_file()
+    assert not lock_path.exists()
+
+
+def test_train_candidate_preexisting_lock_fails_closed_without_artifact_inspection(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+) -> None:
+    repository, matrix = complete_synthetic_repository
+    candidate_id = EXPECTED_IDS[0]
+    config = build_candidate_config(matrix, candidate_id)
+    lock_path = _candidate_lock_path(repository, candidate_id)
+    lock_path.parent.mkdir(parents=True)
+    lock_contents = '{"pid":123,"candidate_id":"stale"}\n'
+    lock_path.write_text(lock_contents, encoding="utf-8")
+    config.output_root.mkdir(parents=True)
+    sentinel = config.output_root / "owned-by-stale-process.txt"
+    sentinel.write_text("keep", encoding="utf-8")
+
+    with pytest.raises(
+        DetectionOptimizationError,
+        match=rf"locked.*{candidate_id}|{candidate_id}.*locked",
+    ):
+        optimization.train_candidate(
+            matrix,
+            candidate_id,
+            trainer=lambda *_args, **_kwargs: pytest.fail("trainer must not run"),
+        )
+
+    assert lock_path.read_text(encoding="utf-8") == lock_contents
+    assert sentinel.read_text(encoding="utf-8") == "keep"
+
+
+def test_train_candidate_existing_lock_precedes_override_validation(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+) -> None:
+    repository, matrix = complete_synthetic_repository
+    candidate_id = EXPECTED_IDS[0]
+    lock_path = _candidate_lock_path(repository, candidate_id)
+    lock_path.parent.mkdir(parents=True)
+    lock_path.write_text('{"pid":123}\n', encoding="utf-8")
+
+    with pytest.raises(
+        DetectionOptimizationError,
+        match=rf"locked.*{candidate_id}|{candidate_id}.*locked",
+    ):
+        optimization.train_candidate(
+            matrix,
+            candidate_id,
+            batch=0,
+            trainer=lambda *_args, **_kwargs: pytest.fail("trainer must not run"),
+        )
+
+    assert lock_path.is_file()
+
+
+def test_train_candidate_symlink_lock_fails_closed_and_is_not_removed(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+) -> None:
+    repository, matrix = complete_synthetic_repository
+    candidate_id = EXPECTED_IDS[0]
+    lock_path = _candidate_lock_path(repository, candidate_id)
+    lock_path.parent.mkdir(parents=True)
+    target = repository / "outside-lock.json"
+    target.write_text('{"owner":"external"}\n', encoding="utf-8")
+    try:
+        lock_path.symlink_to(target)
+    except OSError as exc:
+        pytest.skip(f"file symlinks unavailable: {exc}")
+
+    with pytest.raises(
+        DetectionOptimizationError,
+        match=rf"locked.*{candidate_id}|{candidate_id}.*locked",
+    ):
+        optimization.train_candidate(
+            matrix,
+            candidate_id,
+            trainer=lambda *_args, **_kwargs: pytest.fail("trainer must not run"),
+        )
+
+    assert lock_path.is_symlink()
+    assert target.read_text(encoding="utf-8") == '{"owner":"external"}\n'
+
+
+def test_train_candidate_symlink_lock_parent_fails_closed(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+) -> None:
+    repository, matrix = complete_synthetic_repository
+    candidate_id = EXPECTED_IDS[0]
+    lock_parent = _candidate_lock_path(repository, candidate_id).parent
+    outside = repository / "outside-lock-directory"
+    outside.mkdir()
+    lock_parent.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        lock_parent.symlink_to(outside, target_is_directory=True)
+    except OSError as exc:
+        pytest.skip(f"directory symlinks unavailable: {exc}")
+
+    with pytest.raises(
+        DetectionOptimizationError,
+        match=rf"lock.*{candidate_id}|{candidate_id}.*lock",
+    ):
+        optimization.train_candidate(
+            matrix,
+            candidate_id,
+            trainer=lambda *_args, **_kwargs: pytest.fail("trainer must not run"),
+        )
+
+    assert lock_parent.is_symlink()
+    assert list(outside.iterdir()) == []
+
+
+def test_train_candidate_different_candidates_use_independent_locks(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+) -> None:
+    repository, matrix = complete_synthetic_repository
+    first_id, second_id = EXPECTED_IDS[:2]
+    first_entered = Event()
+    release_first = Event()
+    failures: list[BaseException] = []
+
+    def holding_trainer(
+        candidate: experiment.DetectionExperimentConfig, *, overwrite: bool
+    ) -> experiment.TrainResult:
+        result = _fake_candidate_training_result(candidate)
+        first_entered.set()
+        assert release_first.wait(timeout=30)
+        return result
+
+    def run_first() -> None:
+        try:
+            optimization.train_candidate(matrix, first_id, trainer=holding_trainer)
+        except BaseException as exc:
+            failures.append(exc)
+
+    first = Thread(target=run_first, daemon=True)
+    first.start()
+    assert first_entered.wait(timeout=30)
+    try:
+        assert _candidate_lock_path(repository, first_id).is_file()
+
+        second = optimization.train_candidate(
+            matrix,
+            second_id,
+            trainer=lambda candidate, overwrite: _fake_candidate_training_result(
+                candidate
+            ),
+        )
+
+        assert second.metrics_path.is_file()
+        assert not _candidate_lock_path(repository, second_id).exists()
+        assert _candidate_lock_path(repository, first_id).is_file()
+    finally:
+        release_first.set()
+        first.join(timeout=30)
+
+    assert not first.is_alive()
+    assert failures == []
+    assert not _candidate_lock_path(repository, first_id).exists()
+
+
+def test_train_candidate_lock_release_failure_preserves_primary_failure(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repository, matrix = complete_synthetic_repository
+    candidate_id = EXPECTED_IDS[0]
+    lock_path = _candidate_lock_path(repository, candidate_id)
+    original_unlink = Path.unlink
+
+    def guarded_unlink(path: Path, *args: object, **kwargs: object) -> None:
+        if path == lock_path:
+            raise OSError("injected lock release failure")
+        original_unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", guarded_unlink)
+
+    with pytest.raises(DetectionOptimizationError) as exc_info:
+        optimization.train_candidate(
+            matrix,
+            candidate_id,
+            trainer=lambda candidate, overwrite: _fake_candidate_training_result(
+                candidate, split="test"
+            ),
+        )
+
+    assert "split" in str(exc_info.value)
+    assert "lock release" in str(exc_info.value)
+    assert "injected lock release failure" in str(exc_info.value)
+    assert lock_path.is_file()
+    original_unlink(lock_path)
 
 
 def test_train_candidate_cleans_failed_dispatch_and_can_retry(
