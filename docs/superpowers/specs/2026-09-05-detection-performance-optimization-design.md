@@ -67,15 +67,24 @@ and run names contain `candidate`; they cannot collide with `det_ir_v1` or
 
 ## Components
 
-### Candidate Configurations
+### Candidate Matrix
 
-Add four YAML files under `detection/configs/candidates/`. They use the existing
-`DetectionExperimentConfig` and `python -m detection.train` entry point. No new
-training framework is introduced.
+Add one YAML matrix at `detection/configs/detection_optimization_v1.yaml`. It
+references the two existing formal configs and declares only candidate-owned
+overrides: candidate ID, sensor, process version, data path, epochs, run name
+and artifact directory. Keeping one matrix avoids duplicating the frozen YOLO
+input/output contract four times.
+
+The optimization module first loads the referenced formal config with the
+existing strict `load_experiment_config()`, then constructs an isolated
+`DetectionExperimentConfig` using validated candidate overrides. It calls the
+existing `train_detector()` implementation, so training and metric collection
+are reused without weakening the formal config loader. Candidate configs are
+not accepted by `python -m detection.train`.
 
 ### Optimization Plan Validator
 
-Add a small project-owned tool that loads the four candidate configurations and
+Add a small project-owned tool that loads the candidate matrix and
 performs a read-only preflight:
 
 - candidate IDs, output roots, and run names are unique;
@@ -85,9 +94,10 @@ performs a read-only preflight:
 - no candidate output resolves inside a formal model directory;
 - no command references the frozen test evaluator.
 
-The tool emits a strict JSON execution plan under `artifacts/`, including exact
-commands and configuration hashes. It does not train unless the operator
-explicitly requests execution.
+The tool exposes explicit `plan`, `train --candidate <id>`, and `compare`
+operations. `plan` emits a strict JSON execution plan under `artifacts/`,
+including exact commands and configuration hashes. No training occurs without
+the `train` operation and an exact candidate ID.
 
 ### Validation Leaderboard
 
@@ -136,7 +146,7 @@ of truth for training, split validation and artifact writing.
 
 ## Deliverables
 
-- Four candidate YAML configurations.
+- One four-entry candidate matrix that reuses the two strict formal configs.
 - A deterministic validation-only execution plan and preflight command.
 - A validation leaderboard command with auditable eligibility reasons.
 - Focused tests and a short update to the detection module instructions.
