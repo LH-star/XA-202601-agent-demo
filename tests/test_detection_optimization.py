@@ -2613,6 +2613,69 @@ def test_candidate_lock_initialization_preserves_control_flow_exceptions(
     assert not _candidate_lock_path(repository, candidate_id).exists()
 
 
+@pytest.mark.parametrize(
+    "error_type", [KeyboardInterrupt, SystemExit, MemoryError, RuntimeError]
+)
+@pytest.mark.parametrize("close_fails", [False, True])
+def test_candidate_lock_child_creation_failure_closes_parent_once(
+    synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+    monkeypatch: pytest.MonkeyPatch,
+    error_type: type[BaseException],
+    close_fails: bool,
+) -> None:
+    repository, _matrix = synthetic_repository
+    candidate_id = EXPECTED_IDS[0]
+    lock_path = _candidate_lock_path(repository, candidate_id)
+    parent_marker = repository / "lock-parent-descriptor.bin"
+    parent_marker.write_bytes(b"parent")
+    original_open = optimization.os.open
+    original_close = optimization.os.close
+    original_fstat = optimization.os.fstat
+    parent_descriptor = original_open(parent_marker, os.O_RDONLY)
+    expected = error_type("injected child lock creation failure")
+    close_calls: list[int] = []
+
+    monkeypatch.setattr(
+        optimization,
+        "_open_candidate_lock_parent",
+        lambda _lock_directory: parent_descriptor,
+    )
+
+    def fail_child_open(*_args: object, **_kwargs: object) -> int:
+        raise expected
+
+    def tracked_close(descriptor: int) -> None:
+        close_calls.append(descriptor)
+        original_close(descriptor)
+        if close_fails:
+            raise OSError("injected parent close failure")
+
+    monkeypatch.setattr(optimization.os, "open", fail_child_open)
+    monkeypatch.setattr(optimization.os, "close", tracked_close)
+
+    try:
+        with pytest.raises(error_type) as caught:
+            optimization._acquire_candidate_lock(candidate_id, "0" * 64)
+
+        assert caught.value is expected
+        assert close_calls == [parent_descriptor]
+        with pytest.raises(OSError):
+            original_fstat(parent_descriptor)
+        assert not lock_path.exists()
+        assert not list(lock_path.parent.glob(f".{lock_path.name}.*.quarantine"))
+        if close_fails:
+            assert any(
+                "injected parent close failure" in note
+                for note in getattr(expected, "__notes__", ())
+            )
+    finally:
+        try:
+            original_close(parent_descriptor)
+        except OSError:
+            pass
+        lock_path.unlink(missing_ok=True)
+
+
 @pytest.mark.parametrize("failure_point", ["fstat", "json.dumps"])
 @pytest.mark.parametrize(
     "error_type", [KeyboardInterrupt, SystemExit, MemoryError, RuntimeError, OSError]

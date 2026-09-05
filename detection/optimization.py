@@ -2294,24 +2294,38 @@ def _acquire_candidate_lock(
     flags |= getattr(os, "O_CLOEXEC", 0)
     flags |= getattr(os, "O_NOFOLLOW", 0)
     parent_descriptor: int | None = None
+    descriptor: int | None = None
     try:
         parent_descriptor = _open_candidate_lock_parent(lock_directory)
-        if parent_descriptor is None:
-            descriptor = _open_windows_candidate_lock(lock_path)
-        else:
-            descriptor = os.open(
-                lock_path.name,
-                flags,
-                0o600,
-                dir_fd=parent_descriptor,
-            )
+        try:
+            if parent_descriptor is None:
+                descriptor = _open_windows_candidate_lock(lock_path)
+            else:
+                descriptor = os.open(
+                    lock_path.name,
+                    flags,
+                    0o600,
+                    dir_fd=parent_descriptor,
+                )
+        finally:
+            if descriptor is None and parent_descriptor is not None:
+                active = sys.exc_info()[1]
+                try:
+                    os.close(parent_descriptor)
+                except Exception as close_error:
+                    if active is not None:
+                        _add_cleanup_note(
+                            active, f"lock parent close failed: {close_error}"
+                        )
+                    else:
+                        raise
+                finally:
+                    parent_descriptor = None
     except OSError as exc:
-        if parent_descriptor is not None:
-            try:
-                os.close(parent_descriptor)
-            except OSError as close_error:
-                _add_cleanup_note(exc, f"lock parent close failed: {close_error}")
         raise _locked_error(candidate_id, lock_path) from exc
+
+    if descriptor is None:
+        raise RuntimeError("candidate lock creation returned no descriptor")
 
     lock: _CandidateLock | None = None
     initialized = False
