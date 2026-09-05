@@ -112,6 +112,49 @@ def test_formal_sensor_evaluation_writes_binary_metrics_json(
     assert report["provenance"] == {"source": "test"}
 
 
+def test_formal_sensor_evaluation_refuses_to_replace_existing_metrics_by_default(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import scene_understanding.evaluate_sensor as evaluate_sensor
+    from scene_understanding.sensor_experiment import SensorExperimentError
+
+    config = _temporary_config(tmp_path)
+    _write_weight_and_spec(config)
+    config.metrics_path.write_text('{"status": "previous"}\n', encoding="utf-8")
+    model = FixedLogitModel([[6.0, 0.0], [0.1, 0.2]])
+    monkeypatch.setattr(evaluate_sensor, "build_formal_sensor_test_loader", lambda _config: _two_sample_loader())
+    monkeypatch.setattr(evaluate_sensor, "build_sensor_model", lambda: model)
+    monkeypatch.setattr(evaluate_sensor, "load_scene_weights", lambda *_args, **_kwargs: {})
+    monkeypatch.setattr(evaluate_sensor, "sensor_provenance", lambda _config: {"source": "test"})
+
+    with pytest.raises(SensorExperimentError, match="metrics already exist"):
+        evaluate_sensor.evaluate_formal_sensor(config)
+
+    assert json.loads(config.metrics_path.read_text(encoding="utf-8")) == {"status": "previous"}
+
+
+def test_formal_sensor_evaluation_overwrite_replaces_existing_metrics(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import scene_understanding.evaluate_sensor as evaluate_sensor
+
+    config = _temporary_config(tmp_path)
+    _write_weight_and_spec(config)
+    config.metrics_path.write_text('{"status": "previous"}\n', encoding="utf-8")
+    model = FixedLogitModel([[6.0, 0.0], [0.1, 0.2]])
+    monkeypatch.setattr(evaluate_sensor, "build_formal_sensor_test_loader", lambda _config: _two_sample_loader())
+    monkeypatch.setattr(evaluate_sensor, "build_sensor_model", lambda: model)
+    monkeypatch.setattr(evaluate_sensor, "load_scene_weights", lambda *_args, **_kwargs: {})
+    monkeypatch.setattr(evaluate_sensor, "sensor_provenance", lambda _config: {"source": "test"})
+
+    report = evaluate_sensor.evaluate_formal_sensor(config, overwrite=True)
+
+    assert json.loads(config.metrics_path.read_text(encoding="utf-8")) == report
+    assert report["status"] == "formal_tested"
+
+
 def test_formal_sensor_evaluation_rejects_model_spec_hash_mismatch(tmp_path: Path) -> None:
     from scene_understanding.evaluate_sensor import evaluate_formal_sensor
     from scene_understanding.sensor_experiment import SensorExperimentError
