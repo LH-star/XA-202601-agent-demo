@@ -247,6 +247,25 @@ def test_rejects_duplicate_yaml_mapping_keys(
         load_optimization_matrix(path)
 
 
+def test_normalizes_yaml_constructor_value_error_for_huge_integer(tmp_path: Path) -> None:
+    source = REAL_MATRIX.read_text(encoding="utf-8")
+    path = tmp_path / "huge-integer.yaml"
+    path.write_text(
+        source.replace(
+            "minimum_map50_gain: 0.005",
+            f"minimum_map50_gain: {'9' * 5000}",
+            1,
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(
+        DetectionOptimizationError,
+        match="cannot read optimization matrix",
+    ):
+        load_optimization_matrix(path)
+
+
 @pytest.mark.parametrize(
     ("field", "value", "message"),
     [

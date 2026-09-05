@@ -193,11 +193,14 @@ _NoDuplicateSafeLoader.add_constructor(
 
 def _load_yaml(path: Path) -> dict[str, object]:
     try:
-        raw = yaml.load(
-            path.read_text(encoding="utf-8"),
-            Loader=_NoDuplicateSafeLoader,
-        )
-    except (OSError, UnicodeError, yaml.YAMLError) as exc:
+        source = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        raise DetectionOptimizationError(
+            f"cannot read optimization matrix: {path}: {exc}"
+        ) from exc
+    try:
+        raw = yaml.load(source, Loader=_NoDuplicateSafeLoader)
+    except (yaml.YAMLError, ValueError) as exc:
         raise DetectionOptimizationError(
             f"cannot read optimization matrix: {path}: {exc}"
         ) from exc
