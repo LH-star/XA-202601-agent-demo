@@ -277,7 +277,7 @@ candidate.output_root.is_relative_to(REPOSITORY_ROOT / "artifacts/models/detecti
 candidate.run_project == REPOSITORY_ROOT / "artifacts/runs/detection"
 ```
 
-When `require_datasets=True`, require each dataset YAML plus its `train.txt`, `val.txt`, and `test.txt`. Require the list lengths to equal the formal sensor counts. For non-raw candidates also require `split_manifest.csv`, `split_manifest.json`, and `augmentation_report.md` at the processed dataset root; verify every sensor-view image and label exists and matches the SHA256 stored in `split_manifest.csv`.
+When `require_datasets=True`, require each dataset YAML plus its `train.txt`, `val.txt`, and `test.txt`. Require the list lengths to equal the formal sensor counts and bind raw membership, splits, and hashes to `docs/base_split_manifest.csv`. For non-raw candidates also require `split_manifest.csv`, `split_manifest.json`, and `augmentation_report.md` at the processed dataset root; verify every sensor-view path against the processed manifest, treat its `image_sha256` as the canonical raw source hash, require labels to retain the frozen hash, decode processed images at the formal native size, and record deterministic evidence for the actual selected processed bytes.
 
 Each planned command must be a single string in this form:
 

@@ -9,6 +9,7 @@ import math
 from pathlib import Path
 from typing import Mapping, Sequence
 
+from PIL import Image
 import yaml
 
 from detection.experiment import (
@@ -124,6 +125,15 @@ class OptimizationMatrix:
     workers: int
     formal_configs: dict[str, Path]
     candidates: tuple[CandidateDefinition, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _FrozenDatasetRecord:
+    filename: str
+    split: str
+    sensor_type: str
+    image_sha256: str
+    label_sha256: str
 
 
 def _mapping(value: object, name: str) -> dict[str, object]:
@@ -487,6 +497,127 @@ def _sha256(path: Path, name: str) -> str:
         raise DetectionOptimizationError(f"cannot hash {name}: {path}: {exc}") from exc
 
 
+def _valid_sha256(value: object) -> bool:
+    return (
+        isinstance(value, str)
+        and len(value) == 64
+        and all(character in "0123456789abcdef" for character in value)
+    )
+
+
+def _load_frozen_dataset_manifest() -> dict[str, _FrozenDatasetRecord]:
+    manifest_path = REPOSITORY_ROOT / "docs/base_split_manifest.csv"
+    if not manifest_path.is_file():
+        raise DetectionOptimizationError(
+            f"frozen base split manifest does not exist: {manifest_path}"
+        )
+    if not manifest_path.resolve().is_relative_to(REPOSITORY_ROOT.resolve()):
+        raise DetectionOptimizationError(
+            f"frozen base split manifest has a symlink escape: {manifest_path}"
+        )
+    required = {
+        "filename",
+        "split",
+        "sensor_type",
+        "image_sha256",
+        "label_sha256",
+    }
+    try:
+        with manifest_path.open(newline="", encoding="utf-8") as stream:
+            reader = csv.DictReader(stream)
+            if not required.issubset(reader.fieldnames or ()):
+                raise DetectionOptimizationError(
+                    "frozen base split manifest has missing required fields"
+                )
+            rows = list(reader)
+    except (OSError, UnicodeError, csv.Error) as exc:
+        raise DetectionOptimizationError(
+            f"cannot read frozen base split manifest: {manifest_path}"
+        ) from exc
+
+    records: dict[str, _FrozenDatasetRecord] = {}
+    counts = {
+        sensor: {split: 0 for split in _SPLITS}
+        for sensor in _FORMAL_SENSOR_COUNTS
+    }
+    for row in rows:
+        filename = row.get("filename")
+        split = row.get("split")
+        sensor_type = row.get("sensor_type")
+        image_sha256 = row.get("image_sha256")
+        label_sha256 = row.get("label_sha256")
+        if (
+            not isinstance(filename, str)
+            or not filename
+            or Path(filename).name != filename
+            or "/" in filename
+            or "\\" in filename
+        ):
+            raise DetectionOptimizationError(
+                "frozen base split manifest contains an invalid filename"
+            )
+        if split not in _SPLITS:
+            raise DetectionOptimizationError(
+                f"frozen base split manifest contains an invalid split: {split!r}"
+            )
+        if sensor_type not in _FORMAL_SENSOR_COUNTS:
+            raise DetectionOptimizationError(
+                f"frozen base split manifest contains an invalid sensor: {sensor_type!r}"
+            )
+        if not _valid_sha256(image_sha256) or not _valid_sha256(label_sha256):
+            raise DetectionOptimizationError(
+                f"frozen base split manifest contains an invalid SHA256: {filename}"
+            )
+        if filename in records:
+            raise DetectionOptimizationError(
+                f"frozen base split manifest contains a duplicate filename: {filename}"
+            )
+        records[filename] = _FrozenDatasetRecord(
+            filename=filename,
+            split=split,
+            sensor_type=sensor_type,
+            image_sha256=image_sha256,
+            label_sha256=label_sha256,
+        )
+        counts[sensor_type][split] += 1
+    if counts != _FORMAL_SENSOR_COUNTS:
+        raise DetectionOptimizationError(
+            "frozen base split manifest counts do not match the formal sensor counts"
+        )
+    return records
+
+
+def _content_evidence(
+    dataset_root: Path,
+    selected: Mapping[str, Sequence[tuple[Path, Path]]],
+) -> dict[str, object]:
+    image_digest = hashlib.sha256()
+    label_digest = hashlib.sha256()
+    sample_count = 0
+    for split in _SPLITS:
+        for image, label in sorted(
+            selected[split], key=lambda pair: pair[0].relative_to(dataset_root).as_posix()
+        ):
+            relative_image = image.relative_to(dataset_root).as_posix()
+            relative_label = label.relative_to(dataset_root).as_posix()
+            image_digest.update(
+                f"{split}\0{relative_image}\0{_sha256(image, 'dataset image')}\n".encode(
+                    "utf-8"
+                )
+            )
+            label_digest.update(
+                f"{split}\0{relative_label}\0{_sha256(label, 'dataset label')}\n".encode(
+                    "utf-8"
+                )
+            )
+            sample_count += 1
+    return {
+        "sample_count": sample_count,
+        "image_content_sha256": image_digest.hexdigest(),
+        "label_content_sha256": label_digest.hexdigest(),
+    }
+
+
 def _resolved_strict_child(path: Path, parent: Path, name: str) -> Path:
     repository = REPOSITORY_ROOT.resolve()
     resolved_parent = parent.resolve()
@@ -764,6 +895,42 @@ def _validate_dataset_view(
     return selected
 
 
+def _validate_raw_dataset_manifest(
+    dataset_root: Path,
+    sensor_type: str,
+    selected: Mapping[str, Sequence[tuple[Path, Path]]],
+    frozen_records: Mapping[str, _FrozenDatasetRecord],
+) -> dict[str, object]:
+    selected_filenames: set[str] = set()
+    for split in _SPLITS:
+        for image, label in selected[split]:
+            record = frozen_records.get(image.name)
+            if record is None or record.sensor_type != sensor_type:
+                raise DetectionOptimizationError(
+                    f"raw manifest membership mismatch: {image.name}"
+                )
+            if record.split != split:
+                raise DetectionOptimizationError(
+                    f"raw manifest split mismatch: {image.name}"
+                )
+            selected_filenames.add(image.name)
+            if _sha256(image, "raw image") != record.image_sha256:
+                raise DetectionOptimizationError(f"raw image SHA256 mismatch: {image}")
+            if _sha256(label, "raw label") != record.label_sha256:
+                raise DetectionOptimizationError(f"raw label SHA256 mismatch: {label}")
+
+    expected_filenames = {
+        record.filename
+        for record in frozen_records.values()
+        if record.sensor_type == sensor_type
+    }
+    if selected_filenames != expected_filenames:
+        raise DetectionOptimizationError(
+            f"raw manifest membership does not match the {sensor_type} view"
+        )
+    return _content_evidence(dataset_root, selected)
+
+
 def _manifest_path(
     dataset_root: Path,
     value: str | None,
@@ -784,9 +951,11 @@ def _manifest_path(
 
 def _validate_processed_manifest(
     dataset_root: Path,
-    sensor_type: str,
+    candidate: DetectionExperimentConfig,
     selected: Mapping[str, Sequence[tuple[Path, Path]]],
-) -> None:
+    frozen_records: Mapping[str, _FrozenDatasetRecord],
+) -> dict[str, object]:
+    sensor_type = candidate.sensor_type
     metadata = (
         dataset_root / "split_manifest.csv",
         dataset_root / "split_manifest.json",
@@ -839,7 +1008,14 @@ def _validate_processed_manifest(
         rows_by_image[image] = row
 
     selected_images: set[Path] = set()
+    raw_root = _resolved_strict_child(
+        REPOSITORY_ROOT / "artifacts/yolo_dataset",
+        REPOSITORY_ROOT / "artifacts",
+        "raw source dataset root",
+    )
     for split, pairs in selected.items():
+        raw_image_parent = _canonical_split_directory(raw_root, "images", split)
+        raw_label_parent = _canonical_split_directory(raw_root, "labels", split)
         for image, label in pairs:
             selected_images.add(image)
             row = rows_by_image.get(image)
@@ -862,10 +1038,64 @@ def _validate_processed_manifest(
                 raise DetectionOptimizationError(
                     f"processed manifest label membership mismatch: {image}"
                 )
-            if _sha256(image, "processed image") != row.get("image_sha256"):
-                raise DetectionOptimizationError(f"processed image SHA256 mismatch: {image}")
-            if _sha256(label, "processed label") != row.get("label_sha256"):
+            frozen = frozen_records.get(image.name)
+            if frozen is None or frozen.sensor_type != sensor_type:
+                raise DetectionOptimizationError(
+                    f"processed manifest source membership mismatch: {image.name}"
+                )
+            if frozen.split != split:
+                raise DetectionOptimizationError(
+                    f"processed manifest source split mismatch: {image.name}"
+                )
+            source_image = (raw_image_parent / image.name).resolve()
+            source_label = (raw_label_parent / label.name).resolve()
+            if not source_image.is_relative_to(raw_image_parent):
+                raise DetectionOptimizationError(
+                    f"raw source image has a symlink escape: {source_image}"
+                )
+            if not source_label.is_relative_to(raw_label_parent):
+                raise DetectionOptimizationError(
+                    f"raw source label has a symlink escape: {source_label}"
+                )
+            if not source_image.is_file():
+                raise DetectionOptimizationError(
+                    f"raw source image does not exist: {source_image}"
+                )
+            if not source_label.is_file():
+                raise DetectionOptimizationError(
+                    f"raw source label does not exist: {source_label}"
+                )
+            if _sha256(source_image, "raw source image") != frozen.image_sha256:
+                raise DetectionOptimizationError(
+                    f"raw source image SHA256 mismatch: {source_image}"
+                )
+            if _sha256(source_label, "raw source label") != frozen.label_sha256:
+                raise DetectionOptimizationError(
+                    f"raw source label SHA256 mismatch: {source_label}"
+                )
+            if row.get("image_sha256") != frozen.image_sha256:
+                raise DetectionOptimizationError(
+                    f"processed manifest image source SHA256 mismatch: {image}"
+                )
+            if row.get("label_sha256") != frozen.label_sha256:
+                raise DetectionOptimizationError(
+                    f"processed manifest label source SHA256 mismatch: {label}"
+                )
+            if _sha256(label, "processed label") != frozen.label_sha256:
                 raise DetectionOptimizationError(f"processed label SHA256 mismatch: {label}")
+            try:
+                with Image.open(image) as processed_image:
+                    actual_size = processed_image.size
+                    processed_image.load()
+            except (OSError, ValueError) as exc:
+                raise DetectionOptimizationError(
+                    f"cannot decode processed image: {image}"
+                ) from exc
+            if actual_size != candidate.native_image_size:
+                raise DetectionOptimizationError(
+                    f"processed image dimensions mismatch: expected "
+                    f"{candidate.native_image_size}, got {actual_size}: {image}"
+                )
 
     sensor_manifest_images = {
         image
@@ -876,6 +1106,7 @@ def _validate_processed_manifest(
         raise DetectionOptimizationError(
             f"processed manifest membership does not match the {sensor_type} view"
         )
+    return _content_evidence(dataset_root, selected)
 
 
 def build_execution_plan(
@@ -887,10 +1118,12 @@ def build_execution_plan(
     _validate_runtime_matrix(matrix)
     formal_outputs = _formal_outputs(matrix.formal_configs)
     planned_candidates: list[dict[str, object]] = []
-    validated_datasets: set[tuple[Path, str, str]] = set()
+    validated_datasets: dict[tuple[Path, str, str], dict[str, object]] = {}
+    frozen_records: dict[str, _FrozenDatasetRecord] | None = None
     for definition in sorted(matrix.candidates, key=lambda item: item.candidate_id):
         candidate = build_candidate_config(matrix, definition.candidate_id)
         _validate_candidate_contract(candidate, definition, formal_outputs)
+        dataset_evidence: dict[str, object] | None = None
         if require_datasets:
             dataset_key = (
                 candidate.data_path.resolve(),
@@ -899,37 +1132,49 @@ def build_execution_plan(
             )
             if dataset_key not in validated_datasets:
                 selected = _validate_dataset_view(candidate)
-                if candidate.process_version != "raw":
-                    _validate_processed_manifest(
+                if frozen_records is None:
+                    frozen_records = _load_frozen_dataset_manifest()
+                if candidate.process_version == "raw":
+                    evidence = _validate_raw_dataset_manifest(
                         candidate.data_path.parents[2].resolve(),
                         candidate.sensor_type,
                         selected,
+                        frozen_records,
                     )
-                validated_datasets.add(dataset_key)
-        planned_candidates.append(
-            {
-                "candidate_id": definition.candidate_id,
-                "sensor_type": candidate.sensor_type,
-                "detector_id": candidate.detector_id,
-                "process_version": candidate.process_version,
-                "data_yaml": _relative_repository_path(candidate.data_path, "data_yaml"),
-                "epochs": candidate.epochs,
-                "seed": candidate.seed,
-                "base_model": candidate.base_model,
-                "model_input_size": candidate.model_input_size,
-                "run_project": _relative_repository_path(
-                    candidate.run_project, "run_project"
-                ),
-                "run_name": candidate.run_name,
-                "output_root": _relative_repository_path(
-                    candidate.output_root, "output_root"
-                ),
-                "command": (
-                    "python -m tools.run_detection_optimization train --matrix "
-                    f"{_MATRIX_COMMAND_PATH} --candidate {definition.candidate_id}"
-                ),
-            }
-        )
+                else:
+                    evidence = _validate_processed_manifest(
+                        candidate.data_path.parents[2].resolve(),
+                        candidate,
+                        selected,
+                        frozen_records,
+                    )
+                validated_datasets[dataset_key] = evidence
+            dataset_evidence = dict(validated_datasets[dataset_key])
+        planned_candidate: dict[str, object] = {
+            "candidate_id": definition.candidate_id,
+            "sensor_type": candidate.sensor_type,
+            "detector_id": candidate.detector_id,
+            "process_version": candidate.process_version,
+            "data_yaml": _relative_repository_path(candidate.data_path, "data_yaml"),
+            "epochs": candidate.epochs,
+            "seed": candidate.seed,
+            "base_model": candidate.base_model,
+            "model_input_size": candidate.model_input_size,
+            "run_project": _relative_repository_path(
+                candidate.run_project, "run_project"
+            ),
+            "run_name": candidate.run_name,
+            "output_root": _relative_repository_path(
+                candidate.output_root, "output_root"
+            ),
+            "command": (
+                "python -m tools.run_detection_optimization train --matrix "
+                f"{_MATRIX_COMMAND_PATH} --candidate {definition.candidate_id}"
+            ),
+        }
+        if dataset_evidence is not None:
+            planned_candidate["dataset_evidence"] = dataset_evidence
+        planned_candidates.append(planned_candidate)
     return {
         "matrix_sha256": _sha256(matrix.source_path, "optimization matrix"),
         "seed": matrix.seed,

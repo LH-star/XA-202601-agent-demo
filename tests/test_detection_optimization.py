@@ -6,10 +6,12 @@ from copy import deepcopy
 import csv
 from dataclasses import fields
 import hashlib
+from io import BytesIO
 import json
 import math
 from pathlib import Path
 
+from PIL import Image
 import pytest
 import yaml
 
@@ -114,15 +116,26 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def _png_bytes(value: int, size: tuple[int, int] = (640, 512)) -> bytes:
+    stream = BytesIO()
+    Image.new("L", size, color=value).save(stream, format="PNG")
+    return stream.getvalue()
+
+
 def _write_sensor_view(
     dataset_root: Path,
     sensor: str,
     *,
     processed: bool = False,
+    source_rows: list[dict[str, str]] | None = None,
 ) -> list[dict[str, str]]:
     view_root = dataset_root / "views" / sensor.lower()
     view_root.mkdir(parents=True, exist_ok=True)
     manifest_rows: list[dict[str, str]] = []
+    source_by_filename = {
+        row["filename"]: row for row in source_rows or []
+    }
+    image_bytes = _png_bytes(95 if processed else 80)
     for split, count in SPLIT_COUNTS[sensor].items():
         entries: list[str] = []
         for index in range(count):
@@ -131,21 +144,25 @@ def _write_sensor_view(
             label = dataset_root / "labels" / split / f"{Path(filename).stem}.txt"
             image.parent.mkdir(parents=True, exist_ok=True)
             label.parent.mkdir(parents=True, exist_ok=True)
-            image.write_bytes(f"{sensor}-{split}-{index}-image".encode())
+            image.write_bytes(image_bytes)
             label.write_text(f"0 0.5 0.5 0.2 0.2 # {index}\n", encoding="utf-8")
             entries.append(f"./../../images/{split}/{filename}")
-            if processed:
-                manifest_rows.append(
-                    {
-                        "image_path": image.relative_to(dataset_root).as_posix(),
-                        "label_path": label.relative_to(dataset_root).as_posix(),
-                        "filename": filename,
-                        "split": split,
-                        "sensor_type": sensor,
-                        "image_sha256": _sha256(image),
-                        "label_sha256": _sha256(label),
-                    }
-                )
+            source = source_by_filename.get(filename)
+            manifest_rows.append(
+                {
+                    "image_path": image.relative_to(dataset_root).as_posix(),
+                    "label_path": label.relative_to(dataset_root).as_posix(),
+                    "filename": filename,
+                    "split": split,
+                    "sensor_type": sensor,
+                    "image_sha256": (
+                        source["image_sha256"] if processed and source else _sha256(image)
+                    ),
+                    "label_sha256": (
+                        source["label_sha256"] if processed and source else _sha256(label)
+                    ),
+                }
+            )
         (view_root / f"{split}.txt").write_text(
             "\n".join(entries) + "\n",
             encoding="utf-8",
@@ -174,6 +191,36 @@ def _write_processed_metadata(root: Path, rows: list[dict[str, str]]) -> None:
     (root / "augmentation_report.md").write_text("# synthetic\n", encoding="utf-8")
 
 
+def _write_frozen_manifest(repository: Path, rows: list[dict[str, str]]) -> Path:
+    path = repository / "docs" / "base_split_manifest.csv"
+    path.parent.mkdir()
+    fieldnames = (
+        "filename",
+        "split",
+        "group",
+        "sensor_type",
+        "scene_label",
+        "image_sha256",
+        "label_sha256",
+    )
+    with path.open("w", newline="", encoding="utf-8") as stream:
+        writer = csv.DictWriter(stream, fieldnames=fieldnames)
+        writer.writeheader()
+        for index, row in enumerate(rows):
+            writer.writerow(
+                {
+                    "filename": row["filename"],
+                    "split": row["split"],
+                    "group": str(index // 10),
+                    "sensor_type": row["sensor_type"],
+                    "scene_label": "air",
+                    "image_sha256": row["image_sha256"],
+                    "label_sha256": row["label_sha256"],
+                }
+            )
+    return path
+
+
 @pytest.fixture
 def synthetic_repository(
     tmp_path: Path,
@@ -197,10 +244,16 @@ def complete_synthetic_repository(
 ) -> tuple[Path, optimization.OptimizationMatrix]:
     repository, matrix = synthetic_repository
     raw_root = repository / "artifacts" / "yolo_dataset"
-    _write_sensor_view(raw_root, "IR")
-    _write_sensor_view(raw_root, "SAR")
+    raw_rows = _write_sensor_view(raw_root, "IR")
+    raw_rows.extend(_write_sensor_view(raw_root, "SAR"))
+    _write_frozen_manifest(repository, raw_rows)
     processed_root = repository / "artifacts" / "yolo_dataset_denoise_light"
-    rows = _write_sensor_view(processed_root, "SAR", processed=True)
+    rows = _write_sensor_view(
+        processed_root,
+        "SAR",
+        processed=True,
+        source_rows=raw_rows,
+    )
     _write_processed_metadata(processed_root, rows)
     return repository, matrix
 
@@ -631,11 +684,29 @@ def test_plan_requires_candidate_dataset_when_requested(
 def test_valid_raw_and_processed_datasets_pass_preflight(
     complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
 ) -> None:
-    _repository, matrix = complete_synthetic_repository
+    repository, matrix = complete_synthetic_repository
 
     plan = build_execution_plan(matrix)
 
     assert len(plan["candidates"]) == 4
+    processed = next(
+        item for item in plan["candidates"] if item["process_version"] == "denoise_light"
+    )
+    assert processed["dataset_evidence"]["sample_count"] == 210
+    assert len(processed["dataset_evidence"]["image_content_sha256"]) == 64
+    raw_image = repository / "artifacts/yolo_dataset/images/train/sar_train_0000.png"
+    processed_image = (
+        repository
+        / "artifacts/yolo_dataset_denoise_light/images/train/sar_train_0000.png"
+    )
+    manifest = repository / "artifacts/yolo_dataset_denoise_light/split_manifest.csv"
+    row = next(
+        item
+        for item in csv.DictReader(manifest.read_text(encoding="utf-8").splitlines())
+        if item["filename"] == "sar_train_0000.png"
+    )
+    assert row["image_sha256"] == _sha256(raw_image)
+    assert row["image_sha256"] != _sha256(processed_image)
 
 
 def test_plan_rejects_wrong_formal_count(
@@ -683,6 +754,62 @@ def test_plan_rejects_wrong_sensor_dataset_row(
     (view / "train.txt").write_text("\n".join(entries) + "\n", encoding="utf-8")
 
     with pytest.raises(DetectionOptimizationError, match="wrong sensor"):
+        build_execution_plan(matrix)
+
+
+def test_plan_rejects_same_prefix_unlisted_raw_substitute(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+) -> None:
+    repository, matrix = complete_synthetic_repository
+    raw_root = repository / "artifacts/yolo_dataset"
+    image = raw_root / "images/train/ir_train_unlisted.png"
+    label = raw_root / "labels/train/ir_train_unlisted.txt"
+    image.write_bytes(_png_bytes(80))
+    label.write_text("0 0.5 0.5 0.2 0.2\n", encoding="utf-8")
+    list_path = raw_root / "views/ir/train.txt"
+    entries = list_path.read_text(encoding="utf-8").splitlines()
+    entries[-1] = "./../../images/train/ir_train_unlisted.png"
+    list_path.write_text("\n".join(entries) + "\n", encoding="utf-8")
+
+    with pytest.raises(DetectionOptimizationError, match="raw manifest membership"):
+        build_execution_plan(matrix)
+
+
+def test_plan_rejects_raw_list_split_drift(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+) -> None:
+    repository, matrix = complete_synthetic_repository
+    raw_root = repository / "artifacts/yolo_dataset"
+    source_image = raw_root / "images/train/ir_train_0000.png"
+    source_label = raw_root / "labels/train/ir_train_0000.txt"
+    drifted_image = raw_root / "images/val/ir_train_0000.png"
+    drifted_label = raw_root / "labels/val/ir_train_0000.txt"
+    drifted_image.write_bytes(source_image.read_bytes())
+    drifted_label.write_bytes(source_label.read_bytes())
+    list_path = raw_root / "views/ir/val.txt"
+    entries = list_path.read_text(encoding="utf-8").splitlines()
+    entries[-1] = "./../../images/val/ir_train_0000.png"
+    list_path.write_text("\n".join(entries) + "\n", encoding="utf-8")
+
+    with pytest.raises(DetectionOptimizationError, match="raw manifest split mismatch"):
+        build_execution_plan(matrix)
+
+
+@pytest.mark.parametrize("kind", ["image", "label"])
+def test_plan_rejects_raw_content_hash_drift(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+    kind: str,
+) -> None:
+    repository, matrix = complete_synthetic_repository
+    suffix = ".png" if kind == "image" else ".txt"
+    path = (
+        repository
+        / "artifacts/yolo_dataset"
+        / f"{kind}s/train/ir_train_0000{suffix}"
+    )
+    path.write_bytes(_png_bytes(81) if kind == "image" else b"altered-label\n")
+
+    with pytest.raises(DetectionOptimizationError, match=rf"raw {kind} SHA256 mismatch"):
         build_execution_plan(matrix)
 
 
@@ -749,23 +876,74 @@ def test_plan_rejects_processed_manifest_wrong_sensor(
         build_execution_plan(matrix)
 
 
-@pytest.mark.parametrize(
-    ("kind", "message"),
-    [("image", "image SHA256 mismatch"), ("label", "label SHA256 mismatch")],
-)
-def test_plan_rejects_altered_processed_content(
+def test_plan_rejects_altered_processed_label(
     complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
-    kind: str,
-    message: str,
 ) -> None:
     repository, matrix = complete_synthetic_repository
-    suffix = ".png" if kind == "image" else ".txt"
     path = (
         repository
         / "artifacts/yolo_dataset_denoise_light"
-        / f"{kind}s/train/sar_train_0000{suffix}"
+        / "labels/train/sar_train_0000.txt"
     )
     path.write_bytes(b"altered")
+
+    with pytest.raises(DetectionOptimizationError, match="processed label SHA256 mismatch"):
+        build_execution_plan(matrix)
+
+
+def test_plan_rejects_altered_canonical_source_image(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+) -> None:
+    repository, matrix = complete_synthetic_repository
+    source = repository / "artifacts/yolo_dataset/images/train/sar_train_0000.png"
+    source.write_bytes(_png_bytes(81))
+
+    with pytest.raises(DetectionOptimizationError, match="raw source image SHA256 mismatch"):
+        build_execution_plan(matrix)
+
+
+def test_processed_image_bytes_change_plan_evidence(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+) -> None:
+    repository, matrix = complete_synthetic_repository
+    first = build_execution_plan(matrix)
+    processed = (
+        repository
+        / "artifacts/yolo_dataset_denoise_light/images/train/sar_train_0000.png"
+    )
+    processed.write_bytes(_png_bytes(96))
+
+    second = build_execution_plan(matrix)
+
+    first_candidate = next(
+        item for item in first["candidates"] if item["process_version"] == "denoise_light"
+    )
+    second_candidate = next(
+        item for item in second["candidates"] if item["process_version"] == "denoise_light"
+    )
+    assert first_candidate["dataset_evidence"]["image_content_sha256"] != (
+        second_candidate["dataset_evidence"]["image_content_sha256"]
+    )
+
+
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [
+        (b"not-an-image", "cannot decode processed image"),
+        (_png_bytes(95, (32, 32)), "processed image dimensions mismatch"),
+    ],
+)
+def test_plan_rejects_invalid_processed_image(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+    content: bytes,
+    message: str,
+) -> None:
+    repository, matrix = complete_synthetic_repository
+    processed = (
+        repository
+        / "artifacts/yolo_dataset_denoise_light/images/train/sar_train_0000.png"
+    )
+    processed.write_bytes(content)
 
     with pytest.raises(DetectionOptimizationError, match=message):
         build_execution_plan(matrix)
