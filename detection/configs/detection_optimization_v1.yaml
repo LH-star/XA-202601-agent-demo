@@ -13,28 +13,28 @@ candidates:
   - candidate_id: det_ir_raw_e50_candidate
     sensor_type: IR
     process_version: raw
-    data_yaml: artifacts/yolo_dataset_sensor_ir/dataset.yaml
+    data_yaml: artifacts/yolo_dataset/views/ir/dataset.yaml
     epochs: 50
     run_name: det_ir_raw_e50_candidate
     output_root: artifacts/models/detection_candidates/det_ir_raw_e50_candidate
   - candidate_id: det_ir_raw_e100_candidate
     sensor_type: IR
     process_version: raw
-    data_yaml: artifacts/yolo_dataset_sensor_ir/dataset.yaml
+    data_yaml: artifacts/yolo_dataset/views/ir/dataset.yaml
     epochs: 100
     run_name: det_ir_raw_e100_candidate
     output_root: artifacts/models/detection_candidates/det_ir_raw_e100_candidate
   - candidate_id: det_sar_raw_e50_candidate
     sensor_type: SAR
     process_version: raw
-    data_yaml: artifacts/yolo_dataset_sensor_sar/dataset.yaml
+    data_yaml: artifacts/yolo_dataset/views/sar/dataset.yaml
     epochs: 50
     run_name: det_sar_raw_e50_candidate
     output_root: artifacts/models/detection_candidates/det_sar_raw_e50_candidate
   - candidate_id: det_sar_denoise_light_e50_candidate
     sensor_type: SAR
     process_version: denoise_light
-    data_yaml: artifacts/yolo_dataset_denoise_light_sensor_sar/dataset.yaml
+    data_yaml: artifacts/yolo_dataset_denoise_light/views/sar/dataset.yaml
     epochs: 50
     run_name: det_sar_denoise_light_e50_candidate
     output_root: artifacts/models/detection_candidates/det_sar_denoise_light_e50_candidate

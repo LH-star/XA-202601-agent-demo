@@ -28,11 +28,11 @@
 
 - [ ] **Step 1: Write failing matrix tests**
 
-Add fixtures that copy the two formal YAML files to a temporary repository-shaped directory and write this minimal matrix:
+Load the real matrix and use temporary copies with individual fields changed for rejection tests. The canonical matrix shape is shown below with the candidate list abbreviated to one entry:
 
 ```python
 MATRIX = {
-    "schema_version": "detection_optimization_v1",
+    "version": "detection_optimization_v1",
     "seed": 20260705,
     "selection_split": "val",
     "minimum_map50_gain": 0.005,
@@ -46,10 +46,10 @@ MATRIX = {
             "candidate_id": "det_ir_raw_e50_candidate",
             "sensor_type": "IR",
             "process_version": "raw",
-            "data_path": "artifacts/yolo_dataset/views/ir/dataset.yaml",
+            "data_yaml": "artifacts/yolo_dataset/views/ir/dataset.yaml",
             "epochs": 50,
-            "run_name": "det_ir_raw_e50_candidate_s20260705",
-            "artifact_dir": "artifacts/models/detection_candidates/det_ir_raw_e50_candidate",
+            "run_name": "det_ir_raw_e50_candidate",
+            "output_root": "artifacts/models/detection_candidates/det_ir_raw_e50_candidate",
         }
     ],
 }
@@ -61,7 +61,7 @@ Test these exact behaviors:
 def test_matrix_constructs_isolated_candidate_from_strict_formal_config(tmp_path, monkeypatch):
     matrix = load_optimization_matrix(write_matrix_fixture(tmp_path, monkeypatch))
     candidate = build_candidate_config(matrix, "det_ir_raw_e50_candidate")
-    assert candidate.model_id == "det_ir_raw_e50_candidate"
+    assert candidate.model_id == "det_ir_v1"
     assert candidate.detector_id == "det_ir"
     assert candidate.sensor_type == "IR"
     assert candidate.epochs == 50
@@ -75,7 +75,7 @@ def test_matrix_rejects_test_selection(tmp_path, monkeypatch):
         load_optimization_matrix(path)
 
 
-@pytest.mark.parametrize("field", ["candidate_id", "run_name", "artifact_dir"])
+@pytest.mark.parametrize("field", ["candidate_id", "run_name", "output_root"])
 def test_matrix_rejects_duplicate_candidate_identity(tmp_path, monkeypatch, field):
     path = write_duplicate_matrix_fixture(tmp_path, monkeypatch, field)
     with pytest.raises(DetectionOptimizationError, match="unique"):
@@ -97,7 +97,7 @@ Expected: collection fails because `detection.optimization` does not exist.
 Create `detection/configs/detection_optimization_v1.yaml` with exactly the four candidates from the design. Use these shared values:
 
 ```yaml
-schema_version: detection_optimization_v1
+version: detection_optimization_v1
 seed: 20260705
 selection_split: val
 minimum_map50_gain: 0.005
@@ -116,34 +116,34 @@ Use these data and output roots:
 - candidate_id: det_ir_raw_e50_candidate
   sensor_type: IR
   process_version: raw
-  data_path: artifacts/yolo_dataset/views/ir/dataset.yaml
+  data_yaml: artifacts/yolo_dataset/views/ir/dataset.yaml
   epochs: 50
-  run_name: det_ir_raw_e50_candidate_s20260705
-  artifact_dir: artifacts/models/detection_candidates/det_ir_raw_e50_candidate
+  run_name: det_ir_raw_e50_candidate
+  output_root: artifacts/models/detection_candidates/det_ir_raw_e50_candidate
 - candidate_id: det_ir_raw_e100_candidate
   sensor_type: IR
   process_version: raw
-  data_path: artifacts/yolo_dataset/views/ir/dataset.yaml
+  data_yaml: artifacts/yolo_dataset/views/ir/dataset.yaml
   epochs: 100
-  run_name: det_ir_raw_e100_candidate_s20260705
-  artifact_dir: artifacts/models/detection_candidates/det_ir_raw_e100_candidate
+  run_name: det_ir_raw_e100_candidate
+  output_root: artifacts/models/detection_candidates/det_ir_raw_e100_candidate
 - candidate_id: det_sar_raw_e50_candidate
   sensor_type: SAR
   process_version: raw
-  data_path: artifacts/yolo_dataset/views/sar/dataset.yaml
+  data_yaml: artifacts/yolo_dataset/views/sar/dataset.yaml
   epochs: 50
-  run_name: det_sar_raw_e50_candidate_s20260705
-  artifact_dir: artifacts/models/detection_candidates/det_sar_raw_e50_candidate
+  run_name: det_sar_raw_e50_candidate
+  output_root: artifacts/models/detection_candidates/det_sar_raw_e50_candidate
 - candidate_id: det_sar_denoise_light_e50_candidate
   sensor_type: SAR
   process_version: denoise_light
-  data_path: artifacts/yolo_dataset_denoise_light/views/sar/dataset.yaml
+  data_yaml: artifacts/yolo_dataset_denoise_light/views/sar/dataset.yaml
   epochs: 50
-  run_name: det_sar_denoise_light_e50_candidate_s20260705
-  artifact_dir: artifacts/models/detection_candidates/det_sar_denoise_light_e50_candidate
+  run_name: det_sar_denoise_light_e50_candidate
+  output_root: artifacts/models/detection_candidates/det_sar_denoise_light_e50_candidate
 ```
 
-All candidates use `run_project: artifacts/runs/detection_optimization_v1` through matrix construction. No candidate path may contain `artifacts/models/detection/det_ir_v1` or `artifacts/models/detection/det_sar_v1`.
+Each candidate preserves the formal config's `run_project`, model identity and version. The candidate-owned run name and output root isolate its work, and no candidate output may overlap `artifacts/models/detection/det_ir_v1` or `artifacts/models/detection/det_sar_v1`.
 
 - [ ] **Step 4: Implement strict matrix types and parsing**
 
@@ -159,16 +159,16 @@ class CandidateDefinition:
     candidate_id: str
     sensor_type: str
     process_version: str
-    data_path: Path
+    data_yaml: Path
     epochs: int
     run_name: str
-    artifact_dir: Path
+    output_root: Path
 
 
 @dataclass(frozen=True, slots=True)
 class OptimizationMatrix:
     source_path: Path
-    schema_version: str
+    version: str
     seed: int
     selection_split: str
     minimum_map50_gain: float
@@ -182,7 +182,7 @@ class OptimizationMatrix:
 Implement:
 
 ```python
-def load_optimization_matrix(path: str | Path) -> OptimizationMatrix:
+def load_optimization_matrix(path: Path) -> OptimizationMatrix:
     """Load the fixed validation-only candidate matrix without reading datasets."""
 
 
@@ -193,7 +193,7 @@ def build_candidate_config(
     """Build one isolated candidate from its strict formal sensor config."""
 ```
 
-`build_candidate_config()` must call `load_experiment_config()` for the declared formal config, then use `dataclasses.replace()` to set the source path to the matrix path for provenance plus model ID, version `1.0.0-candidate`, process version, data path, epochs, execution values, run project, run name and output root. It must not alter class count, image size, seed, detector ID, base model, preprocessing, postprocessing or ONNX settings. The resulting training report's `provenance.config_sha256` therefore binds every candidate to the exact matrix bytes.
+The parser must reject duplicate YAML mapping keys at every depth and convert invalid, non-finite or overflowing thresholds into `DetectionOptimizationError`. `build_candidate_config()` must revalidate the canonical formal-config mapping before loading it, call `load_experiment_config()` for the declared formal config, then use `dataclasses.replace()` only for source path, process version, data path, epochs, execution values, run name and output root. It must preserve model ID, detector ID, version, run project, class count, image size, seed, base model, preprocessing, postprocessing and ONNX settings. The resulting training report's `provenance.config_sha256` therefore binds every candidate to the exact matrix bytes.
 
 - [ ] **Step 5: Run Task 1 tests and verify GREEN**
 
@@ -203,7 +203,7 @@ Run the focused test command from Step 2. Expected: all Task 1 tests pass.
 
 ```powershell
 git add detection/configs/detection_optimization_v1.yaml detection/optimization.py tests/test_detection_optimization.py
-git commit -m "feat: define detector optimization matrix"
+git commit -m "feat: add detector optimization matrix"
 ```
 
 ### Task 2: Add deterministic preflight and execution plan

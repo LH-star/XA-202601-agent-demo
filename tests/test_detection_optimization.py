@@ -45,7 +45,7 @@ def _matrix_data() -> dict[str, object]:
                 "candidate_id": "det_ir_raw_e50_candidate",
                 "sensor_type": "IR",
                 "process_version": "raw",
-                "data_yaml": "artifacts/yolo_dataset_sensor_ir/dataset.yaml",
+                "data_yaml": "artifacts/yolo_dataset/views/ir/dataset.yaml",
                 "epochs": 50,
                 "run_name": "det_ir_raw_e50_candidate",
                 "output_root": (
@@ -57,7 +57,7 @@ def _matrix_data() -> dict[str, object]:
                 "candidate_id": "det_ir_raw_e100_candidate",
                 "sensor_type": "IR",
                 "process_version": "raw",
-                "data_yaml": "artifacts/yolo_dataset_sensor_ir/dataset.yaml",
+                "data_yaml": "artifacts/yolo_dataset/views/ir/dataset.yaml",
                 "epochs": 100,
                 "run_name": "det_ir_raw_e100_candidate",
                 "output_root": (
@@ -69,7 +69,7 @@ def _matrix_data() -> dict[str, object]:
                 "candidate_id": "det_sar_raw_e50_candidate",
                 "sensor_type": "SAR",
                 "process_version": "raw",
-                "data_yaml": "artifacts/yolo_dataset_sensor_sar/dataset.yaml",
+                "data_yaml": "artifacts/yolo_dataset/views/sar/dataset.yaml",
                 "epochs": 50,
                 "run_name": "det_sar_raw_e50_candidate",
                 "output_root": (
@@ -82,7 +82,7 @@ def _matrix_data() -> dict[str, object]:
                 "sensor_type": "SAR",
                 "process_version": "denoise_light",
                 "data_yaml": (
-                    "artifacts/yolo_dataset_denoise_light_sensor_sar/dataset.yaml"
+                    "artifacts/yolo_dataset_denoise_light/views/sar/dataset.yaml"
                 ),
                 "epochs": 50,
                 "run_name": "det_sar_denoise_light_e50_candidate",
@@ -116,6 +116,15 @@ def test_loads_real_matrix_with_exact_order_defaults_and_rooted_paths() -> None:
         "SAR": (ROOT / "detection/configs/det_sar_v1.yaml").resolve(),
     }
     assert tuple(candidate.candidate_id for candidate in matrix.candidates) == EXPECTED_IDS
+    assert tuple(
+        candidate.data_yaml.relative_to(ROOT).as_posix()
+        for candidate in matrix.candidates
+    ) == (
+        "artifacts/yolo_dataset/views/ir/dataset.yaml",
+        "artifacts/yolo_dataset/views/ir/dataset.yaml",
+        "artifacts/yolo_dataset/views/sar/dataset.yaml",
+        "artifacts/yolo_dataset_denoise_light/views/sar/dataset.yaml",
+    )
     assert all(candidate.data_yaml.is_absolute() for candidate in matrix.candidates)
     assert all(candidate.output_root.is_absolute() for candidate in matrix.candidates)
 
@@ -131,7 +140,7 @@ def test_builds_ir_candidate_with_candidate_owned_fields() -> None:
     assert candidate.device == "0"
     assert candidate.batch == 8
     assert candidate.workers == 4
-    assert candidate.data_path == ROOT / "artifacts/yolo_dataset_sensor_ir/dataset.yaml"
+    assert candidate.data_path == ROOT / "artifacts/yolo_dataset/views/ir/dataset.yaml"
     assert candidate.run_name == "det_ir_raw_e100_candidate"
     assert candidate.output_root == (
         ROOT / "artifacts/models/detection_candidates/det_ir_raw_e100_candidate"
@@ -188,10 +197,53 @@ def test_unknown_candidate_has_stable_error() -> None:
         build_candidate_config(matrix, "missing")
 
 
+def test_candidate_build_rejects_mutated_formal_config_mapping_before_load(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    matrix = load_optimization_matrix(REAL_MATRIX)
+    matrix.formal_configs["IR"] = matrix.formal_configs["SAR"]
+    monkeypatch.setattr(
+        optimization,
+        "load_experiment_config",
+        lambda _path: pytest.fail("mutated formal config must not load"),
+    )
+
+    with pytest.raises(DetectionOptimizationError, match="formal_configs"):
+        build_candidate_config(matrix, "det_ir_raw_e50_candidate")
+
+
 def test_rejects_yaml_that_is_not_a_mapping(tmp_path: Path) -> None:
     path = _write_matrix(tmp_path, ["not", "a", "mapping"])
 
     with pytest.raises(DetectionOptimizationError, match="matrix must be a mapping"):
+        load_optimization_matrix(path)
+
+
+@pytest.mark.parametrize(
+    ("original", "replacement"),
+    [
+        (
+            "version: detection_optimization_v1",
+            "version: detection_optimization_v1\nversion: detection_optimization_v1",
+        ),
+        ("  batch: 8", "  batch: 8\n  batch: 8"),
+        (
+            "  - candidate_id: det_ir_raw_e50_candidate",
+            "  - candidate_id: det_ir_raw_e50_candidate\n"
+            "    candidate_id: det_ir_raw_e50_candidate",
+        ),
+    ],
+)
+def test_rejects_duplicate_yaml_mapping_keys(
+    tmp_path: Path,
+    original: str,
+    replacement: str,
+) -> None:
+    source = REAL_MATRIX.read_text(encoding="utf-8")
+    path = tmp_path / "duplicate.yaml"
+    path.write_text(source.replace(original, replacement, 1), encoding="utf-8")
+
+    with pytest.raises(DetectionOptimizationError, match="duplicate mapping key"):
         load_optimization_matrix(path)
 
 
@@ -220,6 +272,14 @@ def test_rejects_invalid_frozen_top_level_values(
     data[field] = value
 
     with pytest.raises(DetectionOptimizationError, match=message):
+        load_optimization_matrix(_write_matrix(tmp_path, data))
+
+
+def test_rejects_minimum_map50_gain_that_overflows_float(tmp_path: Path) -> None:
+    data = _matrix_data()
+    data["minimum_map50_gain"] = 10**400
+
+    with pytest.raises(DetectionOptimizationError, match="minimum_map50_gain"):
         load_optimization_matrix(_write_matrix(tmp_path, data))
 
 
