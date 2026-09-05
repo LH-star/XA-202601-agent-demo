@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import csv
 from dataclasses import dataclass, replace
+import hashlib
 import math
 from pathlib import Path
-from typing import Mapping
+from typing import Mapping, Sequence
 
 import yaml
 
@@ -22,6 +24,14 @@ _SEED = 20260705
 _SELECTION_SPLIT = "val"
 _MINIMUM_MAP50_GAIN = 0.005
 _EXECUTION_DEFAULTS = {"device": "0", "batch": 8, "workers": 4}
+_SPLITS = ("train", "val", "test")
+_FORMAL_SENSOR_COUNTS = {
+    "IR": {"train": 380, "val": 77, "test": 83},
+    "SAR": {"train": 160, "val": 27, "test": 23},
+}
+_FORMAL_RUN_PROJECT = "artifacts/runs/detection"
+_CANDIDATE_OUTPUT_PARENT = "artifacts/models/detection_candidates"
+_MATRIX_COMMAND_PATH = "detection/configs/detection_optimization_v1.yaml"
 _FORMAL_CONFIG_PATHS = {
     "IR": "detection/configs/det_ir_v1.yaml",
     "SAR": "detection/configs/det_sar_v1.yaml",
@@ -284,6 +294,13 @@ def _paths_overlap(first: Path, second: Path) -> bool:
     )
 
 
+def _relative_repository_path(path: Path, name: str) -> str:
+    try:
+        return path.relative_to(REPOSITORY_ROOT).as_posix()
+    except ValueError as exc:
+        raise DetectionOptimizationError(f"{name} must remain inside the repository") from exc
+
+
 def _formal_outputs(formal_configs: Mapping[str, Path]) -> dict[str, Path]:
     outputs: dict[str, Path] = {}
     for sensor, config_path in formal_configs.items():
@@ -294,6 +311,16 @@ def _formal_outputs(formal_configs: Mapping[str, Path]) -> dict[str, Path]:
         if formal.sensor_type != sensor:
             raise DetectionOptimizationError(
                 f"formal config for {sensor} declares sensor_type {formal.sensor_type}"
+            )
+        expected_output = (
+            REPOSITORY_ROOT
+            / "artifacts/models/detection"
+            / f"{formal.detector_id}_v1"
+        )
+        if formal.output_root != expected_output:
+            raise DetectionOptimizationError(
+                f"formal model directory for {sensor} must remain "
+                f"{expected_output.relative_to(REPOSITORY_ROOT).as_posix()}"
             )
         outputs[sensor] = formal.output_root.resolve()
     return outputs
@@ -337,10 +364,10 @@ def _validate_candidates(
             "candidate_id": candidate.candidate_id,
             "sensor_type": candidate.sensor_type,
             "process_version": candidate.process_version,
-            "data_yaml": candidate.data_yaml.relative_to(REPOSITORY_ROOT).as_posix(),
+            "data_yaml": _relative_repository_path(candidate.data_yaml, "data_yaml"),
             "epochs": candidate.epochs,
             "run_name": candidate.run_name,
-            "output_root": candidate.output_root.relative_to(REPOSITORY_ROOT).as_posix(),
+            "output_root": _relative_repository_path(candidate.output_root, "output_root"),
         }
         for candidate in candidates
     )
@@ -447,3 +474,453 @@ def build_candidate_config(
         batch=matrix.batch,
         workers=matrix.workers,
     )
+
+
+def _sha256(path: Path, name: str) -> str:
+    try:
+        digest = hashlib.sha256()
+        with path.open("rb") as stream:
+            for block in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(block)
+        return digest.hexdigest()
+    except OSError as exc:
+        raise DetectionOptimizationError(f"cannot hash {name}: {path}: {exc}") from exc
+
+
+def _resolved_strict_child(path: Path, parent: Path, name: str) -> Path:
+    repository = REPOSITORY_ROOT.resolve()
+    resolved_parent = parent.resolve()
+    if resolved_parent == repository or not resolved_parent.is_relative_to(repository):
+        raise DetectionOptimizationError(f"{name} parent has a symlink escape: {parent}")
+    resolved = path.resolve()
+    if resolved == resolved_parent or not resolved.is_relative_to(resolved_parent):
+        raise DetectionOptimizationError(f"{name} must remain strictly under {parent}")
+    return resolved
+
+
+def _validate_candidate_output_paths(
+    candidates: Sequence[CandidateDefinition],
+    formal_outputs: Mapping[str, Path],
+) -> None:
+    parent = REPOSITORY_ROOT / _CANDIDATE_OUTPUT_PARENT
+    resolved_outputs: list[tuple[str, Path]] = []
+    for definition in candidates:
+        if not isinstance(definition.output_root, Path):
+            raise DetectionOptimizationError("candidate output_root must be a path")
+        resolved_candidate = definition.output_root.resolve()
+        if any(
+            _paths_overlap(resolved_candidate, formal.resolve())
+            for formal in formal_outputs.values()
+        ):
+            raise DetectionOptimizationError(
+                f"candidate output_root overlaps a formal model directory: "
+                f"{definition.candidate_id}"
+            )
+        resolved = _resolved_strict_child(
+            definition.output_root,
+            parent,
+            "candidate output_root",
+        )
+        resolved_outputs.append((definition.candidate_id, resolved))
+    for index, (candidate_id, output) in enumerate(resolved_outputs):
+        if any(_paths_overlap(output, other) for _, other in resolved_outputs[index + 1 :]):
+            raise DetectionOptimizationError(
+                f"candidate output_root values overlap: {candidate_id}"
+            )
+
+
+def _validate_runtime_matrix(matrix: OptimizationMatrix) -> None:
+    if not isinstance(matrix, OptimizationMatrix):
+        raise DetectionOptimizationError("matrix must be an OptimizationMatrix")
+    _require_canonical_formal_configs(matrix.formal_configs)
+    formal_outputs = _formal_outputs(matrix.formal_configs)
+    _validate_candidate_output_paths(matrix.candidates, formal_outputs)
+    _validate_candidates(matrix.candidates, formal_outputs)
+    try:
+        current = load_optimization_matrix(matrix.source_path)
+    except DetectionOptimizationError as exc:
+        raise DetectionOptimizationError(f"matrix failed operation-time validation: {exc}") from exc
+    if current != matrix:
+        raise DetectionOptimizationError("matrix changed after load")
+
+
+def _validate_candidate_contract(
+    candidate: DetectionExperimentConfig,
+    definition: CandidateDefinition,
+    formal_outputs: Mapping[str, Path],
+) -> None:
+    expected_detector = {"IR": "det_ir", "SAR": "det_sar"}
+    if candidate.seed != _SEED:
+        raise DetectionOptimizationError(f"candidate seed must be {_SEED}: {definition.candidate_id}")
+    if candidate.base_model != "yolov8n.pt":
+        raise DetectionOptimizationError(
+            f"candidate base_model must be 'yolov8n.pt': {definition.candidate_id}"
+        )
+    if candidate.model_input_size != 640:
+        raise DetectionOptimizationError(
+            f"candidate model_input_size must be 640: {definition.candidate_id}"
+        )
+    if candidate.sensor_type not in expected_detector:
+        raise DetectionOptimizationError(
+            f"candidate sensor_type must be IR or SAR: {definition.candidate_id}"
+        )
+    if candidate.detector_id != expected_detector[candidate.sensor_type]:
+        raise DetectionOptimizationError(
+            f"candidate detector_id does not match sensor_type: {definition.candidate_id}"
+        )
+    if candidate.expected_split_counts != _FORMAL_SENSOR_COUNTS[candidate.sensor_type]:
+        raise DetectionOptimizationError(
+            f"candidate split counts do not match the formal sensor counts: "
+            f"{definition.candidate_id}"
+        )
+    expected_run_project = REPOSITORY_ROOT / _FORMAL_RUN_PROJECT
+    if candidate.run_project != expected_run_project:
+        raise DetectionOptimizationError(
+            f"candidate run_project must remain {_FORMAL_RUN_PROJECT}: "
+            f"{definition.candidate_id}"
+        )
+    _resolved_strict_child(
+        candidate.run_project,
+        REPOSITORY_ROOT / "artifacts/runs",
+        "candidate run_project",
+    )
+    if candidate.run_name != definition.run_name or definition.candidate_id not in candidate.run_name:
+        raise DetectionOptimizationError(
+            f"candidate run_name must be unique and contain candidate_id: "
+            f"{definition.candidate_id}"
+        )
+    _validate_candidate_output_paths((definition,), formal_outputs)
+
+
+def _load_dataset_yaml(path: Path) -> dict[str, object]:
+    if not path.is_file():
+        raise DetectionOptimizationError(f"dataset YAML does not exist: {path}")
+    try:
+        source = path.read_text(encoding="utf-8")
+        loaded = yaml.load(source, Loader=_NoDuplicateSafeLoader)
+    except (OSError, UnicodeError, yaml.YAMLError, ValueError) as exc:
+        raise DetectionOptimizationError(f"cannot read dataset YAML: {path}: {exc}") from exc
+    if not isinstance(loaded, dict):
+        raise DetectionOptimizationError(f"dataset YAML must be a mapping: {path}")
+    return dict(loaded)
+
+
+def _yolo_dataset_root(dataset: Mapping[str, object], yaml_path: Path) -> Path:
+    raw_path = dataset.get("path")
+    if raw_path is None:
+        return yaml_path.parent.resolve()
+    if not isinstance(raw_path, str) or not raw_path.strip():
+        raise DetectionOptimizationError("dataset YAML path must be a non-empty string")
+    path = Path(raw_path.strip())
+    if path.is_absolute():
+        return path.resolve()
+    return (REPOSITORY_ROOT / path).resolve()
+
+
+def _yolo_split_source(
+    dataset_root: Path,
+    value: object,
+    split: str,
+) -> Path:
+    if not isinstance(value, str) or not value.strip():
+        raise DetectionOptimizationError(f"dataset YAML missing {split} list")
+    path = Path(value.strip())
+    return (path if path.is_absolute() else dataset_root / path).resolve()
+
+
+def _yolo_list_entry_path(entry: str, list_path: Path) -> Path:
+    if entry.startswith("./") or entry.startswith(".\\"):
+        return (list_path.parent / entry[2:]).resolve()
+    path = Path(entry)
+    return (path if path.is_absolute() else REPOSITORY_ROOT / path).resolve()
+
+
+def _read_split_entries(list_path: Path, split: str) -> list[str]:
+    try:
+        lines = list_path.read_text(encoding="utf-8").strip().splitlines()
+    except (OSError, UnicodeError) as exc:
+        raise DetectionOptimizationError(f"cannot read {split} list: {list_path}") from exc
+    if any(not line for line in lines):
+        raise DetectionOptimizationError(f"{split} list contains an empty path")
+    return lines
+
+
+def _canonical_dataset_root(candidate: DetectionExperimentConfig) -> Path:
+    if candidate.process_version == "raw":
+        lexical_root = REPOSITORY_ROOT / "artifacts/yolo_dataset"
+    else:
+        lexical_root = REPOSITORY_ROOT / "artifacts/yolo_dataset_denoise_light"
+    root = _resolved_strict_child(
+        lexical_root,
+        REPOSITORY_ROOT / "artifacts",
+        "dataset root",
+    )
+    expected_yaml = root / "views" / candidate.sensor_type.lower() / "dataset.yaml"
+    if not candidate.data_path.resolve().is_relative_to(root):
+        raise DetectionOptimizationError(
+            f"candidate dataset YAML has a symlink escape: {candidate.data_path}"
+        )
+    if candidate.data_path.resolve() != expected_yaml.resolve():
+        raise DetectionOptimizationError(
+            f"candidate data_path is not the canonical {candidate.sensor_type} view"
+        )
+    return root
+
+
+def _validate_dataset_view(
+    candidate: DetectionExperimentConfig,
+) -> dict[str, list[tuple[Path, Path]]]:
+    dataset_root = _canonical_dataset_root(candidate)
+    dataset_path = candidate.data_path.resolve()
+    dataset = _load_dataset_yaml(dataset_path)
+    yolo_root = _yolo_dataset_root(dataset, dataset_path)
+    selected: dict[str, list[tuple[Path, Path]]] = {split: [] for split in _SPLITS}
+    seen: dict[Path, str] = {}
+    sensor_prefix = f"{candidate.sensor_type.lower()}_"
+    for split in _SPLITS:
+        list_path = _yolo_split_source(yolo_root, dataset.get(split), split)
+        expected_list = dataset_path.parent / f"{split}.txt"
+        resolved_view = dataset_path.parent.resolve()
+        if not expected_list.resolve().is_relative_to(resolved_view):
+            raise DetectionOptimizationError(
+                f"candidate {split}.txt has a symlink escape: {expected_list}"
+            )
+        if list_path != expected_list.resolve() or not list_path.is_file():
+            raise DetectionOptimizationError(
+                f"candidate dataset must provide canonical {split}.txt: {expected_list}"
+            )
+        entries = _read_split_entries(list_path, split)
+        expected_count = _FORMAL_SENSOR_COUNTS[candidate.sensor_type][split]
+        if len(entries) != expected_count:
+            raise DetectionOptimizationError(
+                f"{split} count mismatch: expected {expected_count}, got {len(entries)}"
+            )
+        expected_image_parent = (dataset_root / "images" / split).resolve()
+        expected_label_parent = (dataset_root / "labels" / split).resolve()
+        expected_labels: list[Path] = []
+        for entry in entries:
+            image = _yolo_list_entry_path(entry, list_path)
+            previous_split = seen.get(image)
+            if previous_split == split:
+                raise DetectionOptimizationError(f"duplicate dataset image path: {image}")
+            if previous_split is not None:
+                raise DetectionOptimizationError(
+                    f"cross-split leakage for dataset image: {image}"
+                )
+            seen[image] = split
+            if not image.is_relative_to(expected_image_parent):
+                raise DetectionOptimizationError(
+                    f"dataset image path escapes the canonical {split} directory: {image}"
+                )
+            if not image.name.casefold().startswith(sensor_prefix):
+                raise DetectionOptimizationError(
+                    f"dataset row has wrong sensor for {candidate.sensor_type}: {image.name}"
+                )
+            if not image.is_file():
+                raise DetectionOptimizationError(f"dataset image does not exist: {image}")
+            relative = image.relative_to(expected_image_parent)
+            label = (expected_label_parent / relative).with_suffix(".txt").resolve()
+            expected_labels.append(label)
+            selected[split].append((image, label))
+
+        missing_labels = [path for path in expected_labels if not path.is_file()]
+        if missing_labels:
+            try:
+                actual_sensor_labels = [
+                    path
+                    for path in expected_label_parent.glob(f"{sensor_prefix}*.txt")
+                    if path.is_file()
+                ]
+            except OSError as exc:
+                raise DetectionOptimizationError(
+                    f"cannot inspect dataset labels: {expected_label_parent}"
+                ) from exc
+            if len(actual_sensor_labels) == len(expected_labels):
+                raise DetectionOptimizationError(
+                    f"image-label stem mismatch: {missing_labels[0]}"
+                )
+            raise DetectionOptimizationError(
+                f"dataset label does not exist: {missing_labels[0]}"
+            )
+    return selected
+
+
+def _manifest_path(
+    dataset_root: Path,
+    value: str | None,
+    field: str,
+    split: str,
+) -> Path:
+    if not isinstance(value, str) or not value:
+        raise DetectionOptimizationError(f"processed manifest missing {field}")
+    path = Path(value)
+    if path.is_absolute() or ".." in path.parts:
+        raise DetectionOptimizationError(f"processed manifest {field} must be portable")
+    resolved = (dataset_root / path).resolve()
+    expected_parent = (dataset_root / ("images" if field == "image_path" else "labels") / split).resolve()
+    if not resolved.is_relative_to(expected_parent):
+        raise DetectionOptimizationError(f"processed manifest {field} escapes {split}")
+    return resolved
+
+
+def _validate_processed_manifest(
+    dataset_root: Path,
+    sensor_type: str,
+    selected: Mapping[str, Sequence[tuple[Path, Path]]],
+) -> None:
+    metadata = (
+        dataset_root / "split_manifest.csv",
+        dataset_root / "split_manifest.json",
+        dataset_root / "augmentation_report.md",
+    )
+    for path in metadata:
+        if not path.is_file():
+            raise DetectionOptimizationError(f"processed dataset requires {path.name}: {path}")
+        if not path.resolve().is_relative_to(dataset_root.resolve()):
+            raise DetectionOptimizationError(
+                f"processed dataset metadata has a symlink escape: {path}"
+            )
+
+    manifest_path = metadata[0]
+    required = {
+        "image_path",
+        "label_path",
+        "filename",
+        "split",
+        "sensor_type",
+        "image_sha256",
+        "label_sha256",
+    }
+    try:
+        with manifest_path.open(newline="", encoding="utf-8") as stream:
+            reader = csv.DictReader(stream)
+            if not required.issubset(reader.fieldnames or ()):
+                raise DetectionOptimizationError(
+                    "processed split_manifest.csv has missing required fields"
+                )
+            rows = list(reader)
+    except (OSError, UnicodeError, csv.Error) as exc:
+        raise DetectionOptimizationError(
+            f"cannot read processed split_manifest.csv: {manifest_path}"
+        ) from exc
+
+    rows_by_image: dict[Path, dict[str, str]] = {}
+    for row in rows:
+        split = row.get("split", "")
+        if split not in _SPLITS:
+            raise DetectionOptimizationError(
+                f"processed manifest has invalid split: {split!r}"
+            )
+        image = _manifest_path(dataset_root, row.get("image_path"), "image_path", split)
+        label = _manifest_path(dataset_root, row.get("label_path"), "label_path", split)
+        if image in rows_by_image:
+            raise DetectionOptimizationError(f"processed manifest has duplicate image: {image}")
+        if image.stem != label.stem:
+            raise DetectionOptimizationError(f"processed manifest image-label stem mismatch: {image}")
+        rows_by_image[image] = row
+
+    selected_images: set[Path] = set()
+    for split, pairs in selected.items():
+        for image, label in pairs:
+            selected_images.add(image)
+            row = rows_by_image.get(image)
+            if row is None or row.get("filename") != image.name:
+                raise DetectionOptimizationError(
+                    f"processed manifest membership mismatch: {image}"
+                )
+            if row.get("split") != split:
+                raise DetectionOptimizationError(
+                    f"processed manifest split mismatch: {image}"
+                )
+            if row.get("sensor_type") != sensor_type:
+                raise DetectionOptimizationError(
+                    f"processed manifest wrong sensor for {image}"
+                )
+            manifest_label = _manifest_path(
+                dataset_root, row.get("label_path"), "label_path", split
+            )
+            if manifest_label != label:
+                raise DetectionOptimizationError(
+                    f"processed manifest label membership mismatch: {image}"
+                )
+            if _sha256(image, "processed image") != row.get("image_sha256"):
+                raise DetectionOptimizationError(f"processed image SHA256 mismatch: {image}")
+            if _sha256(label, "processed label") != row.get("label_sha256"):
+                raise DetectionOptimizationError(f"processed label SHA256 mismatch: {label}")
+
+    sensor_manifest_images = {
+        image
+        for image, row in rows_by_image.items()
+        if row.get("sensor_type") == sensor_type
+    }
+    if sensor_manifest_images != selected_images:
+        raise DetectionOptimizationError(
+            f"processed manifest membership does not match the {sensor_type} view"
+        )
+
+
+def build_execution_plan(
+    matrix: OptimizationMatrix,
+    *,
+    require_datasets: bool = True,
+) -> dict[str, object]:
+    """Build a deterministic validation-only plan after strict candidate preflight."""
+    _validate_runtime_matrix(matrix)
+    formal_outputs = _formal_outputs(matrix.formal_configs)
+    planned_candidates: list[dict[str, object]] = []
+    validated_datasets: set[tuple[Path, str, str]] = set()
+    for definition in sorted(matrix.candidates, key=lambda item: item.candidate_id):
+        candidate = build_candidate_config(matrix, definition.candidate_id)
+        _validate_candidate_contract(candidate, definition, formal_outputs)
+        if require_datasets:
+            dataset_key = (
+                candidate.data_path.resolve(),
+                candidate.sensor_type,
+                candidate.process_version,
+            )
+            if dataset_key not in validated_datasets:
+                selected = _validate_dataset_view(candidate)
+                if candidate.process_version != "raw":
+                    _validate_processed_manifest(
+                        candidate.data_path.parents[2].resolve(),
+                        candidate.sensor_type,
+                        selected,
+                    )
+                validated_datasets.add(dataset_key)
+        planned_candidates.append(
+            {
+                "candidate_id": definition.candidate_id,
+                "sensor_type": candidate.sensor_type,
+                "detector_id": candidate.detector_id,
+                "process_version": candidate.process_version,
+                "data_yaml": _relative_repository_path(candidate.data_path, "data_yaml"),
+                "epochs": candidate.epochs,
+                "seed": candidate.seed,
+                "base_model": candidate.base_model,
+                "model_input_size": candidate.model_input_size,
+                "run_project": _relative_repository_path(
+                    candidate.run_project, "run_project"
+                ),
+                "run_name": candidate.run_name,
+                "output_root": _relative_repository_path(
+                    candidate.output_root, "output_root"
+                ),
+                "command": (
+                    "python -m tools.run_detection_optimization train --matrix "
+                    f"{_MATRIX_COMMAND_PATH} --candidate {definition.candidate_id}"
+                ),
+            }
+        )
+    return {
+        "matrix_sha256": _sha256(matrix.source_path, "optimization matrix"),
+        "seed": matrix.seed,
+        "selection_split": matrix.selection_split,
+        "minimum_map50_gain": matrix.minimum_map50_gain,
+        "test_access": False,
+        "execution": {
+            "device": matrix.device,
+            "batch": matrix.batch,
+            "workers": matrix.workers,
+        },
+        "candidates": planned_candidates,
+    }

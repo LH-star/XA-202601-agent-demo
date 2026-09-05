@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 from copy import deepcopy
+import csv
 from dataclasses import fields
+import hashlib
+import json
 import math
 from pathlib import Path
 
@@ -11,10 +14,12 @@ import pytest
 import yaml
 
 import detection.optimization as optimization
+import detection.experiment as experiment
 from detection.experiment import load_experiment_config
 from detection.optimization import (
     DetectionOptimizationError,
     build_candidate_config,
+    build_execution_plan,
     load_optimization_matrix,
 )
 
@@ -27,6 +32,10 @@ EXPECTED_IDS = (
     "det_sar_raw_e50_candidate",
     "det_sar_denoise_light_e50_candidate",
 )
+SPLIT_COUNTS = {
+    "IR": {"train": 380, "val": 77, "test": 83},
+    "SAR": {"train": 160, "val": 27, "test": 23},
+}
 
 
 def _matrix_data() -> dict[str, object]:
@@ -99,6 +108,101 @@ def _write_matrix(tmp_path: Path, data: object) -> Path:
     path = tmp_path / "matrix.yaml"
     path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
     return path
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _write_sensor_view(
+    dataset_root: Path,
+    sensor: str,
+    *,
+    processed: bool = False,
+) -> list[dict[str, str]]:
+    view_root = dataset_root / "views" / sensor.lower()
+    view_root.mkdir(parents=True, exist_ok=True)
+    manifest_rows: list[dict[str, str]] = []
+    for split, count in SPLIT_COUNTS[sensor].items():
+        entries: list[str] = []
+        for index in range(count):
+            filename = f"{sensor.lower()}_{split}_{index:04d}.png"
+            image = dataset_root / "images" / split / filename
+            label = dataset_root / "labels" / split / f"{Path(filename).stem}.txt"
+            image.parent.mkdir(parents=True, exist_ok=True)
+            label.parent.mkdir(parents=True, exist_ok=True)
+            image.write_bytes(f"{sensor}-{split}-{index}-image".encode())
+            label.write_text(f"0 0.5 0.5 0.2 0.2 # {index}\n", encoding="utf-8")
+            entries.append(f"./../../images/{split}/{filename}")
+            if processed:
+                manifest_rows.append(
+                    {
+                        "image_path": image.relative_to(dataset_root).as_posix(),
+                        "label_path": label.relative_to(dataset_root).as_posix(),
+                        "filename": filename,
+                        "split": split,
+                        "sensor_type": sensor,
+                        "image_sha256": _sha256(image),
+                        "label_sha256": _sha256(label),
+                    }
+                )
+        (view_root / f"{split}.txt").write_text(
+            "\n".join(entries) + "\n",
+            encoding="utf-8",
+        )
+    (view_root / "dataset.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "train": "train.txt",
+                "val": "val.txt",
+                "test": "test.txt",
+                "names": {0: "target"},
+            },
+            sort_keys=False,
+        ),
+        encoding="utf-8",
+    )
+    return manifest_rows
+
+
+def _write_processed_metadata(root: Path, rows: list[dict[str, str]]) -> None:
+    with (root / "split_manifest.csv").open("w", newline="", encoding="utf-8") as stream:
+        writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+    (root / "split_manifest.json").write_text("{}\n", encoding="utf-8")
+    (root / "augmentation_report.md").write_text("# synthetic\n", encoding="utf-8")
+
+
+@pytest.fixture
+def synthetic_repository(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[Path, optimization.OptimizationMatrix]:
+    repository = tmp_path / "repository"
+    config_root = repository / "detection" / "configs"
+    config_root.mkdir(parents=True)
+    for name in ("det_ir_v1.yaml", "det_sar_v1.yaml", "detection_optimization_v1.yaml"):
+        source = ROOT / "detection" / "configs" / name
+        (config_root / name).write_bytes(source.read_bytes())
+    monkeypatch.setattr(optimization, "REPOSITORY_ROOT", repository)
+    monkeypatch.setattr(experiment, "REPOSITORY_ROOT", repository)
+    matrix = load_optimization_matrix(config_root / "detection_optimization_v1.yaml")
+    return repository, matrix
+
+
+@pytest.fixture
+def complete_synthetic_repository(
+    synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+) -> tuple[Path, optimization.OptimizationMatrix]:
+    repository, matrix = synthetic_repository
+    raw_root = repository / "artifacts" / "yolo_dataset"
+    _write_sensor_view(raw_root, "IR")
+    _write_sensor_view(raw_root, "SAR")
+    processed_root = repository / "artifacts" / "yolo_dataset_denoise_light"
+    rows = _write_sensor_view(processed_root, "SAR", processed=True)
+    _write_processed_metadata(processed_root, rows)
+    return repository, matrix
 
 
 def test_loads_real_matrix_with_exact_order_defaults_and_rooted_paths() -> None:
@@ -462,3 +566,341 @@ def test_rejects_incorrect_exact_candidate_mapping(
 
     with pytest.raises(DetectionOptimizationError, match="candidate matrix"):
         load_optimization_matrix(_write_matrix(tmp_path, data))
+
+
+def test_execution_plan_is_validation_only_deterministic_and_sorted(
+    synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+) -> None:
+    repository, matrix = synthetic_repository
+
+    first = build_execution_plan(matrix, require_datasets=False)
+    second = build_execution_plan(matrix, require_datasets=False)
+
+    assert first == second
+    assert first["matrix_sha256"] == _sha256(matrix.source_path)
+    assert first["seed"] == 20260705
+    assert first["selection_split"] == "val"
+    assert first["minimum_map50_gain"] == pytest.approx(0.005)
+    assert first["test_access"] is False
+    assert first["execution"] == {"device": "0", "batch": 8, "workers": 4}
+    candidates = first["candidates"]
+    assert isinstance(candidates, list)
+    assert [item["candidate_id"] for item in candidates] == sorted(EXPECTED_IDS)
+    assert [item["command"] for item in candidates] == [
+        "python -m tools.run_detection_optimization train --matrix "
+        "detection/configs/detection_optimization_v1.yaml --candidate "
+        f"{candidate_id}"
+        for candidate_id in sorted(EXPECTED_IDS)
+    ]
+    assert all(item["run_project"] == "artifacts/runs/detection" for item in candidates)
+    assert all("detection.evaluate" not in item["command"] for item in candidates)
+    assert not (repository / "artifacts").exists()
+
+
+def test_execution_plan_is_recursive_strict_json(
+    synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+) -> None:
+    _repository, matrix = synthetic_repository
+
+    plan = build_execution_plan(matrix, require_datasets=False)
+
+    def assert_strict_json(value: object) -> None:
+        if isinstance(value, dict):
+            assert all(type(key) is str and key for key in value)
+            for item in value.values():
+                assert_strict_json(item)
+        elif isinstance(value, list):
+            for item in value:
+                assert_strict_json(item)
+        else:
+            assert value is None or type(value) in {str, int, float, bool}
+
+    assert_strict_json(plan)
+    assert json.dumps(plan, sort_keys=True, allow_nan=False)
+
+
+def test_plan_requires_candidate_dataset_when_requested(
+    synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+) -> None:
+    _repository, matrix = synthetic_repository
+
+    with pytest.raises(DetectionOptimizationError, match="dataset YAML does not exist"):
+        build_execution_plan(matrix)
+
+
+def test_valid_raw_and_processed_datasets_pass_preflight(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+) -> None:
+    _repository, matrix = complete_synthetic_repository
+
+    plan = build_execution_plan(matrix)
+
+    assert len(plan["candidates"]) == 4
+
+
+def test_plan_rejects_wrong_formal_count(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+) -> None:
+    repository, matrix = complete_synthetic_repository
+    train_list = repository / "artifacts/yolo_dataset/views/ir/train.txt"
+    entries = train_list.read_text(encoding="utf-8").splitlines()
+    train_list.write_text("\n".join(entries[:-1]) + "\n", encoding="utf-8")
+
+    with pytest.raises(DetectionOptimizationError, match="train count mismatch"):
+        build_execution_plan(matrix)
+
+
+@pytest.mark.parametrize("mode", ["duplicate", "leak"])
+def test_plan_rejects_duplicate_or_cross_split_dataset_entries(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+    mode: str,
+) -> None:
+    repository, matrix = complete_synthetic_repository
+    view = repository / "artifacts/yolo_dataset/views/ir"
+    if mode == "duplicate":
+        entries = (view / "train.txt").read_text(encoding="utf-8").splitlines()
+        entries[-1] = entries[0]
+        (view / "train.txt").write_text("\n".join(entries) + "\n", encoding="utf-8")
+        message = "duplicate dataset image path"
+    else:
+        train_entry = (view / "train.txt").read_text(encoding="utf-8").splitlines()[0]
+        val_entries = (view / "val.txt").read_text(encoding="utf-8").splitlines()
+        val_entries[-1] = train_entry
+        (view / "val.txt").write_text("\n".join(val_entries) + "\n", encoding="utf-8")
+        message = "cross-split leakage"
+
+    with pytest.raises(DetectionOptimizationError, match=message):
+        build_execution_plan(matrix)
+
+
+def test_plan_rejects_wrong_sensor_dataset_row(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+) -> None:
+    repository, matrix = complete_synthetic_repository
+    view = repository / "artifacts/yolo_dataset/views/ir"
+    entries = (view / "train.txt").read_text(encoding="utf-8").splitlines()
+    entries[-1] = "./../../images/train/sar_train_0000.png"
+    (view / "train.txt").write_text("\n".join(entries) + "\n", encoding="utf-8")
+
+    with pytest.raises(DetectionOptimizationError, match="wrong sensor"):
+        build_execution_plan(matrix)
+
+
+def test_plan_rejects_missing_dataset_image(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+) -> None:
+    repository, matrix = complete_synthetic_repository
+    (repository / "artifacts/yolo_dataset/images/test/ir_test_0000.png").unlink()
+
+    with pytest.raises(DetectionOptimizationError, match="image does not exist"):
+        build_execution_plan(matrix)
+
+
+def test_plan_rejects_image_label_stem_mismatch(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+) -> None:
+    repository, matrix = complete_synthetic_repository
+    label = repository / "artifacts/yolo_dataset/labels/test/ir_test_0000.txt"
+    label.rename(label.with_name("ir_test_wrong.txt"))
+
+    with pytest.raises(DetectionOptimizationError, match="image-label stem mismatch"):
+        build_execution_plan(matrix)
+
+
+def test_plan_rejects_missing_dataset_label(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+) -> None:
+    repository, matrix = complete_synthetic_repository
+    (repository / "artifacts/yolo_dataset/labels/test/ir_test_0000.txt").unlink()
+
+    with pytest.raises(DetectionOptimizationError, match="label does not exist"):
+        build_execution_plan(matrix)
+
+
+def test_plan_rejects_processed_manifest_membership_mismatch(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+) -> None:
+    repository, matrix = complete_synthetic_repository
+    manifest = repository / "artifacts/yolo_dataset_denoise_light/split_manifest.csv"
+    rows = list(csv.DictReader(manifest.read_text(encoding="utf-8").splitlines()))
+    rows[0]["filename"] = "not_the_selected_image.png"
+    with manifest.open("w", newline="", encoding="utf-8") as stream:
+        writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+
+    with pytest.raises(DetectionOptimizationError, match="manifest.*membership"):
+        build_execution_plan(matrix)
+
+
+def test_plan_rejects_processed_manifest_wrong_sensor(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+) -> None:
+    repository, matrix = complete_synthetic_repository
+    manifest = repository / "artifacts/yolo_dataset_denoise_light/split_manifest.csv"
+    rows = list(csv.DictReader(manifest.read_text(encoding="utf-8").splitlines()))
+    rows[0]["sensor_type"] = "IR"
+    with manifest.open("w", newline="", encoding="utf-8") as stream:
+        writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+
+    with pytest.raises(DetectionOptimizationError, match="wrong sensor"):
+        build_execution_plan(matrix)
+
+
+@pytest.mark.parametrize(
+    ("kind", "message"),
+    [("image", "image SHA256 mismatch"), ("label", "label SHA256 mismatch")],
+)
+def test_plan_rejects_altered_processed_content(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+    kind: str,
+    message: str,
+) -> None:
+    repository, matrix = complete_synthetic_repository
+    suffix = ".png" if kind == "image" else ".txt"
+    path = (
+        repository
+        / "artifacts/yolo_dataset_denoise_light"
+        / f"{kind}s/train/sar_train_0000{suffix}"
+    )
+    path.write_bytes(b"altered")
+
+    with pytest.raises(DetectionOptimizationError, match=message):
+        build_execution_plan(matrix)
+
+
+@pytest.mark.parametrize(
+    "metadata_name",
+    ["split_manifest.csv", "split_manifest.json", "augmentation_report.md"],
+)
+def test_plan_requires_processed_metadata(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+    metadata_name: str,
+) -> None:
+    repository, matrix = complete_synthetic_repository
+    (repository / "artifacts/yolo_dataset_denoise_light" / metadata_name).unlink()
+
+    with pytest.raises(DetectionOptimizationError, match=metadata_name):
+        build_execution_plan(matrix)
+
+
+def test_plan_rejects_formal_output_overlap_after_load(
+    synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+) -> None:
+    repository, matrix = synthetic_repository
+    object.__setattr__(
+        matrix.candidates[0],
+        "output_root",
+        repository / "artifacts/models/detection/det_ir_v1",
+    )
+
+    with pytest.raises(DetectionOptimizationError, match="formal model directory"):
+        build_execution_plan(matrix, require_datasets=False)
+
+
+def test_plan_rejects_output_path_escape_after_load(
+    synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+) -> None:
+    repository, matrix = synthetic_repository
+    object.__setattr__(matrix.candidates[0], "output_root", repository.parent / "escape")
+
+    with pytest.raises(DetectionOptimizationError, match="output_root"):
+        build_execution_plan(matrix, require_datasets=False)
+
+
+def test_plan_rejects_output_symlink_escape_after_load(
+    synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+) -> None:
+    repository, matrix = synthetic_repository
+    output_parent = repository / "artifacts/models/detection_candidates"
+    output_parent.parent.mkdir(parents=True)
+    outside = repository.parent / "outside"
+    outside.mkdir()
+    try:
+        output_parent.symlink_to(outside, target_is_directory=True)
+    except OSError as exc:
+        pytest.skip(f"directory symlinks unavailable: {exc}")
+
+    with pytest.raises(DetectionOptimizationError, match="symlink escape"):
+        build_execution_plan(matrix, require_datasets=False)
+
+
+def test_plan_rejects_dataset_list_symlink_escape(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+) -> None:
+    repository, matrix = complete_synthetic_repository
+    list_path = repository / "artifacts/yolo_dataset/views/ir/train.txt"
+    outside = repository.parent / "outside-train.txt"
+    outside.write_bytes(list_path.read_bytes())
+    list_path.unlink()
+    try:
+        list_path.symlink_to(outside)
+    except OSError as exc:
+        pytest.skip(f"file symlinks unavailable: {exc}")
+
+    with pytest.raises(DetectionOptimizationError, match="symlink escape"):
+        build_execution_plan(matrix)
+
+
+@pytest.mark.parametrize(
+    ("original", "replacement", "message"),
+    [
+        ("base_model: yolov8n.pt", "base_model: yolov8s.pt", "base_model"),
+        (
+            "run_project: artifacts/runs/detection",
+            "run_project: artifacts/runs/detection_optimization_v1",
+            "run_project",
+        ),
+    ],
+)
+def test_plan_revalidates_formal_candidate_contract_at_operation_time(
+    synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+    original: str,
+    replacement: str,
+    message: str,
+) -> None:
+    _repository, matrix = synthetic_repository
+    formal_path = matrix.formal_configs["IR"]
+    formal_path.write_text(
+        formal_path.read_text(encoding="utf-8").replace(original, replacement),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(DetectionOptimizationError, match=message):
+        build_execution_plan(matrix, require_datasets=False)
+
+
+def test_plan_rejects_mutated_formal_model_directory(
+    synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+) -> None:
+    _repository, matrix = synthetic_repository
+    formal_path = matrix.formal_configs["IR"]
+    formal_path.write_text(
+        formal_path.read_text(encoding="utf-8").replace(
+            "artifact_dir: artifacts/models/detection/det_ir_v1",
+            "artifact_dir: artifacts/models/other/det_ir_v1",
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(DetectionOptimizationError, match="formal model directory"):
+        build_execution_plan(matrix, require_datasets=False)
+
+
+def test_plan_rejects_post_load_matrix_mutation(
+    synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+) -> None:
+    _repository, matrix = synthetic_repository
+    object.__setattr__(matrix, "seed", 1)
+
+    with pytest.raises(DetectionOptimizationError, match="matrix changed after load"):
+        build_execution_plan(matrix, require_datasets=False)
+
+
+def test_execution_plan_does_not_reference_test_evaluator() -> None:
+    source = Path(optimization.__file__).read_text(encoding="utf-8")
+
+    assert "detection.evaluate" not in source
+    assert "evaluate_detector" not in source

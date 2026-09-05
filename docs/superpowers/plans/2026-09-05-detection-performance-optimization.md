@@ -274,7 +274,7 @@ candidate.model_input_size == 640
 candidate.sensor_type in {"IR", "SAR"}
 candidate.detector_id == {"IR": "det_ir", "SAR": "det_sar"}[candidate.sensor_type]
 candidate.output_root.is_relative_to(REPOSITORY_ROOT / "artifacts/models/detection_candidates")
-candidate.run_project == REPOSITORY_ROOT / "artifacts/runs/detection_optimization_v1"
+candidate.run_project == REPOSITORY_ROOT / "artifacts/runs/detection"
 ```
 
 When `require_datasets=True`, require each dataset YAML plus its `train.txt`, `val.txt`, and `test.txt`. Require the list lengths to equal the formal sensor counts. For non-raw candidates also require `split_manifest.csv`, `split_manifest.json`, and `augmentation_report.md` at the processed dataset root; verify every sensor-view image and label exists and matches the SHA256 stored in `split_manifest.csv`.
