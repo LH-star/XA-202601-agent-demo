@@ -1,0 +1,143 @@
+# Detection Performance Optimization v1 Design
+
+## Objective
+
+Improve the base IR/SAR detector candidates before the official hidden test is
+released, while preserving the current frozen models and avoiding test-set
+tuning. The first optimization round focuses on the highest-confidence gap in
+the current system: both formal detectors use YOLOv8n with only 10 training
+epochs.
+
+This round produces reproducible candidate training plans and validation-only
+comparison evidence. It does not promote a model, change the model registry,
+replace an ONNX/OM file, or modify the Ascend 310B4 release.
+
+## Current Evidence
+
+- `det_ir_v1`: frozen R1 test mAP50 `0.821255`, trained for 10 epochs.
+- `det_sar_v1`: frozen R1 test mAP50 `0.816382`, trained for 10 epochs.
+- Full anonymous Ascend pipeline: `9.760134 FPS` with the current frozen model
+  set.
+- Raw remains the default preprocessing path. Earlier denoise experiments only
+  justify a SAR denoise-light candidate, not a global default.
+- The R1 test split has already been used for formal evidence and must not be
+  used for candidate selection or threshold tuning.
+
+## Considered Approaches
+
+1. **Conservative YOLOv8n candidate matrix (selected).** Keep architecture and
+   image size fixed, vary training duration and one justified SAR preprocessing
+   candidate. This isolates whether under-training is the main limitation and
+   preserves the best chance of retaining board FPS.
+2. **Grouped cross-validation first.** Provides stronger uncertainty estimates,
+   but multiplies GPU training cost before establishing whether longer training
+   gives a meaningful gain.
+3. **Larger detector or ensemble.** May improve accuracy, but changes deployment
+   cost and risks reducing the already measured full-path FPS. It is deferred
+   until YOLOv8n improvements are exhausted.
+
+## Candidate Matrix
+
+The first round contains exactly four independently named candidates:
+
+| Candidate | Sensor | Input | Epochs | Purpose |
+|---|---|---|---:|---|
+| `det_ir_raw_e50_candidate` | IR | raw | 50 | Test whether the 10-epoch IR model is under-trained |
+| `det_ir_raw_e100_candidate` | IR | raw | 100 | Measure whether additional training improves validation mAP50 |
+| `det_sar_raw_e50_candidate` | SAR | raw | 50 | Establish a longer-training SAR reference |
+| `det_sar_denoise_light_e50_candidate` | SAR | denoise_light | 50 | Test the only preprocessing direction supported by earlier evidence |
+
+All candidates retain YOLOv8n, `imgsz=640`, seed `20260705`, class order from
+the canonical dataset configuration, and sensor-specific data views. Artifact
+and run names contain `candidate`; they cannot collide with `det_ir_v1` or
+`det_sar_v1`.
+
+## Data Boundary
+
+- Base candidates train only on canonical R1 `train` rows.
+- Model selection uses only canonical R1 `val` rows: IR `77`, SAR `27`.
+- R1 `test` rows are not read by the optimization runner or leaderboard.
+- The denoise-light dataset is generated as a new artifact and preserves the
+  canonical split and labels. It never overwrites raw images.
+- IR and SAR are independent modalities. No pairing, synchronized augmentation,
+  or cross-modal fusion is introduced.
+- R2 incremental data is outside this first optimization round. Its grouped
+  cross-validation will be a separate change so that base and incremental
+  evidence cannot be mixed accidentally.
+
+## Components
+
+### Candidate Configurations
+
+Add four YAML files under `detection/configs/candidates/`. They use the existing
+`DetectionExperimentConfig` and `python -m detection.train` entry point. No new
+training framework is introduced.
+
+### Optimization Plan Validator
+
+Add a small project-owned tool that loads the four candidate configurations and
+performs a read-only preflight:
+
+- candidate IDs, output roots, and run names are unique;
+- all configs use `base_split_v1`, seed `20260705`, YOLOv8n and `imgsz=640`;
+- IR configs use only the canonical IR view;
+- SAR raw and denoise-light configs use their declared SAR views;
+- no candidate output resolves inside a formal model directory;
+- no command references the frozen test evaluator.
+
+The tool emits a strict JSON execution plan under `artifacts/`, including exact
+commands and configuration hashes. It does not train unless the operator
+explicitly requests execution.
+
+### Validation Leaderboard
+
+Add a second read-only operation that consumes each candidate's training
+`metrics.json`, verifies `split == "val"`, sensor identity, candidate ID,
+configuration hash, weight hash, and finite metrics, then writes a strict JSON
+leaderboard under `artifacts/`.
+
+Candidates are ranked independently per sensor by validation mAP50. The report
+also records precision, recall and mAP50-95. It makes no registry or Pipeline
+change and uses status `candidate_comparison_complete`, never `promoted`.
+
+## Selection Gate
+
+A candidate becomes eligible for a later promotion review only when:
+
+1. its validation mAP50 exceeds the corresponding frozen model's validation
+   mAP50 by at least `0.005`;
+2. all provenance and finite-value checks pass;
+3. its run used the declared canonical sensor view;
+4. it has not read the R1 test split.
+
+Eligibility is not promotion. A separate later review must perform the one-time
+test evaluation, ONNX parity, Ascend OM conversion, semantic parity and board
+benchmark before replacing any formal resource.
+
+## Failure Handling
+
+- Missing datasets or metrics fail before any comparison is written.
+- Existing run or artifact directories are rejected unless the existing
+  explicit overwrite behavior is selected by the operator.
+- A mismatched split, sensor, model ID, config hash or weight hash is a hard
+  error.
+- NaN and Infinity are rejected before serialization; final JSON uses
+  `allow_nan=False`.
+- Partial candidate results may be reported as missing, but can never be ranked
+  as eligible.
+
+## Testing
+
+Tests will cover configuration uniqueness, immutable formal paths, forbidden
+test references, deterministic plan output, strict JSON, missing/malformed
+metrics, provenance drift, non-finite values, per-sensor ranking, and the
+`+0.005` eligibility gate. Existing detection experiment tests remain the source
+of truth for training, split validation and artifact writing.
+
+## Deliverables
+
+- Four candidate YAML configurations.
+- A deterministic validation-only execution plan and preflight command.
+- A validation leaderboard command with auditable eligibility reasons.
+- Focused tests and a short update to the detection module instructions.
+- No trained weights or generated datasets committed to Git.
