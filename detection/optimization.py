@@ -13,6 +13,7 @@ from pathlib import Path
 import re
 import shutil
 import stat
+import sys
 import tempfile
 from typing import Callable, Mapping, Sequence
 
@@ -47,6 +48,7 @@ _FORMAL_CONFIG_PATHS = {
     "IR": "detection/configs/det_ir_v1.yaml",
     "SAR": "detection/configs/det_sar_v1.yaml",
 }
+_FROZEN_SPLIT_CONFIG = "configs/data_split_v1.yaml"
 _TOP_LEVEL_KEYS = {
     "version",
     "seed",
@@ -754,6 +756,77 @@ def _load_dataset_yaml(path: Path) -> dict[str, object]:
     return dict(loaded)
 
 
+def _frozen_class_names() -> tuple[str, ...]:
+    path = REPOSITORY_ROOT / _FROZEN_SPLIT_CONFIG
+    config = _load_dataset_yaml(path)
+    classes = config.get("classes")
+    if (
+        not isinstance(classes, list)
+        or not classes
+        or any(not isinstance(name, str) or not name for name in classes)
+        or len(set(classes)) != len(classes)
+    ):
+        raise DetectionOptimizationError(
+            "frozen class configuration must contain unique non-empty classes"
+        )
+    return tuple(classes)
+
+
+def _dataset_class_names(dataset: Mapping[str, object]) -> tuple[str, ...]:
+    value = dataset.get("names")
+    if isinstance(value, list):
+        entries = list(enumerate(value))
+    elif isinstance(value, dict):
+        entries = list(value.items())
+        if [key for key, _name in entries] != list(range(len(entries))):
+            raise DetectionOptimizationError(
+                "dataset YAML names keys must be ordered and contiguous from zero"
+            )
+    else:
+        raise DetectionOptimizationError("dataset YAML names must be a list or mapping")
+
+    names: list[str] = []
+    for key, name in entries:
+        if isinstance(key, bool) or not isinstance(key, int):
+            raise DetectionOptimizationError("dataset YAML names keys must be integers")
+        if not isinstance(name, str) or not name:
+            raise DetectionOptimizationError(
+                "dataset YAML names values must be non-empty strings"
+            )
+        names.append(name)
+    if not names or len(set(names)) != len(names):
+        raise DetectionOptimizationError("dataset YAML names must be unique")
+    return tuple(names)
+
+
+def _class_mapping_evidence(
+    dataset: Mapping[str, object], dataset_path: Path
+) -> dict[str, str]:
+    names = _dataset_class_names(dataset)
+    canonical_names = _frozen_class_names()
+    if names != canonical_names:
+        raise DetectionOptimizationError(
+            "dataset YAML names do not match the frozen class order"
+        )
+    nc = dataset.get("nc")
+    if nc is not None and (
+        isinstance(nc, bool) or not isinstance(nc, int) or nc != len(names)
+    ):
+        raise DetectionOptimizationError(
+            "dataset YAML nc does not match the frozen class count"
+        )
+    encoded_names = json.dumps(
+        list(canonical_names),
+        ensure_ascii=False,
+        separators=(",", ":"),
+        allow_nan=False,
+    ).encode("utf-8")
+    return {
+        "dataset_yaml_sha256": _sha256(dataset_path, "candidate dataset YAML"),
+        "class_mapping_sha256": hashlib.sha256(encoded_names).hexdigest(),
+    }
+
+
 def _yolo_dataset_root(dataset: Mapping[str, object], yaml_path: Path) -> Path:
     raw_path = dataset.get("path")
     if raw_path is None:
@@ -829,10 +902,11 @@ def _canonical_split_directory(dataset_root: Path, kind: str, split: str) -> Pat
 
 def _validate_dataset_view(
     candidate: DetectionExperimentConfig,
-) -> dict[str, list[tuple[Path, Path]]]:
+) -> tuple[dict[str, list[tuple[Path, Path]]], dict[str, str]]:
     dataset_root = _canonical_dataset_root(candidate)
     dataset_path = candidate.data_path.resolve()
     dataset = _load_dataset_yaml(dataset_path)
+    class_evidence = _class_mapping_evidence(dataset, dataset_path)
     yolo_root = _yolo_dataset_root(dataset, dataset_path)
     selected: dict[str, list[tuple[Path, Path]]] = {split: [] for split in _SPLITS}
     seen: dict[Path, str] = {}
@@ -910,7 +984,7 @@ def _validate_dataset_view(
             raise DetectionOptimizationError(
                 f"dataset label does not exist: {missing_labels[0]}"
             )
-    return selected
+    return selected, class_evidence
 
 
 def _validate_raw_dataset_manifest(
@@ -1092,6 +1166,137 @@ def _validate_processed_manifest(
             raise DetectionOptimizationError(f"processed manifest image-label stem mismatch: {image}")
         rows_by_image[image] = row
 
+    json_path = metadata[1]
+    try:
+        json_manifest = json.loads(
+            json_path.read_text(encoding="utf-8"),
+            object_pairs_hook=_strict_json_object,
+            parse_constant=_reject_json_constant,
+            parse_float=Decimal,
+        )
+    except DetectionOptimizationError:
+        raise
+    except (OSError, UnicodeError, json.JSONDecodeError, ValueError) as exc:
+        raise DetectionOptimizationError(
+            f"cannot read processed split_manifest.json as strict JSON: {json_path}: {exc}"
+        ) from exc
+    if not isinstance(json_manifest, dict):
+        raise DetectionOptimizationError(
+            "processed split_manifest.json root must be an object"
+        )
+    _validate_json_value(json_manifest, "processed split_manifest.json")
+    if "classes" in json_manifest and json_manifest.get("classes") != list(
+        _frozen_class_names()
+    ):
+        raise DetectionOptimizationError(
+            "processed split_manifest.json classes disagree with the frozen class order"
+        )
+    json_counts = json_manifest.get("counts")
+    if (
+        not isinstance(json_counts, dict)
+        or set(json_counts) != set(_SPLITS)
+        or any(
+            isinstance(value, bool) or not isinstance(value, int) or value < 0
+            for value in json_counts.values()
+        )
+    ):
+        raise DetectionOptimizationError(
+            "processed split_manifest.json counts must contain non-negative "
+            "train, val, and test integers"
+        )
+    expected_counts = {
+        split: sum(row.get("split") == split for row in rows) for split in _SPLITS
+    }
+    if json_counts != expected_counts:
+        raise DetectionOptimizationError(
+            "processed split_manifest.json counts disagree with split_manifest.csv"
+        )
+    json_splits = json_manifest.get("splits")
+    if not isinstance(json_splits, dict) or set(json_splits) != set(_SPLITS):
+        raise DetectionOptimizationError(
+            "processed split_manifest.json must contain exactly train, val, and test splits"
+        )
+
+    json_rows_by_image: dict[Path, dict[str, object]] = {}
+    for split in _SPLITS:
+        entries = json_splits[split]
+        if not isinstance(entries, list):
+            raise DetectionOptimizationError(
+                f"processed split_manifest.json split {split} must be an array"
+            )
+        if len(entries) != json_counts[split]:
+            raise DetectionOptimizationError(
+                f"processed split_manifest.json count disagrees for {split}"
+            )
+        for index, entry in enumerate(entries):
+            if not isinstance(entry, dict):
+                raise DetectionOptimizationError(
+                    f"processed split_manifest.json entry {index} in {split} must be an object"
+                )
+            image = _manifest_path(
+                dataset_root, entry.get("image_path"), "image_path", split
+            )
+            label = _manifest_path(
+                dataset_root, entry.get("label_path"), "label_path", split
+            )
+            if image in json_rows_by_image:
+                raise DetectionOptimizationError(
+                    f"processed split_manifest.json has duplicate image: {image}"
+                )
+            if image.stem != label.stem:
+                raise DetectionOptimizationError(
+                    f"processed split_manifest.json image-label stem mismatch: {image}"
+                )
+            if entry.get("stem") != image.stem or entry.get("split") != split:
+                raise DetectionOptimizationError(
+                    f"processed split_manifest.json stem/split disagrees: {image.name}"
+                )
+            if "filename" in entry and entry.get("filename") != image.name:
+                raise DetectionOptimizationError(
+                    f"processed split_manifest.json filename disagrees: {image.name}"
+                )
+            csv_row = rows_by_image.get(image)
+            if csv_row is None:
+                raise DetectionOptimizationError(
+                    f"processed split_manifest.json membership disagrees: {image.name}"
+                )
+            if _manifest_path(
+                dataset_root, csv_row.get("label_path"), "label_path", split
+            ) != label:
+                raise DetectionOptimizationError(
+                    f"processed split_manifest.json label path disagrees: {image.name}"
+                )
+            for field in ("image_sha256", "label_sha256"):
+                if entry.get(field) != csv_row.get(field):
+                    raise DetectionOptimizationError(
+                        f"processed split_manifest.json {field} disagrees: {image.name}"
+                    )
+            if "sensor" in entry:
+                sensor = entry.get("sensor")
+                if (
+                    not isinstance(sensor, str)
+                    or sensor.upper() != csv_row.get("sensor_type")
+                ):
+                    raise DetectionOptimizationError(
+                        "processed split_manifest.json has wrong sensor or disagrees "
+                        f"with split_manifest.csv: {image.name}"
+                    )
+            if "group" in entry and "group" in csv_row:
+                if str(entry.get("group")) != csv_row.get("group"):
+                    raise DetectionOptimizationError(
+                        f"processed split_manifest.json group disagrees: {image.name}"
+                    )
+            if "scene" in entry and "scene_label" in csv_row:
+                if entry.get("scene") != csv_row.get("scene_label"):
+                    raise DetectionOptimizationError(
+                        f"processed split_manifest.json scene disagrees: {image.name}"
+                    )
+            json_rows_by_image[image] = entry
+    if set(json_rows_by_image) != set(rows_by_image):
+        raise DetectionOptimizationError(
+            "processed split_manifest.json membership disagrees with split_manifest.csv"
+        )
+
     selected_images: set[Path] = set()
     raw_root = _resolved_strict_child(
         REPOSITORY_ROOT / "artifacts/yolo_dataset",
@@ -1194,6 +1399,9 @@ def _validate_processed_manifest(
         )
     evidence = _content_evidence(dataset_root, selected)
     evidence["augmentation_report_sha256"] = report_sha256
+    evidence["split_manifest_json_sha256"] = _sha256(
+        json_path, "processed split_manifest.json"
+    )
     return evidence
 
 
@@ -1219,7 +1427,7 @@ def build_execution_plan(
                 candidate.process_version,
             )
             if dataset_key not in validated_datasets:
-                selected = _validate_dataset_view(candidate)
+                selected, class_evidence = _validate_dataset_view(candidate)
                 if frozen_records is None:
                     frozen_records = _load_frozen_dataset_manifest()
                 if candidate.process_version == "raw":
@@ -1236,6 +1444,7 @@ def build_execution_plan(
                         selected,
                         frozen_records,
                     )
+                evidence.update(class_evidence)
                 validated_datasets[dataset_key] = evidence
             dataset_evidence = dict(validated_datasets[dataset_key])
         planned_candidate: dict[str, object] = {
@@ -1716,6 +1925,12 @@ def _same_file(left: os.stat_result, right: os.stat_result) -> bool:
     return os.path.samestat(left, right)
 
 
+def _add_cleanup_note(error: BaseException, message: str) -> None:
+    add_note = getattr(error, "add_note", None)
+    if callable(add_note):
+        add_note(message)
+
+
 def _release_candidate_lock(lock: _CandidateLock) -> None:
     try:
         current = lock.path.lstat()
@@ -1793,6 +2008,8 @@ def _acquire_candidate_lock(
         )
         + "\n"
     ).encode("utf-8")
+    initialized = False
+    cleanup_attempted = False
     try:
         offset = 0
         while offset < len(payload):
@@ -1801,10 +2018,12 @@ def _acquire_candidate_lock(
                 raise OSError("short write while recording lock ownership")
             offset += written
         os.fsync(descriptor)
-    except BaseException as original:
+        initialized = True
+    except (OSError, DetectionOptimizationError) as original:
+        cleanup_attempted = True
         try:
             _release_candidate_lock(lock)
-        except Exception as release_error:
+        except (OSError, DetectionOptimizationError) as release_error:
             raise DetectionOptimizationError(
                 f"cannot initialize candidate lock for {candidate_id}: {original}; "
                 f"lock release failed: {release_error}"
@@ -1812,6 +2031,16 @@ def _acquire_candidate_lock(
         raise DetectionOptimizationError(
             f"cannot initialize candidate lock for {candidate_id}: {original}"
         ) from original
+    finally:
+        active = sys.exc_info()[1]
+        if not initialized and not cleanup_attempted and active is not None:
+            try:
+                _release_candidate_lock(lock)
+            except (OSError, DetectionOptimizationError) as release_error:
+                _add_cleanup_note(
+                    active,
+                    f"candidate lock initialization cleanup failed: {release_error}",
+                )
     return lock
 
 
@@ -1840,6 +2069,7 @@ def _train_candidate_locked(
     )
 
     dispatched = False
+    completed = False
     try:
         dispatched = True
         result = trainer(config, overwrite=False)
@@ -1895,14 +2125,17 @@ def _train_candidate_locked(
         }
         _atomic_write_json(config.metrics_path, augmented)
         written = _load_strict_json(config.metrics_path)
-        return TrainResult(
+        training_result = TrainResult(
             config.weight_path,
             config.metrics_path,
             _json_ready(written),  # type: ignore[arg-type]
         )
-    except BaseException as original:
+        completed = True
+        return training_result
+    finally:
+        active = sys.exc_info()[1]
         cleanup_failures: list[str] = []
-        if dispatched:
+        if dispatched and not completed:
             for root, parent, name, existed in (
                 (
                     config.output_root,
@@ -1921,14 +2154,14 @@ def _train_candidate_locked(
                     continue
                 try:
                     _cleanup_created_tree(root, parent, name)
-                except Exception as cleanup_error:
+                except (OSError, DetectionOptimizationError) as cleanup_error:
                     cleanup_failures.append(f"{name}: {cleanup_error}")
         if cleanup_failures:
-            raise DetectionOptimizationError(
-                f"candidate execution failed: {original}; cleanup failed: "
-                + "; ".join(cleanup_failures)
-            ) from original
-        raise
+            message = "candidate cleanup failed: " + "; ".join(cleanup_failures)
+            if active is not None:
+                _add_cleanup_note(active, message)
+            else:
+                raise DetectionOptimizationError(message)
 
 
 def train_candidate(
@@ -1952,7 +2185,6 @@ def train_candidate(
         candidate_id,
         _sha256(matrix.source_path, "optimization matrix"),
     )
-    primary_failure: BaseException | None = None
     try:
         effective_execution = _validate_execution(
             {
@@ -1968,21 +2200,19 @@ def train_candidate(
             effective_execution,
             trainer,
         )
-    except BaseException as original:
-        primary_failure = original
-        raise
     finally:
+        active = sys.exc_info()[1]
         try:
             _release_candidate_lock(lock)
-        except Exception as release_error:
-            if primary_failure is not None:
+        except (OSError, DetectionOptimizationError) as release_error:
+            if active is not None:
+                _add_cleanup_note(
+                    active, f"candidate lock release failed: {release_error}"
+                )
+            else:
                 raise DetectionOptimizationError(
-                    f"candidate execution failed: {primary_failure}; "
-                    f"lock release failed: {release_error}"
-                ) from primary_failure
-            raise DetectionOptimizationError(
-                f"candidate lock release failed for {candidate_id}: {release_error}"
-            ) from release_error
+                    f"candidate lock release failed for {candidate_id}: {release_error}"
+                ) from release_error
 
 
 def compare_candidates(matrix: OptimizationMatrix) -> dict[str, object]:

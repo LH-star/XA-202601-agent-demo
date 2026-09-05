@@ -46,6 +46,7 @@ SPLIT_COUNTS = {
     "SAR": {"train": 160, "val": 27, "test": 23},
 }
 REPORT_ROOT = Path("artifacts/experiments/detection_optimization_v1")
+CLASS_NAMES = ("soldier", "small_aircraft", "warship", "tank")
 
 
 def _matrix_data() -> dict[str, object]:
@@ -181,7 +182,7 @@ def _write_sensor_view(
                 "train": "train.txt",
                 "val": "val.txt",
                 "test": "test.txt",
-                "names": {0: "target"},
+                "names": dict(enumerate(CLASS_NAMES)),
             },
             sort_keys=False,
         ),
@@ -256,7 +257,28 @@ def _write_processed_metadata(root: Path, rows: list[dict[str, str]]) -> None:
         writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
         writer.writeheader()
         writer.writerows(rows)
-    (root / "split_manifest.json").write_text("{}\n", encoding="utf-8")
+    splits = {split: [] for split in SPLIT_COUNTS["SAR"]}
+    for row in rows:
+        splits[row["split"]].append(
+            {
+                "stem": Path(row["filename"]).stem,
+                "sensor": row["sensor_type"].lower(),
+                "split": row["split"],
+                "image_path": row["image_path"],
+                "label_path": row["label_path"],
+                "image_sha256": row["image_sha256"],
+                "label_sha256": row["label_sha256"],
+            }
+        )
+    manifest = {
+        "counts": {split: len(entries) for split, entries in splits.items()},
+        "classes": list(CLASS_NAMES),
+        "splits": splits,
+    }
+    (root / "split_manifest.json").write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2, allow_nan=False) + "\n",
+        encoding="utf-8",
+    )
     (root / "augmentation_report.md").write_text(
         _augmentation_report(), encoding="utf-8"
     )
@@ -318,6 +340,25 @@ def _rename_manifest_sample(path: Path, old_name: str, new_name: str) -> None:
         writer.writerows(rows)
 
 
+def _rename_json_manifest_sample(path: Path, old_name: str, new_name: str) -> None:
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    matched = False
+    for entries in manifest["splits"].values():
+        for entry in entries:
+            if Path(entry["image_path"]).name != old_name:
+                continue
+            matched = True
+            entry["stem"] = Path(new_name).stem
+            entry["image_path"] = str(
+                Path(entry["image_path"]).with_name(new_name)
+            ).replace("\\", "/")
+            entry["label_path"] = str(
+                Path(entry["label_path"]).with_name(f"{Path(new_name).stem}.txt")
+            ).replace("\\", "/")
+    assert matched
+    path.write_text(json.dumps(manifest, allow_nan=False) + "\n", encoding="utf-8")
+
+
 def _rename_view_sample(
     dataset_root: Path,
     sensor: str,
@@ -345,6 +386,9 @@ def synthetic_repository(
     for name in ("det_ir_v1.yaml", "det_sar_v1.yaml", "detection_optimization_v1.yaml"):
         source = ROOT / "detection" / "configs" / name
         (config_root / name).write_bytes(source.read_bytes())
+    split_config = repository / "configs" / "data_split_v1.yaml"
+    split_config.parent.mkdir(parents=True)
+    split_config.write_bytes((ROOT / "configs/data_split_v1.yaml").read_bytes())
     monkeypatch.setattr(optimization, "REPOSITORY_ROOT", repository)
     monkeypatch.setattr(experiment, "REPOSITORY_ROOT", repository)
     matrix = load_optimization_matrix(config_root / "detection_optimization_v1.yaml")
@@ -808,6 +852,9 @@ def test_valid_raw_and_processed_datasets_pass_preflight(
     assert processed["dataset_evidence"]["sample_count"] == 210
     assert len(processed["dataset_evidence"]["image_content_sha256"]) == 64
     assert len(processed["dataset_evidence"]["augmentation_report_sha256"]) == 64
+    assert len(processed["dataset_evidence"]["dataset_yaml_sha256"]) == 64
+    assert len(processed["dataset_evidence"]["class_mapping_sha256"]) == 64
+    assert len(processed["dataset_evidence"]["split_manifest_json_sha256"]) == 64
     raw_image = repository / "artifacts/yolo_dataset/images/train/sar_train_0000.png"
     processed_image = (
         repository
@@ -821,6 +868,163 @@ def test_valid_raw_and_processed_datasets_pass_preflight(
     )
     assert row["image_sha256"] == _sha256(raw_image)
     assert row["image_sha256"] != _sha256(processed_image)
+
+
+@pytest.mark.parametrize(
+    "relative_yaml",
+    [
+        "artifacts/yolo_dataset/views/ir/dataset.yaml",
+        "artifacts/yolo_dataset_denoise_light/views/sar/dataset.yaml",
+    ],
+)
+def test_plan_binds_raw_and_processed_dataset_yaml_class_mapping(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+    relative_yaml: str,
+) -> None:
+    repository, matrix = complete_synthetic_repository
+    dataset_path = repository / relative_yaml
+
+    plan = build_execution_plan(matrix)
+    expected_mapping_hash = hashlib.sha256(
+        json.dumps(
+            list(CLASS_NAMES),
+            ensure_ascii=False,
+            separators=(",", ":"),
+            allow_nan=False,
+        ).encode("utf-8")
+    ).hexdigest()
+    evidence = next(
+        item["dataset_evidence"]
+        for item in plan["candidates"]
+        if item["data_yaml"] == relative_yaml
+    )
+
+    assert evidence["dataset_yaml_sha256"] == _sha256(dataset_path)
+    assert evidence["class_mapping_sha256"] == expected_mapping_hash
+
+
+@pytest.mark.parametrize(
+    ("names", "nc"),
+    [
+        (list(reversed(CLASS_NAMES)), None),
+        (
+            {
+                1: CLASS_NAMES[1],
+                0: CLASS_NAMES[0],
+                2: CLASS_NAMES[2],
+                3: CLASS_NAMES[3],
+            },
+            None,
+        ),
+        ({0: CLASS_NAMES[0], 1: CLASS_NAMES[1], 3: CLASS_NAMES[3]}, None),
+        ([CLASS_NAMES[0], CLASS_NAMES[0], *CLASS_NAMES[2:]], None),
+        ("soldier", None),
+        (list(CLASS_NAMES), 3),
+    ],
+)
+@pytest.mark.parametrize(
+    "relative_yaml",
+    [
+        "artifacts/yolo_dataset/views/ir/dataset.yaml",
+        "artifacts/yolo_dataset_denoise_light/views/sar/dataset.yaml",
+    ],
+)
+def test_plan_rejects_raw_and_processed_dataset_class_mapping_drift(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+    relative_yaml: str,
+    names: object,
+    nc: int | None,
+) -> None:
+    repository, matrix = complete_synthetic_repository
+    dataset_path = repository / relative_yaml
+    dataset = yaml.safe_load(dataset_path.read_text(encoding="utf-8"))
+    dataset["names"] = names
+    if nc is not None:
+        dataset["nc"] = nc
+    dataset_path.write_text(yaml.safe_dump(dataset, sort_keys=False), encoding="utf-8")
+
+    with pytest.raises(DetectionOptimizationError, match="class|names|nc"):
+        build_execution_plan(matrix)
+
+
+@pytest.mark.parametrize("artifact", ["dataset_yaml", "processed_json"])
+def test_compare_rejects_dataset_evidence_drift_after_candidate_reports_are_written(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+    artifact: str,
+) -> None:
+    repository, matrix = complete_synthetic_repository
+    _write_complete_comparison_artifacts(matrix)
+    if artifact == "dataset_yaml":
+        dataset_path = repository / "artifacts/yolo_dataset/views/ir/dataset.yaml"
+        dataset = yaml.safe_load(dataset_path.read_text(encoding="utf-8"))
+        dataset["comment"] = "drift after training"
+        dataset_path.write_text(
+            yaml.safe_dump(dataset, sort_keys=False), encoding="utf-8"
+        )
+    else:
+        json_path = (
+            repository
+            / "artifacts/yolo_dataset_denoise_light/split_manifest.json"
+        )
+        json_path.write_text(
+            json_path.read_text(encoding="utf-8") + "\n", encoding="utf-8"
+        )
+
+    with pytest.raises(DetectionOptimizationError, match="dataset_evidence"):
+        optimization.compare_candidates(matrix)
+
+
+@pytest.mark.parametrize(
+    ("invalid_json", "message"),
+    [
+        ("{", "strict JSON"),
+        (
+            '{"counts":{"train":160,"val":27,"test":23},'
+            '"splits":{"train":[],"val":[],"test":[]},"value":NaN}',
+            "constant|finite",
+        ),
+        (
+            '{"counts":{"train":160,"val":27,"test":23},'
+            '"splits":{"train":[],"val":[],"test":[]},"value":Infinity}',
+            "constant|finite",
+        ),
+        (
+            '{"counts":{"train":160,"train":160,"val":27,"test":23},'
+            '"splits":{"train":[],"val":[],"test":[]}}',
+            "duplicate",
+        ),
+    ],
+)
+def test_plan_strictly_rejects_malformed_processed_json_manifest(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+    invalid_json: str,
+    message: str,
+) -> None:
+    repository, matrix = complete_synthetic_repository
+    path = repository / "artifacts/yolo_dataset_denoise_light/split_manifest.json"
+    path.write_text(invalid_json, encoding="utf-8")
+
+    with pytest.raises(DetectionOptimizationError, match=message):
+        build_execution_plan(matrix)
+
+
+@pytest.mark.parametrize("drift", ["hash", "path"])
+def test_plan_rejects_processed_json_manifest_disagreeing_with_csv_and_view(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+    drift: str,
+) -> None:
+    repository, matrix = complete_synthetic_repository
+    path = repository / "artifacts/yolo_dataset_denoise_light/split_manifest.json"
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    entry = manifest["splits"]["train"][0]
+    if drift == "hash":
+        entry["image_sha256"] = "0" * 64
+    else:
+        entry["image_path"] = manifest["splits"]["train"][1]["image_path"]
+    path.write_text(json.dumps(manifest, allow_nan=False), encoding="utf-8")
+
+    with pytest.raises(DetectionOptimizationError, match="JSON|json"):
+        build_execution_plan(matrix)
 
 
 def test_plan_accepts_global_and_sensor_override_augmentation_reports(
@@ -1045,6 +1249,9 @@ def test_plan_accepts_manifest_authoritative_neutral_processed_filename(
         repository / "docs/base_split_manifest.csv", old_name, new_name
     )
     _rename_manifest_sample(processed_root / "split_manifest.csv", old_name, new_name)
+    _rename_json_manifest_sample(
+        processed_root / "split_manifest.json", old_name, new_name
+    )
 
     plan = build_execution_plan(matrix)
 
@@ -1707,6 +1914,14 @@ def test_train_candidate_dispatches_once_and_binds_execution_provenance(
             build_execution_plan(matrix), "det_ir_raw_e50_candidate"
         )["dataset_evidence"],
     }
+    assert (
+        len(written["optimization"]["dataset_evidence"]["dataset_yaml_sha256"])
+        == 64
+    )
+    assert (
+        len(written["optimization"]["dataset_evidence"]["class_mapping_sha256"])
+        == 64
+    )
 
 
 def test_train_candidate_real_trainer_never_decodes_test_images(
@@ -2285,8 +2500,9 @@ def test_train_candidate_lock_release_failure_preserves_primary_failure(
         )
 
     assert "split" in str(exc_info.value)
-    assert "lock release" in str(exc_info.value)
-    assert "injected lock release failure" in str(exc_info.value)
+    notes = getattr(exc_info.value, "__notes__", ())
+    assert any("lock release" in note for note in notes)
+    assert any("injected lock release failure" in note for note in notes)
     assert lock_path.is_file()
     original_unlink(lock_path)
 
@@ -2368,9 +2584,118 @@ def test_train_candidate_reports_original_and_cleanup_failure(
         )
 
     assert "split" in str(exc_info.value)
-    assert "injected output cleanup failure" in str(exc_info.value)
+    assert any(
+        "injected output cleanup failure" in note
+        for note in getattr(exc_info.value, "__notes__", ())
+    )
     assert config.output_root.exists()
     assert not run_directory.exists()
+
+
+@pytest.mark.parametrize("error_type", [KeyboardInterrupt, SystemExit, MemoryError])
+def test_candidate_lock_initialization_preserves_control_flow_exceptions(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+    monkeypatch: pytest.MonkeyPatch,
+    error_type: type[BaseException],
+) -> None:
+    repository, matrix = complete_synthetic_repository
+    candidate_id = EXPECTED_IDS[0]
+    expected = error_type("lock-init-stop")
+
+    def interrupt_fsync(_descriptor: int) -> None:
+        raise expected
+
+    monkeypatch.setattr(optimization.os, "fsync", interrupt_fsync)
+
+    with pytest.raises(error_type) as caught:
+        optimization.train_candidate(matrix, candidate_id)
+
+    assert caught.value is expected
+    assert not _candidate_lock_path(repository, candidate_id).exists()
+
+
+@pytest.mark.parametrize("error_type", [KeyboardInterrupt, SystemExit, MemoryError])
+def test_candidate_cleanup_preserves_control_flow_exceptions(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+    monkeypatch: pytest.MonkeyPatch,
+    error_type: type[BaseException],
+) -> None:
+    repository, matrix = complete_synthetic_repository
+    candidate_id = EXPECTED_IDS[0]
+    expected = error_type("cleanup-stop")
+
+    def interrupt_cleanup(*_args: object, **_kwargs: object) -> None:
+        raise expected
+
+    monkeypatch.setattr(optimization, "_cleanup_created_tree", interrupt_cleanup)
+
+    with pytest.raises(error_type) as caught:
+        optimization.train_candidate(
+            matrix,
+            candidate_id,
+            trainer=lambda candidate, overwrite: _fake_candidate_training_result(
+                candidate, split="test"
+            ),
+        )
+
+    assert caught.value is expected
+    assert not _candidate_lock_path(repository, candidate_id).exists()
+
+
+@pytest.mark.parametrize("error_type", [KeyboardInterrupt, SystemExit, MemoryError])
+def test_candidate_lock_release_preserves_control_flow_exceptions(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+    monkeypatch: pytest.MonkeyPatch,
+    error_type: type[BaseException],
+) -> None:
+    repository, matrix = complete_synthetic_repository
+    candidate_id = EXPECTED_IDS[0]
+    expected = error_type("release-stop")
+    original_release = optimization._release_candidate_lock
+
+    def release_then_interrupt(lock: optimization._CandidateLock) -> None:
+        original_release(lock)
+        raise expected
+
+    monkeypatch.setattr(optimization, "_release_candidate_lock", release_then_interrupt)
+
+    with pytest.raises(error_type) as caught:
+        optimization.train_candidate(
+            matrix,
+            candidate_id,
+            trainer=lambda candidate, overwrite: _fake_candidate_training_result(candidate),
+        )
+
+    assert caught.value is expected
+    assert not _candidate_lock_path(repository, candidate_id).exists()
+
+
+@pytest.mark.parametrize("error_type", [KeyboardInterrupt, SystemExit, MemoryError])
+def test_candidate_cleanup_failure_is_not_allowed_to_mask_control_flow_exception(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+    monkeypatch: pytest.MonkeyPatch,
+    error_type: type[BaseException],
+) -> None:
+    _repository, matrix = complete_synthetic_repository
+    expected = error_type("trainer-stop")
+
+    def trainer(
+        candidate: experiment.DetectionExperimentConfig, *, overwrite: bool
+    ) -> experiment.TrainResult:
+        candidate.output_root.mkdir(parents=True)
+        raise expected
+
+    monkeypatch.setattr(
+        optimization,
+        "_cleanup_created_tree",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(OSError("cleanup failed")),
+    )
+
+    with pytest.raises(error_type) as caught:
+        optimization.train_candidate(matrix, EXPECTED_IDS[0], trainer=trainer)
+
+    assert caught.value is expected
+    assert any("cleanup failed" in note for note in getattr(expected, "__notes__", ()))
 
 
 def test_train_candidate_rejects_lexical_result_alias(
