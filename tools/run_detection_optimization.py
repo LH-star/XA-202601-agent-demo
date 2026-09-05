@@ -539,24 +539,43 @@ class _ParentGuard:
         return self.descriptors[-1] if self.descriptors else None
 
     def __enter__(self) -> "_ParentGuard":
+        acquired = False
         try:
             if os.name == "nt":
                 self._acquire_windows()
             else:
                 self._acquire_posix()
             self.verify()
+            acquired = True
             return self
-        except Exception:
-            self._close()
-            raise
+        finally:
+            if not acquired:
+                active_error = sys.exc_info()[1]
+                try:
+                    self._close()
+                except OSError as close_error:
+                    if active_error is None:
+                        raise
+                    _add_failure_note(
+                        active_error,
+                        f"report handle close failed: {close_error}",
+                    )
 
     def __exit__(
         self,
         _exc_type: object,
-        _exc: object,
+        exc: BaseException | None,
         _traceback: object,
     ) -> None:
-        self._close()
+        try:
+            self._close()
+        except OSError as close_error:
+            if exc is None:
+                raise
+            _add_failure_note(
+                exc,
+                f"report handle close failed: {close_error}",
+            )
 
     def _acquire_windows(self) -> None:
         for path in self.paths:
@@ -666,12 +685,37 @@ class _ParentGuard:
         if descriptor is None:
             handle = _create_windows_entry(self.handles[-1], name)
             self.entry_handles.append(handle)
-            _write_windows_entry(handle, payload)
-            return handle
+            complete = False
+            try:
+                _write_windows_entry(handle, payload)
+                complete = True
+                return handle
+            finally:
+                if not complete:
+                    active_error = sys.exc_info()[1]
+                    try:
+                        _delete_windows_entry(handle)
+                    except OSError as cleanup_error:
+                        if active_error is None:
+                            raise
+                        _add_failure_note(
+                            active_error,
+                            f"partial report delete failed: {cleanup_error}",
+                        )
+                    try:
+                        self.close_entry(handle)
+                    except OSError as close_error:
+                        if active_error is None:
+                            raise
+                        _add_failure_note(
+                            active_error,
+                            f"partial report close failed: {close_error}",
+                        )
 
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
         flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
         file_descriptor = os.open(name, flags, 0o600, dir_fd=descriptor)
+        complete = False
         try:
             view = memoryview(payload)
             while view:
@@ -680,8 +724,28 @@ class _ParentGuard:
                     raise OSError("short write while creating report transaction file")
                 view = view[written:]
             os.fsync(file_descriptor)
+            complete = True
         finally:
-            os.close(file_descriptor)
+            active_error = sys.exc_info()[1]
+            try:
+                os.close(file_descriptor)
+            except OSError as close_error:
+                if active_error is None:
+                    raise
+                _add_failure_note(
+                    active_error,
+                    f"partial report close failed: {close_error}",
+                )
+            if not complete:
+                try:
+                    os.unlink(name, dir_fd=descriptor)
+                except OSError as cleanup_error:
+                    if active_error is None:
+                        raise
+                    _add_failure_note(
+                        active_error,
+                        f"partial report delete failed: {cleanup_error}",
+                    )
         return None
 
     def open_for_update(
@@ -1139,28 +1203,22 @@ def _input_path_variants(path: Path) -> set[str]:
     }
 
 
-_WINDOWS_ABSOLUTE_PATH = re.compile(
-    r"(?<![A-Za-z0-9_.:/<>-])[A-Za-z]:/"
-    r"(?:(?!:\s)[^\r\n\"'<>\[\](){},;])+"
+_ABSOLUTE_PATH_START = r"(?:[A-Za-z]:/|//|/(?![/.]))"
+_QUOTED_ABSOLUTE_PATH = re.compile(
+    rf"(?P<quote>[\"'])(?P<path>{_ABSOLUTE_PATH_START}[^\r\n]*?)(?P=quote)"
 )
-_UNC_ABSOLUTE_PATH = re.compile(
-    r"(?<![A-Za-z0-9_.:/<>-])//"
-    r"(?:(?!:\s)[^\r\n\"'<>\[\](){},;])+"
-)
-_POSIX_ABSOLUTE_PATH = re.compile(
-    r"(?<![A-Za-z0-9_.:/<>-])/(?![/.])"
-    r"(?:(?!:\s)[^\r\n\"'<>\[\](){},;])+"
+_UNQUOTED_ABSOLUTE_PATH = re.compile(
+    rf"(?<![A-Za-z0-9_.:/<>-]){_ABSOLUTE_PATH_START}"
+    r"(?:(?!:\s)[^\r\n\"'])+"
 )
 
 
 def _sanitize_arbitrary_absolute_paths(message: str) -> str:
-    for pattern in (
-        _WINDOWS_ABSOLUTE_PATH,
-        _UNC_ABSOLUTE_PATH,
-        _POSIX_ABSOLUTE_PATH,
-    ):
-        message = pattern.sub("<external-path>", message)
-    return message
+    message = _QUOTED_ABSOLUTE_PATH.sub(
+        lambda match: f"{match.group('quote')}<external-path>{match.group('quote')}",
+        message,
+    )
+    return _UNQUOTED_ABSOLUTE_PATH.sub("<external-path>", message)
 
 
 def _sanitize_error(exc: BaseException, args: argparse.Namespace) -> str:

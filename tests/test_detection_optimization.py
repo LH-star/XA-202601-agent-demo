@@ -4069,3 +4069,191 @@ def test_cli_keyboard_interrupt_propagates_when_rollback_fails(
             ]
         )
     assert capsys.readouterr().out == ""
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows pinned creation regression")
+@pytest.mark.parametrize("failure_call", [1, 2])
+def test_cli_partial_windows_transaction_write_cleans_created_entry(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    failure_call: int,
+) -> None:
+    repository, _matrix, _loaded = _configure_cli_repository(tmp_path, monkeypatch)
+    output = repository / REPORT_ROOT / "plan.json"
+    output.parent.mkdir(parents=True)
+    old_bytes = b'{"old":true}\n'
+    if failure_call == 2:
+        output.write_bytes(old_bytes)
+    monkeypatch.setattr(
+        optimization_cli,
+        "build_execution_plan",
+        lambda *_args, **_kwargs: {"selection_split": "val"},
+    )
+    original_write = optimization_cli._write_windows_entry
+    calls = 0
+
+    def write_then_fail(handle: int, payload: bytes) -> None:
+        nonlocal calls
+        calls += 1
+        original_write(handle, payload)
+        if calls == failure_call:
+            raise OSError("forced transaction fsync failure")
+
+    monkeypatch.setattr(
+        optimization_cli,
+        "_write_windows_entry",
+        write_then_fail,
+    )
+
+    assert optimization_cli.main(
+        [
+            "plan",
+            "--matrix",
+            "matrix.yaml",
+            "--output",
+            str(output),
+            *(("--overwrite-artifacts",) if failure_call == 2 else ()),
+        ]
+    ) == 2
+    if failure_call == 2:
+        assert output.read_bytes() == old_bytes
+    else:
+        assert not output.exists()
+    assert not list(output.parent.glob(f".{output.name}.*.tmp"))
+    assert not list(output.parent.glob(f".{output.name}.*.bak"))
+    assert "forced transaction fsync failure" in str(
+        _read_cli_stdout(capsys)["error"]
+    )
+
+
+def test_posix_partial_transaction_write_unlinks_through_parent_descriptor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    output = Path("/repository") / REPORT_ROOT / "plan.json"
+    guard = optimization_cli._ParentGuard(output, output.parent)
+    guard.descriptors.append(101)
+    calls: list[tuple[object, ...]] = []
+
+    monkeypatch.setattr(optimization_cli.os, "open", lambda *_args, **_kwargs: 202)
+    monkeypatch.setattr(
+        optimization_cli.os,
+        "write",
+        lambda descriptor, payload: len(payload),
+    )
+    monkeypatch.setattr(
+        optimization_cli.os,
+        "fsync",
+        lambda descriptor: (_ for _ in ()).throw(OSError("forced fsync failure")),
+    )
+    monkeypatch.setattr(
+        optimization_cli.os,
+        "close",
+        lambda descriptor: calls.append(("close", descriptor)),
+    )
+    monkeypatch.setattr(
+        optimization_cli.os,
+        "unlink",
+        lambda name, *, dir_fd: calls.append(("unlink", name, dir_fd)),
+    )
+
+    with pytest.raises(OSError, match="forced fsync failure"):
+        guard.create(".plan.json.test.tmp", b"complete-payload")
+
+    assert calls == [
+        ("close", 202),
+        ("unlink", ".plan.json.test.tmp", 101),
+    ]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows close failure regression")
+@pytest.mark.parametrize(
+    "active_error",
+    [KeyboardInterrupt("stop"), RuntimeError("bug")],
+)
+def test_cli_preserves_active_base_exception_when_handle_close_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    active_error: BaseException,
+) -> None:
+    repository, _matrix, _loaded = _configure_cli_repository(tmp_path, monkeypatch)
+    output = repository / REPORT_ROOT / "plan.json"
+    monkeypatch.setattr(
+        optimization_cli,
+        "build_execution_plan",
+        lambda *_args, **_kwargs: {"selection_split": "val"},
+    )
+
+    def fail_verification(*_args: object) -> None:
+        raise active_error
+
+    original_close = optimization_cli._close_windows_handle
+
+    def close_then_fail(handle: int) -> None:
+        original_close(handle)
+        raise OSError("forced handle close failure")
+
+    monkeypatch.setattr(
+        optimization_cli,
+        "_verify_promoted_report",
+        fail_verification,
+    )
+    monkeypatch.setattr(
+        optimization_cli,
+        "_close_windows_handle",
+        close_then_fail,
+    )
+
+    with pytest.raises(type(active_error)) as caught:
+        optimization_cli.main(
+            ["plan", "--matrix", "matrix.yaml", "--output", str(output)]
+        )
+    assert caught.value is active_error
+    assert capsys.readouterr().out == ""
+
+
+_PUNCTUATED_ABSOLUTE_PATH_CASES = [
+    (f"C:/Users/Alice{punctuation}Smith/private", punctuation)
+    for punctuation in ",()[]{};"
+] + [
+    (f"/home/Alice{punctuation}Smith/private", punctuation)
+    for punctuation in ",()[]{};"
+]
+
+
+@pytest.mark.parametrize(
+    ("private_path", "punctuation"),
+    _PUNCTUATED_ABSOLUTE_PATH_CASES,
+)
+@pytest.mark.parametrize("quoted", [False, True])
+def test_cli_error_redacts_complete_punctuated_absolute_path(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    private_path: str,
+    punctuation: str,
+    quoted: bool,
+) -> None:
+    _repository, _matrix, _loaded = _configure_cli_repository(tmp_path, monkeypatch)
+    shown = f"'{private_path}'" if quoted else private_path
+
+    def fail(*_args: object, **_kwargs: object) -> dict[str, object]:
+        raise OSError(f"candidate metrics_path invalid at {shown}: access denied")
+
+    monkeypatch.setattr(optimization_cli, "compare_candidates", fail)
+    assert optimization_cli.main(
+        [
+            "compare",
+            "--matrix",
+            "matrix.yaml",
+            "--output",
+            str(REPORT_ROOT / "report.json"),
+        ]
+    ) == 2
+
+    error = str(_read_cli_stdout(capsys)["error"])
+    expected_path = "'<external-path>'" if quoted else "<external-path>"
+    assert error == f"candidate metrics_path invalid at {expected_path}: access denied"
+    assert punctuation not in error
+    assert "Alice" not in error
