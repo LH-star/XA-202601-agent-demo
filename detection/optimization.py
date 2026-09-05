@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 from dataclasses import dataclass, replace
+from decimal import Decimal
 import hashlib
 import json
 import math
@@ -1156,19 +1157,20 @@ def _validate_processed_manifest(
                 )
             if _sha256(label, "processed label") != frozen.label_sha256:
                 raise DetectionOptimizationError(f"processed label SHA256 mismatch: {label}")
-            try:
-                with Image.open(image) as processed_image:
-                    actual_size = processed_image.size
-                    processed_image.load()
-            except (OSError, ValueError) as exc:
-                raise DetectionOptimizationError(
-                    f"cannot decode processed image: {image}"
-                ) from exc
-            if actual_size != candidate.native_image_size:
-                raise DetectionOptimizationError(
-                    f"processed image dimensions mismatch: expected "
-                    f"{candidate.native_image_size}, got {actual_size}: {image}"
-                )
+            if split != "test":
+                try:
+                    with Image.open(image) as processed_image:
+                        actual_size = processed_image.size
+                        processed_image.load()
+                except (OSError, ValueError) as exc:
+                    raise DetectionOptimizationError(
+                        f"cannot decode processed image: {image}"
+                    ) from exc
+                if actual_size != candidate.native_image_size:
+                    raise DetectionOptimizationError(
+                        f"processed image dimensions mismatch: expected "
+                        f"{candidate.native_image_size}, got {actual_size}: {image}"
+                    )
 
     sensor_manifest_images = {
         image
@@ -1461,11 +1463,17 @@ def _validate_optimization_block(
         "candidate_id": candidate_id,
         "matrix_sha256": plan.get("matrix_sha256"),
         "selection_split": _SELECTION_SPLIT,
-        "test_used": False,
-        "test_integrity_checked": True,
     }
     for key, value in expected.items():
         _require_equal(optimization, key, value, "candidate optimization block")
+    for key, value in (
+        ("test_used", False),
+        ("test_integrity_checked", True),
+    ):
+        if type(optimization.get(key)) is not bool or optimization.get(key) is not value:
+            raise DetectionOptimizationError(
+                f"candidate optimization block {key} must be exactly {value}"
+            )
     execution = _validate_execution(
         optimization.get("effective_execution"),
         "candidate optimization block effective_execution",
@@ -1598,8 +1606,9 @@ def compare_candidates(matrix: OptimizationMatrix) -> dict[str, object]:
             plan=plan,
         )
         baseline_map50 = baselines[definition.sensor_type]
-        gain = metrics["map50"] - baseline_map50
-        eligible = gain >= matrix.minimum_map50_gain
+        exact_gain = Decimal(str(metrics["map50"])) - Decimal(str(baseline_map50))
+        gain = float(exact_gain)
+        eligible = exact_gain >= Decimal(str(matrix.minimum_map50_gain))
         rankings[definition.sensor_type].append(
             {
                 "candidate_id": definition.candidate_id,

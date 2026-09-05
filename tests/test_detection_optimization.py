@@ -1255,6 +1255,29 @@ def test_plan_rejects_invalid_processed_image(
         build_execution_plan(matrix)
 
 
+def test_full_preflight_never_decodes_test_images(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _repository, matrix = complete_synthetic_repository
+    original_open = optimization.Image.open
+    decoded_splits: set[str] = set()
+
+    def guarded_open(path: object, *args: object, **kwargs: object) -> object:
+        candidate = Path(path)  # type: ignore[arg-type]
+        if "test" in candidate.parts:
+            pytest.fail(f"test image decoded during integrity preflight: {candidate}")
+        decoded_splits.update(set(candidate.parts) & {"train", "val"})
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(optimization.Image, "open", guarded_open)
+
+    plan = build_execution_plan(matrix)
+
+    assert plan["test_access"] is False
+    assert decoded_splits == {"train", "val"}
+
+
 @pytest.mark.parametrize(
     "metadata_name",
     ["split_manifest.csv", "split_manifest.json", "augmentation_report.md"],
@@ -1885,6 +1908,80 @@ def test_compare_candidates_ranks_per_sensor_and_applies_exact_threshold(
     json.dumps(report, allow_nan=False)
 
 
+def test_compare_candidates_uses_exact_decimal_threshold_and_stable_gain(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+) -> None:
+    _repository, matrix = complete_synthetic_repository
+    _plan, configs = _write_complete_comparison_artifacts(matrix)
+    formal = configs["IR"]
+    baseline_report = json.loads(formal.metrics_path.read_text(encoding="utf-8"))
+    baseline_report["metrics"]["map50"] = 0.810
+    formal.metrics_path.write_text(json.dumps(baseline_report) + "\n", encoding="utf-8")
+    candidate = configs["det_ir_raw_e100_candidate"]
+    candidate_report = json.loads(candidate.metrics_path.read_text(encoding="utf-8"))
+    candidate_report["metrics"]["map50"] = 0.815
+    candidate.metrics_path.write_text(json.dumps(candidate_report) + "\n", encoding="utf-8")
+
+    report = optimization.compare_candidates(matrix)
+    ranked = next(
+        item
+        for item in report["rankings"]["IR"]
+        if item["candidate_id"] == "det_ir_raw_e100_candidate"
+    )
+
+    assert ranked["map50_gain"] == 0.005
+    assert ranked["eligible_for_promotion_review"] is True
+
+
+def test_compare_candidates_rejects_gain_just_below_decimal_threshold(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+) -> None:
+    _repository, matrix = complete_synthetic_repository
+    _plan, configs = _write_complete_comparison_artifacts(matrix)
+    formal = configs["IR"]
+    baseline_report = json.loads(formal.metrics_path.read_text(encoding="utf-8"))
+    baseline_report["metrics"]["map50"] = 0.810
+    formal.metrics_path.write_text(json.dumps(baseline_report) + "\n", encoding="utf-8")
+    candidate = configs["det_ir_raw_e100_candidate"]
+    candidate_report = json.loads(candidate.metrics_path.read_text(encoding="utf-8"))
+    candidate_report["metrics"]["map50"] = 0.814999
+    candidate.metrics_path.write_text(json.dumps(candidate_report) + "\n", encoding="utf-8")
+
+    report = optimization.compare_candidates(matrix)
+    ranked = next(
+        item
+        for item in report["rankings"]["IR"]
+        if item["candidate_id"] == "det_ir_raw_e100_candidate"
+    )
+
+    assert ranked["map50_gain"] == 0.004999
+    assert ranked["eligible_for_promotion_review"] is False
+
+
+def test_compare_preflight_never_decodes_test_images(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _repository, matrix = complete_synthetic_repository
+    _write_complete_comparison_artifacts(matrix)
+    original_open = optimization.Image.open
+    decoded_splits: set[str] = set()
+
+    def guarded_open(path: object, *args: object, **kwargs: object) -> object:
+        candidate = Path(path)  # type: ignore[arg-type]
+        if "test" in candidate.parts:
+            pytest.fail(f"test image decoded during comparison preflight: {candidate}")
+        decoded_splits.update(set(candidate.parts) & {"train", "val"})
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(optimization.Image, "open", guarded_open)
+
+    report = optimization.compare_candidates(matrix)
+
+    assert report["test_used"] is False
+    assert decoded_splits == {"train", "val"}
+
+
 def test_compare_candidates_uses_candidate_id_as_ascending_final_tie_break(
     complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
 ) -> None:
@@ -2012,6 +2109,8 @@ def test_compare_candidates_rejects_nested_nonfinite_values_after_parsing(
         ("optimization_matrix", "matrix_sha256"),
         ("optimization_split", "selection_split"),
         ("optimization_test", "test_used"),
+        ("optimization_test_integer", "test_used"),
+        ("optimization_integrity_integer", "test_integrity_checked"),
         ("optimization_execution", "effective_execution"),
         ("optimization_evidence", "dataset_evidence"),
     ],
@@ -2047,6 +2146,10 @@ def test_compare_candidates_rejects_provenance_drift(
         report["optimization"]["selection_split"] = "test"
     elif drift == "optimization_test":
         report["optimization"]["test_used"] = True
+    elif drift == "optimization_test_integer":
+        report["optimization"]["test_used"] = 0
+    elif drift == "optimization_integrity_integer":
+        report["optimization"]["test_integrity_checked"] = 1
     elif drift == "optimization_execution":
         report["optimization"]["effective_execution"]["batch"] = 0
     else:

@@ -56,11 +56,10 @@ and run names contain `candidate`; they cannot collide with `det_ir_v1` or
 
 - Base candidates train only on canonical R1 `train` rows.
 - Model selection uses only canonical R1 `val` rows: IR `77`, SAR `27`.
-- R1 `test` samples, labels and metrics never affect training, scoring,
-  eligibility or ranking. Dataset preflight may read test-list paths and hash
-  test images and labels solely to prove canonical split integrity and detect
-  leakage; reports record this distinction as `test_used=false` and
-  `test_integrity_checked=true`.
+- The R1 `test` split is only membership, path and SHA256 integrity checked.
+  Test images are not decoded, and test labels and metrics never affect
+  training, scoring, eligibility or ranking. Reports record this distinction
+  as `test_used=false` and `test_integrity_checked=true`.
 - The denoise-light dataset is generated as a new artifact and preserves the
   canonical split and labels. It never overwrites raw images.
 - IR and SAR are independent modalities. No pairing, synchronized augmentation,
@@ -125,7 +124,8 @@ A candidate becomes eligible for a later promotion review only when:
    mAP50 by at least `0.005`;
 2. all provenance and finite-value checks pass;
 3. its run used the declared canonical sensor view;
-4. it has not read the R1 test split.
+4. the R1 test split was used only for membership, path and hash integrity
+   checks, never for training or candidate selection.
 
 Eligibility is not promotion. A separate later review must perform the one-time
 test evaluation, ONNX parity, Ascend OM conversion, semantic parity and board

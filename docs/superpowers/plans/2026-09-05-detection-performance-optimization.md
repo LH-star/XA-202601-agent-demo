@@ -4,7 +4,7 @@
 
 **Goal:** Build a validation-only, reproducible four-candidate YOLOv8n optimization workflow without changing frozen test evidence, formal model resources, or the Ascend release.
 
-**Architecture:** A single matrix references the existing strict formal IR/SAR configurations and defines isolated candidate overrides. A new `detection.optimization` module validates the matrix, constructs candidate `DetectionExperimentConfig` objects without relaxing `load_experiment_config()`, produces deterministic execution plans, runs one explicitly named candidate through the existing trainer, and compares only `metrics.json` files whose split is `val`. `test_used=false` means test samples, labels and metrics do not affect training, scoring, eligibility or ranking; full preflight may hash test-list entries and test files only to verify canonical split integrity and records `test_integrity_checked=true`.
+**Architecture:** A single matrix references the existing strict formal IR/SAR configurations and defines isolated candidate overrides. A new `detection.optimization` module validates the matrix, constructs candidate `DetectionExperimentConfig` objects without relaxing `load_experiment_config()`, produces deterministic execution plans, runs one explicitly named candidate through the existing trainer, and compares only `metrics.json` files whose split is `val`. `test_used=false` means test samples, labels and metrics do not affect training, scoring, eligibility or ranking. Full preflight only checks test membership, paths and SHA256 values: it does not decode test images or parse test labels, and records `test_integrity_checked=true`.
 
 **Tech Stack:** Python 3.10+, dataclasses, pathlib, hashlib, json, math, PyYAML, existing Ultralytics detection experiment layer, pytest.
 
@@ -277,7 +277,7 @@ candidate.output_root.is_relative_to(REPOSITORY_ROOT / "artifacts/models/detecti
 candidate.run_project == REPOSITORY_ROOT / "artifacts/runs/detection"
 ```
 
-When `require_datasets=True`, require each dataset YAML plus its `train.txt`, `val.txt`, and `test.txt`. Require the list lengths to equal the formal sensor counts and bind raw membership, splits, and hashes to `docs/base_split_manifest.csv`. For non-raw candidates also require `split_manifest.csv`, `split_manifest.json`, and `augmentation_report.md` at the processed dataset root; verify every sensor-view path against the processed manifest, treat its `image_sha256` as the canonical raw source hash, require labels to retain the frozen hash, decode processed images at the formal native size, require the report's sensor-effective mode and heading to match `process_version`, and record deterministic evidence for the actual selected processed bytes and augmentation report.
+When `require_datasets=True`, require each dataset YAML plus its `train.txt`, `val.txt`, and `test.txt`. Require the list lengths to equal the formal sensor counts and bind raw membership, splits, and hashes to `docs/base_split_manifest.csv`. For non-raw candidates also require `split_manifest.csv`, `split_manifest.json`, and `augmentation_report.md` at the processed dataset root; verify every sensor-view path against the processed manifest, treat its `image_sha256` as the canonical raw source hash, require labels to retain the frozen hash, decode only train/val processed images at the formal native size, require the report's sensor-effective mode and heading to match `process_version`, and record deterministic evidence for the actual selected processed bytes and augmentation report. Test images are never decoded and test labels are never parsed; test files are read only for SHA256 integrity evidence.
 
 Each planned command must be a single string in this form:
 
@@ -369,7 +369,7 @@ matrix hash, validation-only flags, effective `device`/`batch`/`workers`, and
 the exact dataset evidence from that preflight. This execution provenance is
 part of result identity because batch overrides can change model outcomes.
 
-`compare_candidates()` must parse JSON with `parse_constant` rejection, validate finite numeric values, recompute every candidate configuration and weight SHA256, and rank separately by sensor using descending `(map50, map50_95, precision, recall, candidate_id)` with candidate ID as the final deterministic tie-breaker. Record:
+`compare_candidates()` must parse JSON with `parse_constant` rejection, validate finite numeric values and exact boolean trust fields, recompute every candidate configuration and weight SHA256, and rank separately by sensor using descending `(map50, map50_95, precision, recall, candidate_id)` with candidate ID as the final deterministic tie-breaker. Eligibility and gain use exact decimal arithmetic constructed from stable metric text; the gain is converted back to a finite JSON number for the existing report schema. Record:
 
 ```python
 {
@@ -378,8 +378,8 @@ part of result identity because batch overrides can change model outcomes.
     "process_version": definition.process_version,
     "metrics": metrics,
     "baseline_map50": baseline_map50,
-    "map50_gain": map50 - baseline_map50,
-    "eligible_for_promotion_review": map50 - baseline_map50 >= matrix.minimum_map50_gain,
+    "map50_gain": float(Decimal(str(map50)) - Decimal(str(baseline_map50))),
+    "eligible_for_promotion_review": exact_gain >= Decimal(str(matrix.minimum_map50_gain)),
     "eligibility_reason": "minimum_val_map50_gain_met" or "minimum_val_map50_gain_not_met",
     "weight_sha256": weight_sha256,
     "config_sha256": config_sha256,
@@ -399,6 +399,12 @@ comparison APIs. The focused GREEN run reported `62 passed, 104 deselected`.
 The required regression command against optimization and experiment tests then
 reported `190 passed in 710.12s`. No candidate training or test evaluation was
 run; trainers and artifacts in Task 3 tests were synthetic.
+
+Follow-up review provenance (2026-09-05): six focused regressions first failed
+on test-image decoding, unstable float gains, and integer boolean lookalikes.
+After the fixes, those six passed together. The required optimization and
+experiment regression then reported `196 passed in 548.92s`; no candidate
+training or test evaluation was run.
 
 - [x] **Step 6: Commit Task 3**
 
