@@ -29,17 +29,21 @@ The runbook will document these exact operations:
   view;
 - run the four matrix candidates one at a time with the GPU computer's
   `--device`, `--batch`, and `--workers` values;
-- validate each candidate's `metrics.json`, `training_report.json`, model
-  weight, provenance fields, and SHA256 before packaging the candidate output
-  directories;
+- validate each candidate's `metrics.json`, model weight, provenance fields,
+  and SHA256 before packaging the candidate output directories. The existing
+  trainer intentionally permits only these two files in each candidate root;
+  no separate `training_report.json` is expected;
 - copy only the candidate output directories and a concise environment record
   back to the coordinator, preserving their relative paths under
   `artifacts/models/detection_candidates/`.
 
 ## Non-Goals and Safety Boundary
 
-- Do not train on, inspect, evaluate, or copy the R1 `test` split. Candidate
-  selection is validation-only.
+- Do not train on, inspect, evaluate, parse labels from, or report metrics on
+  the R1 `test` split. `bootstrap_local_data` still materializes the frozen
+  complete split because the optimization preflight verifies test membership,
+  path and hash integrity only; it does not decode test images or use them for
+  candidate selection.
 - Do not overwrite `artifacts/models/detection/det_ir_v1` or
   `artifacts/models/detection/det_sar_v1`.
 - Do not export ONNX/OM, change the model registry, benchmark Ascend, or upload
