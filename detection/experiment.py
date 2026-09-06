@@ -11,7 +11,7 @@ import math
 import shutil
 import sys
 from pathlib import Path
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, Sequence
 
 import numpy as np
 import yaml
@@ -234,8 +234,13 @@ def _validate_frozen_sensor_view(
     manifest_path: Path,
     expected_names: Mapping[int, str],
     native_image_size: tuple[int, int] = _FORMAL_NATIVE_IMAGE_SIZE,
+    *,
+    decode_splits: Sequence[str] = _SPLITS,
 ) -> None:
     """Bind a published sensor view to the immutable split manifest and hashes."""
+    decoded = frozenset(decode_splits)
+    if not decoded.issubset(_SPLITS):
+        raise DetectionExperimentError("decode_splits contains an invalid split")
     view_root = dataset_path.parent
     try:
         dataset = yaml.safe_load(dataset_path.read_text(encoding="utf-8"))
@@ -270,15 +275,16 @@ def _validate_frozen_sensor_view(
                 raise DetectionExperimentError(f"image hash mismatch: {image_path}")
             if _sha256(label_path) != record["label_sha256"]:
                 raise DetectionExperimentError(f"label hash mismatch: {label_path}")
-            try:
-                with Image.open(image_path) as image:
-                    actual_size = image.size
-            except (OSError, ValueError) as exc:
-                raise DetectionExperimentError(f"cannot read sensor image: {image_path}") from exc
-            if actual_size != native_image_size:
-                raise DetectionExperimentError(
-                    f"native image size mismatch: expected {native_image_size}, got {actual_size}"
-                )
+            if split in decoded:
+                try:
+                    with Image.open(image_path) as image:
+                        actual_size = image.size
+                except (OSError, ValueError) as exc:
+                    raise DetectionExperimentError(f"cannot read sensor image: {image_path}") from exc
+                if actual_size != native_image_size:
+                    raise DetectionExperimentError(
+                        f"native image size mismatch: expected {native_image_size}, got {actual_size}"
+                    )
 
 
 def _expected_counts(raw: Mapping[str, object]) -> dict[str, int]:
@@ -419,7 +425,11 @@ def load_experiment_config(path: str | Path) -> DetectionExperimentConfig:
     )
 
 
-def _validate_sensor_view(config: DetectionExperimentConfig) -> None:
+def _validate_sensor_view(
+    config: DetectionExperimentConfig,
+    *,
+    decode_splits: Sequence[str] = _SPLITS,
+) -> None:
     if not config.data_path.is_file():
         raise DetectionExperimentError(f"dataset YAML does not exist: {config.data_path}")
     try:
@@ -462,6 +472,7 @@ def _validate_sensor_view(config: DetectionExperimentConfig) -> None:
             _FROZEN_SPLIT_MANIFEST,
             _frozen_class_names(),
             config.native_image_size,
+            decode_splits=decode_splits,
         )
 
 
@@ -776,7 +787,7 @@ def train_detector(
     overwrite: bool = False,
 ) -> TrainResult:
     """Train one detector from its frozen sensor-only view and preserve best.pt."""
-    _validate_sensor_view(config)
+    _validate_sensor_view(config, decode_splits=("train", "val"))
     run_directory = config.run_project / config.run_name
     if run_directory.exists():
         raise DetectionExperimentError(f"run directory already exists: {run_directory}")

@@ -47,6 +47,52 @@ python -m pip install -r detection/requirements.txt
 
 完整指标、权重 SHA256、配置/manifest 哈希和 CPU ONNX 对齐状态见 [IR 指标](../docs/metrics/det_ir_v1.json) 与 [SAR 指标](../docs/metrics/det_sar_v1.json)。这里的 CPU 时间和 ONNX Runtime FPS 不是 Ascend 310B 端侧 FPS。
 
+## Detection Optimization v1
+
+这是冻结正式检测器之后的候选性能优化工作流，用固定矩阵在本地生成执行计划、逐个训练候选，并仅按 val 指标生成比较报告。它与上表的当前冻结正式检测器严格分开：候选输出位于 `artifacts/models/detection_candidates/`，计划与排行榜建议放在 `artifacts/experiments/detection_optimization_v1/`，均不是正式交付物。
+
+运行前须安装 `detection/requirements.txt`，物化固定 `base_split_v1` 数据，并生成 raw IR/SAR views。SAR `denoise_light` 候选还须按以下顺序生成处理数据和专用 view；两个命令都不改 raw 图像、标签或冻结 manifest：
+
+```powershell
+python -m tools.make_processed_yolo_dataset --input artifacts/yolo_dataset --output artifacts/yolo_dataset_denoise_light --mode denoise_light
+python -m tools.build_sensor_yolo_views --input artifacts/yolo_dataset_denoise_light --manifest docs/base_split_manifest.csv --output artifacts/yolo_dataset_denoise_light/views
+```
+
+先校验四个候选并写出可审计计划：
+
+```powershell
+python -m tools.run_detection_optimization plan --matrix detection/configs/detection_optimization_v1.yaml --output artifacts/experiments/detection_optimization_v1/plan.json
+```
+
+随后显式选择候选逐个训练，四个候选 ID 的完整命令如下：
+
+```powershell
+python -m tools.run_detection_optimization train --matrix detection/configs/detection_optimization_v1.yaml --candidate det_ir_raw_e50_candidate
+python -m tools.run_detection_optimization train --matrix detection/configs/detection_optimization_v1.yaml --candidate det_ir_raw_e100_candidate
+python -m tools.run_detection_optimization train --matrix detection/configs/detection_optimization_v1.yaml --candidate det_sar_raw_e50_candidate
+python -m tools.run_detection_optimization train --matrix detection/configs/detection_optimization_v1.yaml --candidate det_sar_denoise_light_e50_candidate
+```
+
+GPU 机器可在任一 train 命令末尾覆盖仅本次执行的参数，例如：
+
+```powershell
+python -m tools.run_detection_optimization train --matrix detection/configs/detection_optimization_v1.yaml --candidate det_ir_raw_e50_candidate --device 1 --batch 4 --workers 2
+```
+
+四个候选产物和 IR/SAR 两个 baseline 产物全部齐备后，才可生成 val 排名：
+
+```powershell
+python -m tools.run_detection_optimization compare --matrix detection/configs/detection_optimization_v1.yaml --output artifacts/experiments/detection_optimization_v1/leaderboard.json
+```
+
+选择边界固定为 `selection_split=val`，候选相对同 sensor baseline 的最低复核门槛为 mAP50 `+0.005`。test 只执行 membership/path/hash 完整性检查，不进入训练、评估或排名。compare 要求四个候选产物和两个 baseline 产物完整且可验证；缺少任一项都会失败，而不是生成部分排行榜。
+
+plan/compare 的 `--output` 必须严格位于仓库 `artifacts/experiments/detection_optimization_v1/` 内部，不能等于该目录本身，并且文件名必须以 `.json` 结尾；该目录之外的模型、数据集、部署、锁、文档和仓库路径一律拒绝。绝对外部路径、`..` 逃逸、symlink/reparse、目录和特殊文件也都会被拒绝；缺失的用户指定父目录只会在这个固定报告根目录下创建。已有报告默认拒绝，只有 plan/compare 的 `--overwrite-artifacts` 能原子替换同一路径上的普通非链接 JSON 报告；该参数不会进入 train，也不能覆盖数据集、候选模型或正式产物。底层计划、训练或比较进度直接写入 stderr，不在内存中缓冲；命令成功和可处理失败都只向 stdout 写一个严格 JSON 对象，其中仓库内路径使用 POSIX 相对路径，外部绝对路径不会泄露到公共 JSON。
+
+本工作流不会提升候选模型，不会评估 test，不会修改 registry，不会修改 Pipeline，不会导出 ONNX/OM，也不会更改开发板 release。达到 `+0.005` 只表示可以进入人工 promotion review，不能改变正式状态。
+
+同一候选的训练锁位于 `artifacts/optimization_locks/<candidate_id>.lock`。发现陈旧锁时，必须先确认没有同 candidate 进程仍存活或正在写入，再手工删除该候选的精确 lock 文件；绝不能删除候选目录来“解锁”，更不能删除任何正式 artifacts。
+
 ## MVP/reference 边界
 
 - `baseline.py` 的亮区检测器是 smoke reference，只验证检测 Contract、空结果和 Pipeline 路由，不是比赛 baseline。

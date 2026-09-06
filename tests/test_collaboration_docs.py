@@ -63,6 +63,53 @@ def _level_two_section(content: str, heading: str) -> str:
     return "\n".join(lines[start + 1 : end])
 
 
+def test_detection_optimization_v1_operator_contract_is_documented():
+    content = (ROOT / "detection" / "README.md").read_text(encoding="utf-8")
+    section = _level_two_section(content, "Detection Optimization v1")
+    plan = (
+        ROOT
+        / "docs/superpowers/plans/2026-09-05-detection-performance-optimization.md"
+    ).read_text(encoding="utf-8")
+    required = [
+        "det_ir_raw_e50_candidate",
+        "det_ir_raw_e100_candidate",
+        "det_sar_raw_e50_candidate",
+        "det_sar_denoise_light_e50_candidate",
+        "tools.run_detection_optimization plan",
+        "tools.run_detection_optimization train",
+        "tools.run_detection_optimization compare",
+        "selection_split=val",
+        "0.005",
+        "artifacts/optimization_locks/<candidate_id>.lock",
+        "artifacts/experiments/detection_optimization_v1/",
+    ]
+    missing = [term for term in required if term not in section]
+    assert not missing, f"Detection Optimization v1 section missing: {missing}"
+
+    processed_view_command = (
+        "python -m tools.build_sensor_yolo_views "
+        "--input artifacts/yolo_dataset_denoise_light "
+        "--manifest docs/base_split_manifest.csv "
+        "--output artifacts/yolo_dataset_denoise_light/views"
+    )
+    assert processed_view_command in section
+    assert "strict child of `artifacts/experiments/detection_optimization_v1/`" in plan
+    for boundary in (
+        "test 只执行 membership/path/hash 完整性检查",
+        "不进入训练、评估或排名",
+        "不会提升候选模型",
+        "不会评估 test",
+        "不会修改 registry",
+        "不会修改 Pipeline",
+        "不会导出 ONNX/OM",
+        "不会更改开发板 release",
+        "四个候选产物",
+        "两个 baseline 产物",
+        "当前冻结正式检测器",
+    ):
+        assert boundary in section
+
+
 def test_collaboration_documents_exist_and_have_valid_local_links():
     missing_files = [name for name in DOCUMENTS if not (ROOT / name).is_file()]
     assert not missing_files

@@ -1,0 +1,40 @@
+version: detection_optimization_v1
+seed: 20260705
+selection_split: val
+minimum_map50_gain: 0.005
+execution:
+  device: "0"
+  batch: 8
+  workers: 4
+formal_configs:
+  IR: detection/configs/det_ir_v1.yaml
+  SAR: detection/configs/det_sar_v1.yaml
+candidates:
+  - candidate_id: det_ir_raw_e50_candidate
+    sensor_type: IR
+    process_version: raw
+    data_yaml: artifacts/yolo_dataset/views/ir/dataset.yaml
+    epochs: 50
+    run_name: det_ir_raw_e50_candidate
+    output_root: artifacts/models/detection_candidates/det_ir_raw_e50_candidate
+  - candidate_id: det_ir_raw_e100_candidate
+    sensor_type: IR
+    process_version: raw
+    data_yaml: artifacts/yolo_dataset/views/ir/dataset.yaml
+    epochs: 100
+    run_name: det_ir_raw_e100_candidate
+    output_root: artifacts/models/detection_candidates/det_ir_raw_e100_candidate
+  - candidate_id: det_sar_raw_e50_candidate
+    sensor_type: SAR
+    process_version: raw
+    data_yaml: artifacts/yolo_dataset/views/sar/dataset.yaml
+    epochs: 50
+    run_name: det_sar_raw_e50_candidate
+    output_root: artifacts/models/detection_candidates/det_sar_raw_e50_candidate
+  - candidate_id: det_sar_denoise_light_e50_candidate
+    sensor_type: SAR
+    process_version: denoise_light
+    data_yaml: artifacts/yolo_dataset_denoise_light/views/sar/dataset.yaml
+    epochs: 50
+    run_name: det_sar_denoise_light_e50_candidate
+    output_root: artifacts/models/detection_candidates/det_sar_denoise_light_e50_candidate
