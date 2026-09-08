@@ -1,5 +1,5 @@
 # Official R2 incremental Round 1: IR detector route.
-# Pass the local four-class IR checkpoint with --base-checkpoint when training.
+# Pass the local registered optimized four-class IR checkpoint with --base-checkpoint.
 
 experiment:
   name: "official_incremental_round_1_ir"
@@ -33,7 +33,7 @@ incremental_data:
 base_model:
   checkpoint: null
   detector_id: "det_ir"
-  model_version: "det_ir_v1"
+  model_version: "det_ir_opt_v1"
   class_count: 4
 
 output:

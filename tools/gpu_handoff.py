@@ -29,6 +29,10 @@ _MAX_MEMBERS = 64
 _MAX_MEMBER_BYTES = 4 * 1024**3
 _MAX_TOTAL_BYTES = 8 * 1024**3
 _DEFAULT_REGISTRY = Path(__file__).resolve().parents[1] / "configs" / "model_registry.yaml"
+_INCREMENTAL_BASE_MODELS = {
+    "ir": frozenset({"det_ir_v1", "det_ir_opt_v1"}),
+    "sar": frozenset({"det_sar_v1", "det_sar_opt_v1"}),
+}
 
 
 class GPUHandoffError(ValueError):
@@ -174,11 +178,11 @@ def _validate_incremental_metadata(
     candidate_digest: str,
     registry: ModelRegistry,
 ) -> dict[str, Any]:
-    expected_model = {"ir": "det_ir_v1", "sar": "det_sar_v1"}[sensor]
+    allowed_models = _INCREMENTAL_BASE_MODELS[sensor]
     base_model = _required_text(metadata, "base_model_version")
-    if base_model != expected_model:
+    if base_model not in allowed_models:
         raise GPUHandoffError(
-            f"{sensor} metadata must use base model {expected_model}, got {base_model}"
+            f"{sensor} metadata must use one of {sorted(allowed_models)}, got {base_model}"
         )
     try:
         resource = registry.get(base_model)
