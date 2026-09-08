@@ -221,6 +221,52 @@ def test_pack_requires_a_cuda_environment(tmp_path: Path) -> None:
         )
 
 
+def test_incremental_handoff_accepts_registered_optimized_base_versions(
+    tmp_path: Path,
+) -> None:
+    """A stronger immutable base may seed R2 training without replacing det_*_v1."""
+    from tools.gpu_handoff import pack_gpu_handoff
+
+    source, commands, registry = _write_incremental_source(tmp_path)
+    registry_payload = yaml.safe_load(registry.read_text(encoding="utf-8"))
+    optimized = {
+        "ir": ("det_ir_opt_v1", sha256(b"optimized-base-ir").hexdigest()),
+        "sar": ("det_sar_opt_v1", sha256(b"optimized-base-sar").hexdigest()),
+    }
+    for sensor, (model_id, digest) in optimized.items():
+        registry_payload["models"].append(
+            {
+                "model_id": model_id,
+                "version": "1.0.0",
+                "owner": "student_4",
+                "module": "detection",
+                "backend": "pytorch",
+                "artifact_path": f"artifacts/models/detection_candidates/{model_id}/model.pt",
+                "dataset_version": "base_split_v1",
+                "reproduce_command": "python -m detection.evaluate",
+                "sha256": digest,
+            }
+        )
+        metadata_path = source / sensor / "training_metadata.json"
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        metadata["base_model_version"] = model_id
+        metadata["base_model_sha256"] = digest
+        metadata["candidate_model_version"] = f"{model_id}_inc_r2_round_1"
+        metadata_path.write_text(json.dumps(metadata), encoding="utf-8")
+    registry.write_text(yaml.safe_dump(registry_payload), encoding="utf-8")
+
+    archive = pack_gpu_handoff(
+        profile="incremental_round_1",
+        source_root=source,
+        commands_path=commands,
+        output_path=tmp_path / "optimized-base-round-1.zip",
+        environment=_ENVIRONMENT,
+        registry_path=registry,
+    )
+
+    assert archive.is_file()
+
+
 def test_pack_rejects_candidate_hash_mismatch(tmp_path: Path) -> None:
     from tools.gpu_handoff import GPUHandoffError, pack_gpu_handoff
 

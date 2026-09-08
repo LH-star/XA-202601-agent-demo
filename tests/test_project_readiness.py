@@ -179,7 +179,9 @@ def test_local_resources_are_reported_without_changing_project_status(tmp_path: 
     assert report["local_prerequisites"]["checked"] is True
     assert resources["scene_v1"] == "sha256_mismatch"
     assert resources["det_ir_v1"] == "missing"
-    assert len(resources) == 8
+    assert resources["det_ir_opt_v1"] == "missing"
+    assert resources["det_sar_opt_v1"] == "missing"
+    assert len(resources) == 10
 
 
 def test_cli_writes_strict_json_snapshot(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

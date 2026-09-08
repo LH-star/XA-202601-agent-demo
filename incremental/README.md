@@ -157,24 +157,24 @@ print(buffer.snapshot())        # 可复现摘要
   --source "D:\path\to\datasets_r2_inc_train" `
   --output artifacts\incremental_round_1
 
-# 2. 训练前正式预检：IR 100 样本只匹配已登记 det_ir 权重。
+# 2. 训练前正式预检：IR 100 样本只匹配已登记的优化 IR 基座权重。
 & .\.venv\Scripts\python.exe -m incremental.train_incremental `
   --config incremental\configs\official_round_1_ir.yaml `
-  --base-checkpoint artifacts\models\detection\det_ir_v1\model.pt `
+  --base-checkpoint artifacts\models\detection_candidates\det_ir_raw_e100_candidate\model.pt `
   --registry configs\model_registry.yaml `
   --dry-run
 
-# 3. GPU 正式训练：基础权重 SHA256 必须与 registry 完全一致。
+# 3. GPU 正式训练：基础权重 SHA256 必须与 registry 完全一致；训练图像和标签只来自 R2。
 & .\.venv\Scripts\python.exe -m incremental.train_incremental `
   --config incremental\configs\official_round_1_ir.yaml `
-  --base-checkpoint artifacts\models\detection\det_ir_v1\model.pt `
+  --base-checkpoint artifacts\models\detection_candidates\det_ir_raw_e100_candidate\model.pt `
   --registry configs\model_registry.yaml `
   --output-dir artifacts\models\incremental\round_1\ir
 
-# SAR 使用同样流程，但必须传 SAR 配置和 det_sar 基础权重。
+# SAR 使用同样流程，但必须传 SAR 配置和 denoise-light 优化 SAR 基座权重。
 & .\.venv\Scripts\python.exe -m incremental.train_incremental `
   --config incremental\configs\official_round_1_sar.yaml `
-  --base-checkpoint artifacts\models\detection\det_sar_v1\model.pt `
+  --base-checkpoint artifacts\models\detection_candidates\det_sar_denoise_light_e50_candidate\model.pt `
   --registry configs\model_registry.yaml `
   --output-dir artifacts\models\incremental\round_1\sar
 ```
