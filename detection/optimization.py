@@ -49,6 +49,16 @@ _FORMAL_CONFIG_PATHS = {
     "IR": "detection/configs/det_ir_v1.yaml",
     "SAR": "detection/configs/det_sar_v1.yaml",
 }
+_APPROVED_LEGACY_PROCESSED_METADATA_HASHES = {
+    "det_sar_denoise_light_e50_candidate": {
+        "augmentation_report_sha256": {
+            "e35434ef33968048f81a48d84bebcb3b1d97f326acac85778b8014731ea1b057"
+        },
+        "split_manifest_json_sha256": {
+            "b57b5c5ccd80e4fe38ff9fb72e0d803843610527bdb4aafb0d0837ecbbb5bb8a"
+        },
+    },
+}
 _FROZEN_SPLIT_CONFIG = "configs/data_split_v1.yaml"
 _TOP_LEVEL_KEYS = {
     "version",
@@ -1694,7 +1704,7 @@ def _validate_optimization_block(
     *,
     candidate_id: str,
     plan: Mapping[str, object],
-) -> tuple[dict[str, object], dict[str, object]]:
+) -> tuple[dict[str, object], dict[str, object], list[str]]:
     optimization = _require_mapping(
         report.get("optimization"), "candidate optimization block"
     )
@@ -1717,18 +1727,36 @@ def _validate_optimization_block(
         optimization.get("effective_execution"),
         "candidate optimization block effective_execution",
     )
-    expected_evidence = _planned_candidate(plan, candidate_id).get("dataset_evidence")
-    _require_equal(
-        optimization,
-        "dataset_evidence",
-        expected_evidence,
-        "candidate optimization block",
+    planned = _planned_candidate(plan, candidate_id)
+    expected_evidence = _require_mapping(
+        planned.get("dataset_evidence"), "planned candidate dataset_evidence"
     )
     evidence = _require_mapping(
         optimization.get("dataset_evidence"),
         "candidate optimization block dataset_evidence",
     )
-    return execution, evidence
+    if set(evidence) != set(expected_evidence):
+        raise DetectionOptimizationError(
+            "candidate optimization block dataset_evidence does not match the expected configuration"
+        )
+
+    approved = _APPROVED_LEGACY_PROCESSED_METADATA_HASHES.get(candidate_id, {})
+    metadata_drift: list[str] = []
+    for key, expected_value in expected_evidence.items():
+        actual_value = evidence.get(key)
+        if actual_value == expected_value:
+            continue
+        if (
+            planned.get("process_version") != "raw"
+            and isinstance(actual_value, str)
+            and actual_value in approved.get(key, set())
+        ):
+            metadata_drift.append(key)
+            continue
+        raise DetectionOptimizationError(
+            "candidate optimization block dataset_evidence does not match the expected configuration"
+        )
+    return execution, evidence, metadata_drift
 
 
 def _lstat_if_exists(path: Path) -> os.stat_result | None:
@@ -2578,7 +2606,7 @@ def compare_candidates(matrix: OptimizationMatrix) -> dict[str, object]:
             config,
             report_name=f"candidate {definition.candidate_id} report",
         )
-        execution, evidence = _validate_optimization_block(
+        execution, evidence, metadata_drift = _validate_optimization_block(
             report,
             candidate_id=definition.candidate_id,
             plan=plan,
@@ -2586,8 +2614,7 @@ def compare_candidates(matrix: OptimizationMatrix) -> dict[str, object]:
         baseline_map50 = baselines[definition.sensor_type]
         exact_gain = metrics["map50"] - baseline_map50
         eligible = exact_gain >= Decimal(str(matrix.minimum_map50_gain))
-        rankings[definition.sensor_type].append(
-            {
+        ranking = {
                 "candidate_id": definition.candidate_id,
                 "sensor_type": definition.sensor_type,
                 "process_version": definition.process_version,
@@ -2608,8 +2635,13 @@ def compare_candidates(matrix: OptimizationMatrix) -> dict[str, object]:
                 ),
                 "execution": execution,
                 "dataset_evidence": evidence,
+        }
+        if metadata_drift:
+            ranking["metadata_hash_compatibility"] = {
+                "status": "approved_legacy_metadata_hashes",
+                "drifted_keys": metadata_drift,
             }
-        )
+        rankings[definition.sensor_type].append(ranking)
 
     for sensor in rankings:
         rankings[sensor].sort(

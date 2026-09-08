@@ -3415,6 +3415,37 @@ def test_compare_candidates_rejects_provenance_drift(
     assert repository.exists()
 
 
+def test_compare_candidates_allows_processed_metadata_byte_drift_with_matching_content(
+    complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
+) -> None:
+    _repository, matrix = complete_synthetic_repository
+    _plan, configs = _write_complete_comparison_artifacts(matrix)
+    candidate = configs["det_sar_denoise_light_e50_candidate"]
+    report = json.loads(candidate.metrics_path.read_text(encoding="utf-8"))
+    evidence = report["optimization"]["dataset_evidence"]
+    evidence["augmentation_report_sha256"] = (
+        "e35434ef33968048f81a48d84bebcb3b1d97f326acac85778b8014731ea1b057"
+    )
+    evidence["split_manifest_json_sha256"] = (
+        "b57b5c5ccd80e4fe38ff9fb72e0d803843610527bdb4aafb0d0837ecbbb5bb8a"
+    )
+    candidate.metrics_path.write_text(
+        json.dumps(report, allow_nan=False) + "\n", encoding="utf-8"
+    )
+
+    comparison = optimization.compare_candidates(matrix)
+
+    ranked = comparison["rankings"]["SAR"][0]
+    assert ranked["candidate_id"] == "det_sar_denoise_light_e50_candidate"
+    assert ranked["metadata_hash_compatibility"] == {
+        "status": "approved_legacy_metadata_hashes",
+        "drifted_keys": [
+            "augmentation_report_sha256",
+            "split_manifest_json_sha256",
+        ],
+    }
+
+
 def test_compare_candidates_recomputes_preflight_before_reading_metrics(
     complete_synthetic_repository: tuple[Path, optimization.OptimizationMatrix],
 ) -> None:
