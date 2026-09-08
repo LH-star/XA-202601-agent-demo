@@ -58,6 +58,8 @@ python -m tools.make_processed_yolo_dataset --input artifacts/yolo_dataset --out
 python -m tools.build_sensor_yolo_views --input artifacts/yolo_dataset_denoise_light --manifest docs/base_split_manifest.csv --output artifacts/yolo_dataset_denoise_light/views
 ```
 
+`denoise_light` 会按设计改变图像字节；视图工具仅在处理报告存在时允许该差异，同时继续冻结 split、文件名和标签哈希，未记录处理过程的数据集仍按 raw 图像哈希拒绝。
+
 先校验四个候选并写出可审计计划：
 
 ```powershell

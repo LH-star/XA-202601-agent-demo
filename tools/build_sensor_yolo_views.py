@@ -255,6 +255,14 @@ def _require_within(path: Path, root: Path, description: str) -> None:
         raise ValueError(f"{description} escapes expected root: {path}") from exc
 
 
+def _allows_processed_image_bytes(dataset_root: Path) -> bool:
+    report = dataset_root / "augmentation_report.md"
+    if not os.path.lexists(report):
+        return False
+    _require_regular_file(report, "processed dataset augmentation_report.md")
+    return True
+
+
 def _plan_records(dataset_root: Path, records: list[CanonicalRecord]) -> list[PlannedRecord]:
     images_root = dataset_root / "images"
     labels_root = dataset_root / "labels"
@@ -265,6 +273,7 @@ def _plan_records(dataset_root: Path, records: list[CanonicalRecord]) -> list[Pl
     resolved_labels = labels_root.resolve()
     _require_within(resolved_images, resolved_dataset, "canonical images root")
     _require_within(resolved_labels, resolved_dataset, "canonical labels root")
+    allow_processed_image_bytes = _allows_processed_image_bytes(dataset_root)
 
     planned: list[PlannedRecord] = []
     for record in records:
@@ -289,7 +298,7 @@ def _plan_records(dataset_root: Path, records: list[CanonicalRecord]) -> list[Pl
         _require_within(resolved_label, resolved_labels, "canonical label")
         if resolved_image.stem != resolved_label.stem:
             raise ValueError(f"canonical image and label stems differ: {resolved_image}")
-        if _sha256(resolved_image) != record.image_sha256:
+        if not allow_processed_image_bytes and _sha256(resolved_image) != record.image_sha256:
             raise ValueError(f"canonical image hash mismatch: {resolved_image}")
         if _sha256(resolved_label) != record.label_sha256:
             raise ValueError(f"canonical label hash mismatch: {resolved_label}")
