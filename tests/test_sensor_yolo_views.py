@@ -197,6 +197,12 @@ def _make_fixed_dataset(tmp_path: Path) -> tuple[Path, Path, Path]:
     return dataset, manifest, dataset / "views"
 
 
+def _mark_processed(dataset: Path) -> None:
+    (dataset / "augmentation_report.md").write_text(
+        "# Augmentation Report\n\nMode: `denoise_light`\n", encoding="utf-8"
+    )
+
+
 def _generated_bytes(output: Path) -> dict[str, bytes]:
     return {
         path.relative_to(output).as_posix(): path.read_bytes()
@@ -594,6 +600,39 @@ def test_build_rejects_tampered_canonical_member_before_publication(
         _build_sensor_yolo_views(dataset, manifest, output)
 
     assert not os.path.lexists(output)
+
+
+def test_processed_dataset_allows_changed_image_bytes_with_augmentation_report(
+    tmp_path: Path,
+) -> None:
+    dataset, manifest, output = _make_fixed_dataset(tmp_path)
+    _mark_processed(dataset)
+    (dataset / "images" / "train" / "ir_r1_base_air_000000.png").write_bytes(
+        b"processed image"
+    )
+
+    assert _build_sensor_yolo_views(dataset, manifest, output) == EXPECTED_SENSOR_COUNTS
+
+
+def test_undocumented_changed_image_is_rejected(tmp_path: Path) -> None:
+    dataset, manifest, output = _make_fixed_dataset(tmp_path)
+    (dataset / "images" / "train" / "ir_r1_base_air_000000.png").write_bytes(
+        b"changed image"
+    )
+
+    with pytest.raises(ValueError, match="canonical image hash mismatch"):
+        _build_sensor_yolo_views(dataset, manifest, output)
+
+
+def test_processed_dataset_rejects_changed_label(tmp_path: Path) -> None:
+    dataset, manifest, output = _make_fixed_dataset(tmp_path)
+    _mark_processed(dataset)
+    (dataset / "labels" / "train" / "ir_r1_base_air_000000.txt").write_bytes(
+        b"changed label"
+    )
+
+    with pytest.raises(ValueError, match="canonical label hash mismatch"):
+        _build_sensor_yolo_views(dataset, manifest, output)
 
 
 def test_build_rejects_missing_canonical_label_before_publication(tmp_path: Path) -> None:
