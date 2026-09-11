@@ -132,20 +132,27 @@ def _read_candidate(directory: Path, expected_sensor: str) -> tuple[str, dict[st
 def _board_commands(ir_model_id: str, sar_model_id: str) -> bytes:
     text = f"""# Extract this archive under /root/xa-202601. Do not overwrite the base four-class OMs.
 # ATC must run in the CANN base Python environment, not /root/xa-202601/venv.
+set -o pipefail
 source /usr/local/Ascend/ascend-toolkit/set_env.sh
 export TE_PARALLEL_COMPILER=1
 export TBE_PARALLEL_COMPILER=0
 
-atc --model=/root/xa-202601/candidates/models/{ir_model_id}.onnx --framework=5 --output=/root/xa-202601/om/{ir_model_id} --input_shape=\"images:1,3,640,640\" --input_format=NCHW --soc_version=Ascend310B4
-atc --model=/root/xa-202601/candidates/models/{sar_model_id}.onnx --framework=5 --output=/root/xa-202601/om/{sar_model_id} --input_shape=\"images:1,3,640,640\" --input_format=NCHW --soc_version=Ascend310B4
+atc --model=/root/xa-202601/candidates/models/{ir_model_id}.onnx --framework=5 --output=/root/xa-202601/om/{ir_model_id} --input_shape=\"images:1,3,640,640\" --input_format=NCHW --soc_version=Ascend310B4 2>&1 | tee /root/xa-202601/logs/{ir_model_id}_atc.log
+atc --model=/root/xa-202601/candidates/models/{sar_model_id}.onnx --framework=5 --output=/root/xa-202601/om/{sar_model_id} --input_shape=\"images:1,3,640,640\" --input_format=NCHW --soc_version=Ascend310B4 2>&1 | tee /root/xa-202601/logs/{sar_model_id}_atc.log
 
 # Run raw tensor capture first. FP16 OM output may not meet strict FP32 tensor tolerance.
+# XA_RUNTIME_CODE_DIR must point to the extracted current formal Pipeline runtime_code.
+# Do not replace it with a historical formal_pipeline_vN directory name.
 source /root/xa-202601/venv/bin/activate
-export PYTHONPATH=/root/xa-202601/app/formal_pipeline_v5/runtime_code:${{PYTHONPATH:-}}
+test -n "${{XA_RUNTIME_CODE_DIR:-}}" || {{ echo "XA_RUNTIME_CODE_DIR must point to the extracted current formal Pipeline runtime_code"; exit 2; }}
+test -d "$XA_RUNTIME_CODE_DIR" || {{ echo "XA_RUNTIME_CODE_DIR does not exist: $XA_RUNTIME_CODE_DIR"; exit 2; }}
+export PYTHONPATH="$XA_RUNTIME_CODE_DIR:${{PYTHONPATH:-}}"
 python -m tools.check_ascend_parity --mode tensor --model /root/xa-202601/om/{ir_model_id}.om --input /root/xa-202601/candidates/references/{ir_model_id}_input.npy --expected /root/xa-202601/candidates/references/{ir_model_id}_expected_output.npy --actual-output /root/xa-202601/logs/{ir_model_id}_actual.npy --output /root/xa-202601/logs/{ir_model_id}_raw_parity.json || true
 python -m tools.check_ascend_parity --mode yolo-semantic --expected /root/xa-202601/candidates/references/{ir_model_id}_expected_output.npy --actual /root/xa-202601/logs/{ir_model_id}_actual.npy --class-count 6 --output /root/xa-202601/logs/{ir_model_id}_semantic_parity.json
+python -m tools.check_ascend_parity --mode tensor --model /root/xa-202601/om/{sar_model_id}.om --input /root/xa-202601/candidates/references/{sar_model_id}_input.npy --expected /root/xa-202601/candidates/references/{sar_model_id}_expected_output.npy --actual-output /root/xa-202601/logs/{sar_model_id}_actual.npy --output /root/xa-202601/logs/{sar_model_id}_raw_parity.json || true
+python -m tools.check_ascend_parity --mode yolo-semantic --expected /root/xa-202601/candidates/references/{sar_model_id}_expected_output.npy --actual /root/xa-202601/logs/{sar_model_id}_actual.npy --class-count 6 --output /root/xa-202601/logs/{sar_model_id}_semantic_parity.json
 
-# Repeat the same two commands for {sar_model_id}. Candidate validation is not model promotion.
+# Candidate validation is not model promotion.
 """
     return text.replace("\r\n", "\n").encode("utf-8")
 

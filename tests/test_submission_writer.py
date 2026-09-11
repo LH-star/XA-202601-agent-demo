@@ -108,6 +108,8 @@ def test_run_submission_measures_loading_pipeline_and_result_write(tmp_path: Pat
     assert report["measurement_scope"] == "full_disk_to_result_file"
     assert report["included_stages"] == ["image_decode", "pipeline", "yolo_result_write"]
     assert report["competition_fps_eligible"] is True
+    assert report["input_reused"] is False
+    assert report["benchmark_kind"] == "directory_full_pass"
     assert report["end_to_end_fps"] > 0.0
 
 
@@ -144,5 +146,7 @@ def test_full_submission_benchmark_reloads_images_and_marks_warmup_unmeasured(tm
     assert len(calls) == 4
     assert report["warmup_runs"] == 1
     assert report["measured_runs"] == 3
-    assert report["competition_fps_eligible"] is True
+    assert report["competition_fps_eligible"] is False
+    assert report["input_reused"] is True
+    assert report["benchmark_kind"] == "repeated_input_development_benchmark"
     assert report["processed_frames"] == 3

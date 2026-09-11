@@ -18,7 +18,7 @@ from deployment.ascend.lazy_detector import LazyAscendYoloDetector
 from deployment.ascend.runtime import AscendRuntime
 from incremental.buffer import IncrementalBuffer
 from pipeline.factory import PipelineComponents, build_pipeline
-from pipeline.preprocessing import IdentityPreprocessor
+from pipeline.preprocessing import SensorAwarePreprocessor
 from pipeline.v1_controller import V1Pipeline
 
 
@@ -102,6 +102,11 @@ def build_ascend_pipeline(
     det_ir_version: str = "det_ir_v1@1.0.0",
     det_sar_version: str = "det_sar_v1@1.0.0",
     sensor_version: str = "sensor_v1@1.0.0",
+    confidence_threshold: float = 0.25,
+    nms_threshold: float = 0.45,
+    sensor_minimum_confidence: float = 0.75,
+    ir_process_mode: str = "raw",
+    sar_process_mode: str = "raw",
     scene_factory: Callable[..., Any] | None = None,
     decision_factory: Callable[..., Any] | None = None,
     detector_factory: Callable[..., Any] | None = None,
@@ -143,6 +148,7 @@ def build_ascend_pipeline(
             sensor_resolver = sensor_factory(
                 paths["sensor"],
                 model_version=sensor_version,
+                minimum_confidence=sensor_minimum_confidence,
                 device_id=device_id,
                 runtime=runtime,
             )
@@ -150,7 +156,12 @@ def build_ascend_pipeline(
         scene = scene_factory(paths["scene"], model_version=scene_version, device_id=device_id, runtime=runtime)
         closeables.append(scene)
         decision = decision_factory(
-            paths["decision"], model_version=decision_version, device_id=device_id, runtime=runtime
+            paths["decision"],
+            model_version=decision_version,
+            confidence_threshold=confidence_threshold,
+            nms_threshold=nms_threshold,
+            device_id=device_id,
+            runtime=runtime,
         )
         closeables.append(decision)
         detectors = {
@@ -167,7 +178,7 @@ def build_ascend_pipeline(
         closeables.extend(detectors.values())
         pipeline = build_pipeline(
             PipelineComponents(
-                preprocessor=IdentityPreprocessor(),
+                preprocessor=SensorAwarePreprocessor(ir_mode=ir_process_mode, sar_mode=sar_process_mode),
                 sensor_resolver=sensor_resolver,
                 scene_analyzer=scene,
                 quality_estimator=BasicQualityEstimator(),

@@ -12,9 +12,10 @@ if __package__ in {None, ""}:
 
 from common.errors import AgentError
 from common.serialization import dumps_json
+from deployment.acceptance import build_acceptance_manifest
 from deployment.submission import benchmark_submission
 from pipeline.ascend_formal import build_ascend_pipeline
-from tools._ascend_submission import add_ascend_model_arguments, ascend_pipeline_kwargs
+from tools._ascend_submission import add_ascend_model_arguments, ascend_pipeline_kwargs, prepare_acceptance_context
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -37,6 +38,7 @@ def main(
     args = build_parser().parse_args(argv)
     pipeline: Any | None = None
     try:
+        acceptance = prepare_acceptance_context(args)
         pipeline = pipeline_builder(**ascend_pipeline_kwargs(args))
         payload = runner(
             pipeline,
@@ -47,6 +49,17 @@ def main(
             warmup_runs=args.warmup,
             measured_runs=args.repeat,
         )
+        if acceptance is not None:
+            profile, state, runtime = acceptance
+            payload["acceptance"] = build_acceptance_manifest(
+                profile,
+                state,
+                runtime,
+                input_root=args.input_dir,
+                output_root=args.output_dir,
+                measured_runs=int(payload["processed_frames"]),
+                input_image_count=int(payload["input_image_count"]),
+            )
         encoded = dumps_json(payload, indent=2)
         args.output_json.parent.mkdir(parents=True, exist_ok=True)
         args.output_json.write_text(encoded + "\n", encoding="utf-8")

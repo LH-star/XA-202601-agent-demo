@@ -81,6 +81,34 @@ def test_package_candidate_contains_real_image_evidence_without_training_payload
     assert manifest["candidate_status"] == "not_promotable_pending_official_new_map50_and_krr"
 
 
+def test_package_board_commands_require_explicit_runtime_directory(tmp_path: Path) -> None:
+    """Candidate commands must not bind board execution to a retired runtime path."""
+    from tools.package_incremental_candidate_deployment import build_incremental_candidate_package
+
+    ir = tmp_path / "ir"
+    sar = tmp_path / "sar"
+    _write_candidate(ir, "IR")
+    _write_candidate(sar, "SAR")
+
+    result = build_incremental_candidate_package(
+        ir_model_dir=ir,
+        sar_model_dir=sar,
+        output_dir=tmp_path / "package",
+    )
+
+    with zipfile.ZipFile(result.archive_path) as archive:
+        commands = archive.read("RUN_ON_BOARD.txt").decode("utf-8")
+
+    assert "formal_pipeline_v5" not in commands
+    assert "XA_RUNTIME_CODE_DIR" in commands
+    assert "must point to the extracted current formal Pipeline runtime_code" in commands
+    assert "set -o pipefail" in commands
+    assert "tee /root/xa-202601/logs/det_ir_candidate_atc.log" in commands
+    assert "tee /root/xa-202601/logs/det_sar_candidate_atc.log" in commands
+    assert "--actual-output /root/xa-202601/logs/det_sar_candidate_actual.npy" in commands
+    assert "--output /root/xa-202601/logs/det_sar_candidate_semantic_parity.json" in commands
+
+
 def test_package_candidate_rejects_spec_without_real_image_provenance(tmp_path: Path) -> None:
     from tools.package_incremental_candidate_deployment import CandidatePackageError, build_incremental_candidate_package
 

@@ -1,0 +1,90 @@
+{
+  "schema_version": "xa_ascend310b4_auto_v8",
+  "status": "candidate_auto_pipeline_verified",
+  "evidence_capture_date": "2026-09-11",
+  "backend": "ascend310b4_acl",
+  "device": {
+    "soc_version": "Ascend310B4",
+    "architecture": "aarch64",
+    "operating_system": "Ubuntu 22.04 LTS",
+    "python": "3.10",
+    "cann": "7.0.RC1"
+  },
+  "candidate": {
+    "profile": "configs/competition_acceptance_v2.yaml",
+    "profile_sha256": "68bc7276cf519283afbdc33f0c76c0a00d034809913f8a37d6ad4d1211d689b6",
+    "status": "unpromoted_pending_official_new_map50_and_krr",
+    "detectors": {
+      "IR": {
+        "model_version": "det_ir_opt_v1_inc_r2_round_1_candidate@1.0.0-candidate",
+        "om_sha256": "1d5cbcc366b799eeb55659f89d420b85986805428c1cf7cfdf9e2b9c73872d44",
+        "atc_status": "pass",
+        "semantic_parity": {
+          "status": "pass",
+          "expected_count": 6,
+          "actual_count": 6,
+          "min_iou": 0.9720185646471743,
+          "max_score_delta": 0.002382516860961914
+        }
+      },
+      "SAR": {
+        "model_version": "det_sar_opt_v1_inc_r2_round_1_candidate@1.0.0-candidate",
+        "om_sha256": "d36912b07f3e6bd8923ac9a91ed45aee79e77ed27fb68c2dcc2647bdab5856a4",
+        "atc_status": "pass",
+        "semantic_parity": {
+          "status": "pass",
+          "expected_count": 7,
+          "actual_count": 7,
+          "min_iou": 0.9721556361725268,
+          "max_score_delta": 0.0019527971744537354
+        }
+      }
+    }
+  },
+  "anonymous_routing_smoke": {
+    "input_image_count": 2,
+    "routes": [
+      {
+        "frame_id": "frame_000001",
+        "resolved_sensor": "IR",
+        "sensor_confidence": 0.9997933506965637,
+        "resolved_detector_id": "det_ir",
+        "fallback_used": false
+      },
+      {
+        "frame_id": "frame_000002",
+        "resolved_sensor": "SAR",
+        "sensor_confidence": 0.9999979734420776,
+        "resolved_detector_id": "det_sar",
+        "fallback_used": false
+      }
+    ]
+  },
+  "full_disk_to_result_benchmark": {
+    "warmup_runs": 10,
+    "measured_runs": 30,
+    "processed_frames": 30,
+    "input_image_count": 2,
+    "input_reused": true,
+    "competition_fps_eligible": false,
+    "benchmark_kind": "repeated_input_development_benchmark",
+    "input_inventory_sha256": "b5ed6f46730408a683b060734c624ec072b3228c242b0eeb902248da11f08128",
+    "measurement_scope": "full_disk_to_result_file",
+    "included_stages": [
+      "image_decode",
+      "pipeline",
+      "yolo_result_write"
+    ],
+    "total_elapsed_ms": 3097.800062998431,
+    "avg_latency_ms": 103.2600020999477,
+    "p50_latency_ms": 102.44414449880423,
+    "p95_latency_ms": 121.04490775054728,
+    "min_latency_ms": 91.17515700199874,
+    "max_latency_ms": 129.26316800076165,
+    "end_to_end_fps": 9.684291881304413
+  },
+  "limitations": [
+    "The v7 board runtime reported competition_fps_eligible=true, but its two smoke inputs were reused for 30 measured frames. This v8 evidence records the result as a development benchmark only.",
+    "Official hidden-test mAP50, New-mAP50, and KRR remain required before promotion."
+  ]
+}

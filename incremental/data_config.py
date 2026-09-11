@@ -27,7 +27,9 @@ from pathlib import Path
 from typing import Collection, Mapping
 
 import yaml
+from PIL import Image
 
+from data_pipeline.image_processing import PROCESS_MODES, process_image
 from incremental.manifest import _EXPECTED_COLUMNS, _parse_class_ids, validate_stage
 
 
@@ -217,6 +219,16 @@ def _filter_yolo_label(
     return kept, removed_old
 
 
+def _validate_image_processing(mode: str, sensor_type: str | None) -> tuple[str, str | None]:
+    if mode not in PROCESS_MODES:
+        raise ValueError(f"unknown image_process_mode: {mode}")
+    if sensor_type is not None:
+        sensor_type = sensor_type.strip().upper()
+    if mode != "raw" and sensor_type not in {"IR", "SAR"}:
+        raise ValueError("non-raw image_process_mode requires sensor_type IR or SAR")
+    return mode, sensor_type
+
+
 def build_proxy_data_yaml(
     manifest_path: str | Path,
     output_path: str | Path,
@@ -226,6 +238,8 @@ def build_proxy_data_yaml(
     stage_filter: Collection[str] = (),
     allow_base_train: bool = False,
     class_names: Mapping[int, str] | None = None,
+    image_process_mode: str = "raw",
+    sensor_type: str | None = None,
 ) -> dict:
     """Validate one official stage and build an isolated YOLO data.yaml.
 
@@ -276,6 +290,7 @@ def build_proxy_data_yaml(
     manifest_dir = manifest_path.parent
     old_set = set(old_class_ids)
     stage_set = set(stage_filter)
+    image_process_mode, sensor_type = _validate_image_processing(image_process_mode, sensor_type)
     if old_set & new_set:
         raise ValueError("old_class_ids and new_class_ids must not overlap")
 
@@ -370,7 +385,14 @@ def build_proxy_data_yaml(
             raise ValueError(
                 f"incremental label has no declared new-class annotation: {label_path}"
             )
-        shutil.copy2(image_path, isolated_image)
+        if image_process_mode == "raw":
+            shutil.copy2(image_path, isolated_image)
+        else:
+            with Image.open(image_path) as source_image:
+                processed_image = process_image(
+                    source_image.copy(), image_process_mode, sensor=sensor_type or "UNKNOWN"
+                )
+            processed_image.save(isolated_image)
         materialised_images.append(isolated_image.resolve())
         removed_old_labels += removed_old
 
@@ -391,6 +413,8 @@ def build_proxy_data_yaml(
         "new_class_ids": sorted(new_set),
         "stage_filter": sorted(stage_set),
         "labels_root": labels_train_dir.as_posix(),
+        "image_process_mode": image_process_mode,
+        "sensor_type": sensor_type,
     }
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -406,5 +430,7 @@ def build_proxy_data_yaml(
         "filtered_old_labels": removed_old_labels,
         "proxy_labels_dir": str(labels_train_dir),
         "allow_base_train": False,
+        "image_process_mode": image_process_mode,
+        "sensor_type": sensor_type,
         "output_path": str(output_path),
     }
