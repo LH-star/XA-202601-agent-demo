@@ -1,0 +1,59 @@
+# Candidate-only freeze for later official mAP50/KRR/New-mAP evaluation.
+# It binds model identity, routing settings, preprocessing, and output namespaces.
+schema_version: xa_competition_acceptance_v1
+status: candidate_pending_official_metrics
+
+runtime:
+  sensor: AUTO
+  confidence_threshold: 0.25
+  nms_threshold: 0.45
+  sensor_minimum_confidence: 0.75
+  ir_process_mode: raw
+  sar_process_mode: raw
+
+training_provenance:
+  IR:
+    base_model_id: det_ir_opt_v1
+    base_train_mode: raw
+    incremental_train_mode: raw
+    runtime_mode: raw
+    evidence: legacy_inferred_raw
+  SAR:
+    base_model_id: det_sar_opt_v1
+    base_train_mode: denoise_light
+    incremental_train_mode: raw
+    runtime_mode: raw
+    evidence: legacy_inferred_raw
+
+models:
+  sensor:
+    version: sensor_v1@1.0.0
+    sha256: f29e7cdd5d88a6eea83143972c689aef5ae6b44b932a919dd63e87c7f18b31fa
+  scene:
+    version: scene_v1@1.0.0
+    sha256: 3e9c9f1b8b0e73f4642d7b32ea9afda9c0bec29005f333d3d3aaf354c8430552
+  decision:
+    version: decision_v1@1.0.0
+    sha256: 59e61521bf53d057bd92fbaf0832bbce159ca46906484e10003c882988ad199d
+
+states:
+  base:
+    class_count: 4
+    prediction_namespace: base_predictions
+    detectors:
+      IR:
+        version: det_ir_v1@1.0.0
+        sha256: f693e2fd5fce38fc37564ea5a6df41eb7de279e9d6596e6298fae14c65d0c4a3
+      SAR:
+        version: det_sar_v1@1.0.0
+        sha256: 1fb93d2244d9afddcd8767246f62e68193cf6eaa3eb65fde9c0e8e347aa99a1c
+  incremental_candidate:
+    class_count: 6
+    prediction_namespace: incremental_predictions
+    detectors:
+      IR:
+        version: det_ir_v1_inc_r2_round_1_candidate@1.0.0-candidate
+        sha256: d2b836c13e8a0d8b3cc4bf7a71a9751a5e2b412433a4c3e2759824eadc76d62d
+      SAR:
+        version: det_sar_v1_inc_r2_round_1_candidate@1.0.0-candidate
+        sha256: 900feb102854c8293db89061b522de16fa6b763263ea41bbb5153bf625a8774f

@@ -35,9 +35,14 @@ base_model:
   detector_id: "det_sar"
   model_version: "det_sar_opt_v1"
   class_count: 4
+  preprocessing_mode: "denoise_light"
+
+preprocessing:
+  mode: "raw"
+  runtime_mode: "raw"
 
 output:
-  dir: "artifacts/models/incremental/round_1/sar"
+  dir: "artifacts/models/incremental/round_1_optimized_base/sar"
   save_best: true
   save_last: true
   save_metadata: true

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import math
+import hashlib
+import json
 from pathlib import Path
 from time import perf_counter
 from typing import Any, Callable, Iterable
@@ -37,6 +39,32 @@ def discover_submission_images(input_root: str | Path) -> tuple[Path, ...]:
     if not images:
         raise SubmissionError(f"input_root contains no supported images: {root}")
     return images
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _input_inventory(input_root: Path, paths: tuple[Path, ...]) -> dict[str, object]:
+    files = [
+        {"path": path.relative_to(input_root).as_posix(), "sha256": _sha256_file(path)}
+        for path in paths
+    ]
+    encoded = json.dumps(files, ensure_ascii=False, sort_keys=True, allow_nan=False, separators=(",", ":")).encode("utf-8")
+    return {"image_count": len(files), "files": files, "sha256": hashlib.sha256(encoded).hexdigest()}
+
+
+def _prepare_output_root(input_root: Path, output_root: Path) -> None:
+    if output_root == input_root or input_root in output_root.parents or output_root in input_root.parents:
+        raise SubmissionError("input_root and output_root must not overlap")
+    if output_root.exists() and not output_root.is_dir():
+        raise SubmissionError(f"output_root must be a directory: {output_root}")
+    if output_root.is_dir() and any(output_root.iterdir()):
+        raise SubmissionError("output_root must be empty to prevent mixed prediction evidence")
 
 
 def render_yolo_predictions(
@@ -167,11 +195,14 @@ def _summary(
     sensor_type: str,
     warmup_runs: int,
     measured_runs: int,
+    input_inventory: dict[str, object],
 ) -> dict[str, object]:
     if not results or not latencies_ms or total_elapsed_ms <= 0.0:
         raise SubmissionError("full submission measurement produced no positive-duration frames")
     timing = getattr(results[0], "timing", None)
     latency_array = np.asarray(latencies_ms, dtype=np.float64)
+    input_image_count = int(input_inventory["image_count"])
+    input_reused = measured_runs != input_image_count
     return {
         "benchmark_id": str(uuid4()),
         "backend": str(getattr(timing, "backend", "unknown")),
@@ -180,6 +211,9 @@ def _summary(
         "warmup_runs": warmup_runs,
         "measured_runs": measured_runs,
         "processed_frames": measured_runs,
+        "input_image_count": input_image_count,
+        "input_reused": input_reused,
+        "input_inventory": input_inventory,
         "total_elapsed_ms": float(total_elapsed_ms),
         "avg_latency_ms": float(total_elapsed_ms / measured_runs),
         "p50_latency_ms": float(np.percentile(latency_array, 50)),
@@ -190,7 +224,8 @@ def _summary(
         "measurement_scope": "full_disk_to_result_file",
         "included_stages": list(_INCLUDED_STAGES),
         "initialization_excluded": ["model_load", "pipeline_build"],
-        "competition_fps_eligible": True,
+        "competition_fps_eligible": not input_reused,
+        "benchmark_kind": "directory_full_pass" if not input_reused else "repeated_input_development_benchmark",
         "contract_version": "1.0",
     }
 
@@ -209,6 +244,8 @@ def run_submission(
     source = Path(input_root).resolve()
     destination = Path(output_root).resolve()
     paths = discover_submission_images(source)
+    _prepare_output_root(source, destination)
+    inventory = _input_inventory(source, paths)
     results: list[Any] = []
     latencies: list[float] = []
     started = perf_counter()
@@ -232,6 +269,7 @@ def run_submission(
         sensor_type=sensor_type,
         warmup_runs=0,
         measured_runs=len(paths),
+        input_inventory=inventory,
     )
 
 
@@ -255,6 +293,8 @@ def benchmark_submission(
     source = Path(input_root).resolve()
     destination = Path(output_root).resolve()
     paths = discover_submission_images(source)
+    _prepare_output_root(source, destination)
+    inventory = _input_inventory(source, paths)
     for index in range(warmup_runs):
         _process_frame(
             pipeline,
@@ -288,4 +328,5 @@ def benchmark_submission(
         sensor_type=sensor_type,
         warmup_runs=warmup_runs,
         measured_runs=measured_runs,
+        input_inventory=inventory,
     )

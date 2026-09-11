@@ -127,6 +127,21 @@ def validate_official_incremental_preflight(config: dict[str, Any]) -> dict[str,
             f"official Round 1 detector {base_model.get('detector_id')!r} does not match {sensor_name}"
         )
 
+    preprocessing = config.get("preprocessing", {})
+    if not isinstance(preprocessing, dict):
+        raise SystemExit("preprocessing must be a mapping")
+    image_process_mode = preprocessing.get("mode", "raw")
+    from data_pipeline.image_processing import PROCESS_MODES
+
+    if image_process_mode not in PROCESS_MODES:
+        raise SystemExit("official Round 1 preprocessing.mode is not supported")
+    runtime_mode = preprocessing.get("runtime_mode", image_process_mode)
+    if runtime_mode not in PROCESS_MODES:
+        raise SystemExit("official Round 1 preprocessing.runtime_mode is not supported")
+    base_mode = base_model.get("preprocessing_mode", "unknown")
+    if base_mode != "unknown" and base_mode not in PROCESS_MODES:
+        raise SystemExit("official Round 1 base_model.preprocessing_mode is not supported")
+
     manifest_path = incremental_data.get("manifest")
     if not isinstance(manifest_path, str) or not manifest_path.strip():
         raise SystemExit("official Round 1 requires incremental_data.manifest")
@@ -220,6 +235,13 @@ def _save_metadata(
         if base_path.is_file():
             base_sha256 = _sha256_hex(base_path)
 
+    preprocessing = config.get("preprocessing", {})
+    if not isinstance(preprocessing, dict):
+        preprocessing = {}
+    incremental_mode = str(preprocessing.get("mode", "raw"))
+    runtime_mode = str(preprocessing.get("runtime_mode", incremental_mode))
+    base_mode = str(base_cfg.get("preprocessing_mode", "unknown"))
+
     meta = {
         "experiment": exp.get("name"),
         "method": exp.get("method"),
@@ -227,6 +249,15 @@ def _save_metadata(
         "data_version": exp.get("data_version"),
         "base_model_version": base_cfg.get("model_version"),
         "base_model_sha256": base_sha256,
+        # Keep this alias for older handoff consumers. New consumers use the
+        # explicit three-stage record below.
+        "image_process_mode": incremental_mode,
+        "preprocessing": {
+            "base_train_mode": base_mode,
+            "incremental_train_mode": incremental_mode,
+            "runtime_mode": runtime_mode,
+            "evidence": "declared",
+        },
         "candidate_model_version": _candidate_model_version(config),
         "checkpoint_sha256": _sha256_hex(checkpoint_path) if checkpoint_path.is_file() else None,
         "training_time_ms": training_time_ms,
@@ -296,6 +327,8 @@ def _train_with_ultralytics(
             config.get("incremental_data", {}).get("stage_filter", [])
         ),
         class_names=_configured_class_names(config.get("incremental_data", {})),
+        image_process_mode=str(config.get("preprocessing", {}).get("mode", "raw")),
+        sensor_type=str(config.get("official_round", {}).get("sensor_type", "")) or None,
     )
     print(f"Incremental data YAML: {data_yaml_path}")
     print(f"  Train images : {data_summary['train_images']}")

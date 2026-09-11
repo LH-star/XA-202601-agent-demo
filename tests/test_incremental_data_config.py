@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
 import pytest
 import yaml
+from PIL import Image
 
 from incremental.data_config import build_proxy_data_yaml
 
@@ -51,6 +53,44 @@ def test_base_train_is_rejected_even_when_proxy_opt_in_is_requested(tmp_path: Pa
             stage_filter={"base_train"},
             allow_base_train=True,
         )
+
+
+def test_sar_denoise_light_materializes_processed_images_without_mutating_source(tmp_path: Path) -> None:
+    image_dir = tmp_path / "images"
+    label_dir = tmp_path / "labels"
+    image_dir.mkdir()
+    label_dir.mkdir()
+    image_path = image_dir / "sample.png"
+    Image.fromarray(np.array([[0, 255, 0], [255, 0, 255], [0, 255, 0]], dtype="uint8")).save(image_path)
+    source_bytes = image_path.read_bytes()
+    label_path = label_dir / "sample.txt"
+    label_path.write_text("4 0.5 0.5 0.1 0.1\n", encoding="utf-8")
+    manifest = tmp_path / "manifest.csv"
+    _write_manifest(
+        manifest,
+        image_path=image_path,
+        label_path=label_path,
+        stage="incremental_round_1",
+        class_ids="4",
+    )
+
+    output = tmp_path / "artifact" / "data.yaml"
+    build_proxy_data_yaml(
+        manifest,
+        output,
+        old_class_ids={0, 1, 2, 3},
+        new_class_ids={4, 5},
+        stage_filter={"incremental_round_1"},
+        image_process_mode="denoise_light",
+        sensor_type="SAR",
+        class_names={4: "new_four", 5: "new_five"},
+    )
+
+    processed = output.parent / "proxy_dataset" / "images" / "train" / "sample.png"
+    assert image_path.read_bytes() == source_bytes
+    assert processed.is_file()
+    assert processed.read_bytes() != source_bytes
+    assert yaml.safe_load(output.read_text(encoding="utf-8"))["image_process_mode"] == "denoise_light"
 
 
 def test_incremental_round_uses_an_isolated_image_label_pair(tmp_path: Path) -> None:

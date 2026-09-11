@@ -252,6 +252,7 @@ def test_incremental_handoff_accepts_registered_optimized_base_versions(
         metadata["base_model_version"] = model_id
         metadata["base_model_sha256"] = digest
         metadata["candidate_model_version"] = f"{model_id}_inc_r2_round_1"
+        metadata["image_process_mode"] = "raw" if sensor == "ir" else "denoise_light"
         metadata_path.write_text(json.dumps(metadata), encoding="utf-8")
     registry.write_text(yaml.safe_dump(registry_payload), encoding="utf-8")
 
@@ -265,6 +266,90 @@ def test_incremental_handoff_accepts_registered_optimized_base_versions(
     )
 
     assert archive.is_file()
+
+
+def test_incremental_handoff_accepts_legacy_optimized_sar_base_with_inferred_raw_warning(
+    tmp_path: Path,
+) -> None:
+    """A legacy R2 handoff remains auditable when its process mode was not recorded."""
+    from tools.gpu_handoff import pack_gpu_handoff, verify_gpu_handoff
+
+    source, commands, registry = _write_incremental_source(tmp_path)
+    registry_payload = yaml.safe_load(registry.read_text(encoding="utf-8"))
+    optimized_sar_digest = sha256(b"optimized-base-sar").hexdigest()
+    registry_payload["models"].append(
+        {
+            "model_id": "det_sar_opt_v1",
+            "version": "1.0.0",
+            "owner": "student_4",
+            "module": "detection",
+            "backend": "pytorch",
+            "artifact_path": "artifacts/models/detection_candidates/det_sar_opt_v1/model.pt",
+            "dataset_version": "base_split_v1",
+            "reproduce_command": "python -m detection.evaluate",
+            "sha256": optimized_sar_digest,
+        }
+    )
+    metadata_path = source / "sar" / "training_metadata.json"
+    metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    metadata["base_model_version"] = "det_sar_opt_v1"
+    metadata["base_model_sha256"] = optimized_sar_digest
+    metadata["candidate_model_version"] = "det_sar_opt_v1_inc_r2_round_1"
+    metadata_path.write_text(json.dumps(metadata), encoding="utf-8")
+    registry.write_text(yaml.safe_dump(registry_payload), encoding="utf-8")
+
+    archive = pack_gpu_handoff(
+        profile="incremental_round_1",
+        source_root=source,
+        commands_path=commands,
+        output_path=tmp_path / "optimized-sar-without-evidence.zip",
+        environment=_ENVIRONMENT,
+        registry_path=registry,
+    )
+    imported = verify_gpu_handoff(
+        archive_path=archive,
+        output_root=tmp_path / "imports",
+        registry_path=registry,
+    )
+
+    report = json.loads((imported / "verification_report.json").read_text(encoding="utf-8"))
+    assert report["warnings"] == ["legacy_preprocess_mode_missing"]
+
+
+def test_verify_accepts_legacy_manifest_without_preprocess_summary(
+    tmp_path: Path,
+) -> None:
+    """Archives created before preprocessing summaries can still be verified."""
+    from tools.gpu_handoff import pack_gpu_handoff, verify_gpu_handoff
+
+    source, commands, registry = _write_incremental_source(tmp_path)
+    archive = pack_gpu_handoff(
+        profile="incremental_round_1",
+        source_root=source,
+        commands_path=commands,
+        output_path=tmp_path / "current-format.zip",
+        environment=_ENVIRONMENT,
+        registry_path=registry,
+    )
+    legacy = tmp_path / "legacy-format.zip"
+    with ZipFile(archive, "r") as source_zip, ZipFile(legacy, "w", compression=ZIP_DEFLATED) as target_zip:
+        for info in source_zip.infolist():
+            content = source_zip.read(info.filename)
+            if info.filename == "handoff_manifest.json":
+                manifest = json.loads(content)
+                for model in manifest["models"]:
+                    model.pop("preprocessing", None)
+                content = json.dumps(manifest, allow_nan=False).encode("utf-8")
+            target_zip.writestr(info.filename, content)
+
+    imported = verify_gpu_handoff(
+        archive_path=legacy,
+        output_root=tmp_path / "imports",
+        registry_path=registry,
+    )
+
+    report = json.loads((imported / "verification_report.json").read_text(encoding="utf-8"))
+    assert report["warnings"] == ["legacy_preprocess_mode_missing"]
 
 
 def test_pack_rejects_candidate_hash_mismatch(tmp_path: Path) -> None:

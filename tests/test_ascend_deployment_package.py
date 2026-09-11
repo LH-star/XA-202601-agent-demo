@@ -19,6 +19,8 @@ def test_ascend_deployment_package_contains_only_runtime_code_and_manifest(tmp_p
         "common/errors.py",
         "common/interfaces.py",
         "common/serialization.py",
+        "configs/competition_acceptance_v1.yaml",
+        "configs/competition_acceptance_v2.yaml",
         "decision/__init__.py",
         "decision/features.py",
         "decision/quality_baseline.py",
@@ -26,6 +28,10 @@ def test_ascend_deployment_package_contains_only_runtime_code_and_manifest(tmp_p
         "detection/baseline.py",
         "detection/onnx_backend.py",
         "detection/preprocessing.py",
+        "data_pipeline/__init__.py",
+        "data_pipeline/augmentation_ir.py",
+        "data_pipeline/augmentation_sar.py",
+        "data_pipeline/image_processing.py",
         "incremental/__init__.py",
         "incremental/buffer.py",
         "pipeline/__init__.py",
@@ -40,6 +46,7 @@ def test_ascend_deployment_package_contains_only_runtime_code_and_manifest(tmp_p
         "scene_understanding/numpy_preprocessing.py",
         "scene_understanding/sensor_resolver.py",
         "deployment/__init__.py",
+        "deployment/acceptance.py",
         "deployment/submission.py",
         "deployment/ascend/__init__.py",
         "deployment/ascend/acl_bindings.py",
@@ -76,6 +83,10 @@ def test_ascend_deployment_package_contains_only_runtime_code_and_manifest(tmp_p
         assert "runtime_code/deployment/ascend/parity.py" in names
         assert "runtime_code/deployment/ascend/sensor_adapter.py" in names
         assert "runtime_code/deployment/submission.py" in names
+        assert "runtime_code/deployment/acceptance.py" in names
+        assert "runtime_code/data_pipeline/image_processing.py" in names
+        assert "runtime_code/configs/competition_acceptance_v1.yaml" in names
+        assert "runtime_code/configs/competition_acceptance_v2.yaml" in names
         assert "runtime_code/scene_understanding/sensor_resolver.py" in names
         assert not any(name.endswith((".onnx", ".om", ".pt", ".pth")) for name in names)
         manifest = json.loads(archive.read("manifest.json"))

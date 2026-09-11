@@ -26,6 +26,7 @@ _CLASS_NAMES = (
     "patrol_boat",
     "armored_vehicle",
 )
+REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 
 
 def _official_config(
@@ -110,6 +111,29 @@ def test_official_preflight_rejects_wrong_detector_for_sensor(tmp_path: Path) ->
         validate_official_incremental_preflight(config)
 
 
+def test_official_preflight_accepts_raw_incremental_training_from_optimized_sar_base(tmp_path: Path) -> None:
+    config = _official_config(tmp_path, detector_id="det_sar", manifest_sensor="SAR")
+    config["official_round"]["sensor_type"] = "SAR"
+    config["base_model"]["model_version"] = "det_sar_opt_v1"
+    config["preprocessing"] = {"mode": "raw"}
+
+    result = validate_official_incremental_preflight(config)
+
+    assert result["sensor_type"] == "SAR"
+
+
+def test_optimized_base_round_configs_keep_candidate_outputs_and_preprocessing_distinct() -> None:
+    ir = yaml.safe_load((REPOSITORY_ROOT / "incremental/configs/official_round_1_ir.yaml").read_text(encoding="utf-8"))
+    sar = yaml.safe_load((REPOSITORY_ROOT / "incremental/configs/official_round_1_sar.yaml").read_text(encoding="utf-8"))
+
+    assert ir["preprocessing"]["mode"] == "raw"
+    assert sar["preprocessing"]["mode"] == "raw"
+    assert ir["output"]["dir"] == "artifacts/models/incremental/round_1_optimized_base/ir"
+    assert sar["output"]["dir"] == "artifacts/models/incremental/round_1_optimized_base/sar"
+    assert "round_1/" not in ir["output"]["dir"]
+    assert "round_1/" not in sar["output"]["dir"]
+
+
 def test_official_dry_run_preflights_without_creating_training_output(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     config = _official_config(tmp_path)
     output_dir = tmp_path / "candidate_output"
@@ -157,6 +181,40 @@ def test_official_round_metadata_does_not_use_proxy_candidate_identity(tmp_path:
     assert checkpoint.name == "candidate_round_1.pt"
     assert metadata["candidate_model_version"] == "det_ir_v1_inc_r2_round_1"
     assert "proxy" not in metadata["candidate_model_version"]
+
+
+def test_official_round_metadata_records_three_stage_preprocessing(tmp_path: Path) -> None:
+    config = _official_config(tmp_path)
+    config["experiment"].update({"name": "official_incremental_round_1_ir", "method": "kd_lwf"})
+    config["base_model"].update(
+        {
+            "model_version": "det_ir_opt_v1",
+            "checkpoint": None,
+            "preprocessing_mode": "raw",
+        }
+    )
+    config["preprocessing"] = {"mode": "raw", "runtime_mode": "raw"}
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+    checkpoint = output_dir / _candidate_artifact_name(config)
+    checkpoint.write_bytes(b"checkpoint")
+
+    metadata = _save_metadata(
+        output_dir,
+        config,
+        checkpoint,
+        training_time_ms=1.0,
+        convergence_log=[],
+        total_iterations=0,
+        official_eligible=True,
+    )
+
+    assert metadata["preprocessing"] == {
+        "base_train_mode": "raw",
+        "incremental_train_mode": "raw",
+        "runtime_mode": "raw",
+        "evidence": "declared",
+    }
 
 
 def test_official_config_rejects_synthetic_smoke_mode(tmp_path: Path) -> None:

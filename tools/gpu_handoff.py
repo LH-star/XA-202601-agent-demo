@@ -33,6 +33,23 @@ _INCREMENTAL_BASE_MODELS = {
     "ir": frozenset({"det_ir_v1", "det_ir_opt_v1"}),
     "sar": frozenset({"det_sar_v1", "det_sar_opt_v1"}),
 }
+_PROCESS_MODES = frozenset(
+    {"raw", "denoise_light", "denoise_medium", "denoise_strong", "clahe", "sharpen"}
+)
+_INCREMENTAL_SUMMARY_FIELDS = frozenset(
+    {
+        "sensor_type",
+        "base_model_version",
+        "base_model_sha256",
+        "candidate_model_version",
+        "candidate_sha256",
+        "data_version",
+        "seed",
+        "kd_step_count",
+        "preprocessing",
+    }
+)
+_LEGACY_INCREMENTAL_SUMMARY_FIELDS = _INCREMENTAL_SUMMARY_FIELDS - {"preprocessing"}
 
 
 class GPUHandoffError(ValueError):
@@ -120,6 +137,53 @@ def _finite_number(mapping: Mapping[str, Any], field: str) -> float:
     return result
 
 
+def _preprocessing_summary(metadata: Mapping[str, Any]) -> tuple[dict[str, str], list[str]]:
+    """Normalize candidate preprocessing without inventing missing legacy evidence."""
+
+    declared = metadata.get("preprocessing")
+    if declared is None:
+        legacy_mode = metadata.get("image_process_mode")
+        if legacy_mode is None:
+            return (
+                {
+                    "base_train_mode": "unknown",
+                    "incremental_train_mode": "raw",
+                    "runtime_mode": "raw",
+                    "evidence": "legacy_inferred_raw",
+                },
+                ["legacy_preprocess_mode_missing"],
+            )
+        if legacy_mode not in _PROCESS_MODES:
+            raise GPUHandoffError("image_process_mode must be a supported preprocessing mode")
+        return (
+            {
+                "base_train_mode": "unknown",
+                "incremental_train_mode": legacy_mode,
+                "runtime_mode": legacy_mode,
+                "evidence": "legacy_image_process_mode",
+            },
+            [],
+        )
+
+    if not isinstance(declared, Mapping):
+        raise GPUHandoffError("preprocessing must be an object")
+    expected = {
+        "base_train_mode",
+        "incremental_train_mode",
+        "runtime_mode",
+        "evidence",
+    }
+    if set(declared) != expected:
+        raise GPUHandoffError("preprocessing fields do not match schema")
+    result = {field: _required_text(declared, f"preprocessing.{field}") for field in expected}
+    for field in ("base_train_mode", "incremental_train_mode", "runtime_mode"):
+        if result[field] not in _PROCESS_MODES:
+            raise GPUHandoffError(f"preprocessing.{field} must be a supported preprocessing mode")
+    if result["evidence"] != "declared":
+        raise GPUHandoffError("preprocessing.evidence must be declared")
+    return result, []
+
+
 def _load_registry(path: str | Path) -> ModelRegistry:
     try:
         return load_model_registry(path)
@@ -195,6 +259,7 @@ def _validate_incremental_metadata(
     base_digest = _required_digest(metadata, "base_model_sha256")
     if base_digest != resource.sha256:
         raise GPUHandoffError(f"registered base sha256 mismatch for {base_model}")
+    preprocessing, _ = _preprocessing_summary(metadata)
     if _required_digest(metadata, "checkpoint_sha256") != candidate_digest:
         raise GPUHandoffError(f"candidate sha256 mismatch for {sensor}")
     if metadata.get("official_eligible") is not True or metadata.get("promotable") is not False:
@@ -230,6 +295,7 @@ def _validate_incremental_metadata(
         "data_version": _required_text(metadata, "data_version"),
         "seed": seed,
         "kd_step_count": kd_steps,
+        "preprocessing": preprocessing,
     }
 
 
@@ -455,7 +521,7 @@ def _verify_incremental_archive(
     entries: Mapping[str, Mapping[str, Any]],
     models: Sequence[Mapping[str, Any]],
     registry: ModelRegistry,
-) -> None:
+) -> list[str]:
     required = {
         "payload/ir/candidate_round_1.pt",
         "payload/ir/training_metadata.json",
@@ -466,21 +532,37 @@ def _verify_incremental_archive(
     if set(entries) != required:
         raise GPUHandoffError("incremental handoff required files are incomplete")
     validated_models = []
+    warnings: list[str] = []
     for sensor in ("ir", "sar"):
         metadata = _load_strict_json(
             archive.read(f"payload/{sensor}/training_metadata.json"),
             f"payload/{sensor}/training_metadata.json",
         )
-        validated_models.append(
-            _validate_incremental_metadata(
-                metadata,
-                sensor=sensor,
-                candidate_digest=str(entries[f"payload/{sensor}/candidate_round_1.pt"]["sha256"]),
-                registry=registry,
-            )
+        validated = _validate_incremental_metadata(
+            metadata,
+            sensor=sensor,
+            candidate_digest=str(entries[f"payload/{sensor}/candidate_round_1.pt"]["sha256"]),
+            registry=registry,
         )
-    if list(models) != validated_models:
+        validated_models.append(validated)
+        if (
+            validated["preprocessing"]["evidence"] == "legacy_inferred_raw"
+            and "legacy_preprocess_mode_missing" not in warnings
+        ):
+            warnings.append("legacy_preprocess_mode_missing")
+    if len(models) != len(validated_models):
         raise GPUHandoffError("incremental model summary does not match training metadata")
+    for summary, validated in zip(models, validated_models):
+        if not isinstance(summary, Mapping):
+            raise GPUHandoffError("incremental model summary does not match training metadata")
+        fields = set(summary)
+        if fields not in {_LEGACY_INCREMENTAL_SUMMARY_FIELDS, _INCREMENTAL_SUMMARY_FIELDS}:
+            raise GPUHandoffError("incremental model summary does not match training metadata")
+        if fields == _LEGACY_INCREMENTAL_SUMMARY_FIELDS and validated["preprocessing"]["evidence"] == "declared":
+            raise GPUHandoffError("incremental model summary does not match training metadata")
+        if any(summary[field] != validated[field] for field in fields):
+            raise GPUHandoffError("incremental model summary does not match training metadata")
+    return warnings
 
 
 def _verify_decision_archive(
@@ -557,9 +639,10 @@ def verify_gpu_handoff(
                     raise GPUHandoffError(f"size mismatch for {name}")
                 if digest.hexdigest() != entry["sha256"]:
                     raise GPUHandoffError(f"sha256 mismatch for {name}")
+            warnings: list[str] = []
             if profile == "incremental_round_1":
                 registry = _load_registry(registry_path)
-                _verify_incremental_archive(
+                warnings = _verify_incremental_archive(
                     archive,
                     entries,
                     manifest["models"],
@@ -592,6 +675,7 @@ def verify_gpu_handoff(
                     "bundle_id": bundle_id,
                     "archive_sha256": _sha256_path(archive_file),
                     "verified_at_utc": datetime.now(timezone.utc).isoformat(),
+                    "warnings": warnings,
                 }
                 (staging / "verification_report.json").write_bytes(_json_bytes(report))
                 staging.replace(destination)

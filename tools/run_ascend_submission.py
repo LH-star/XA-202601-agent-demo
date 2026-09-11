@@ -12,9 +12,10 @@ if __package__ in {None, ""}:
 
 from common.errors import AgentError
 from common.serialization import dumps_json
+from deployment.acceptance import build_acceptance_manifest
 from deployment.submission import run_submission
 from pipeline.ascend_formal import build_ascend_pipeline
-from tools._ascend_submission import add_ascend_model_arguments, ascend_pipeline_kwargs
+from tools._ascend_submission import add_ascend_model_arguments, ascend_pipeline_kwargs, prepare_acceptance_context
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -35,6 +36,9 @@ def main(
     args = build_parser().parse_args(argv)
     pipeline: Any | None = None
     try:
+        acceptance = prepare_acceptance_context(args)
+        if acceptance is not None and args.report_json is None:
+            raise AgentError("--acceptance-profile requires --report-json")
         pipeline = pipeline_builder(**ascend_pipeline_kwargs(args))
         payload = runner(
             pipeline,
@@ -43,6 +47,17 @@ def main(
             sensor_type=args.sensor,
             class_count=args.class_count,
         )
+        if acceptance is not None:
+            profile, state, runtime = acceptance
+            payload["acceptance"] = build_acceptance_manifest(
+                profile,
+                state,
+                runtime,
+                input_root=args.input_dir,
+                output_root=args.output_dir,
+                measured_runs=int(payload["processed_frames"]),
+                input_image_count=int(payload["input_image_count"]),
+            )
         encoded = dumps_json(payload, indent=2)
         if args.report_json is not None:
             args.report_json.parent.mkdir(parents=True, exist_ok=True)

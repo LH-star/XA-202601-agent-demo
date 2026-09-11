@@ -37,7 +37,7 @@ python -m pip install -r incremental/requirements.txt
 
 ## 当前状态
 
-> **官方 Round 1 数据准备与修复后 GPU 重训已交付，候选等待官方评估。** 已收到 `datasets_r2_inc_train`，并通过只读审计：140 张图像、140 个标签、1006 个框，IR 100、SAR 40，尺寸均为 640x512。`base_train`、`base_val`、`base_test` 和 `test` 全部被训练入口拒绝；正式轮次不得使用 base 图像或标签。
+> **官方 Round 1 数据准备与修复后 GPU 重训已交付，候选等待官方评估。** 已收到 `datasets_r2_inc_train`，并通过只读审计：140 张图像、140 个标签、1006 个框，IR 100、SAR 40，尺寸均为 640x512。训练入口只接受 `incremental_round_N` stage，拒绝 `base_train`、`base_val`、`base_test`、`val` 和 `test`；**不得使用 base 图像或标签训练**，正式轮次只读取组委会指定的 R2 增量图片与标签。
 
 `IncrementalBuffer` 是当前正式在线 metadata-only 选择实现：只记录候选身份和不确定性，不复制受限图像、不做 Replay、不在线更新模型，并且 val/test 永不进入训练候选池。离线 KD/LwF、Evaluator 与官方指标继续保持独立边界。
 
@@ -64,7 +64,7 @@ python -m pip install -r incremental/requirements.txt
 | 评估 CLI | `evaluate.py` | ✅ `--config` / `--from-training-dir` / 自动晋级逻辑 |
 | 代理数据 YAML 生成 | `data_config.py` | ✅ 从 manifest 过滤 new-class 样本生成 YOLO data.yaml |
 | 正式 Round 1 数据准备 | `official_round.py`、`tools/prepare_incremental_round.py` | ✅ IR/SAR 独立 artifact view、标签新类过滤、SHA256 snapshot |
-| 正式 Round 1 配置 | `configs/official_round_1_ir.yaml`、`configs/official_round_1_sar.yaml` | ✅ IR/SAR 路由、manifest、GPU 重训和饱和门禁通过；等待官方指标 |
+| 正式 Round 1 配置 | `configs/official_round_1_ir.yaml`、`configs/official_round_1_sar.yaml` | ✅ IR/SAR 路由、manifest、独立训练输出；新训练默认使用 R2 `raw` 图像，并显式记录基础训练、R2 增量训练与运行时三段预处理来源 |
 | 配置 | `configs/no_old_data_v1.yaml` | ✅ 代理 old/new 类别划分 + 训练超参 |
 | 测试 | `tests/test_incremental_*.py` | ✅ 135 测试覆盖 manifest/training/evaluator/pipeline |
 
@@ -165,18 +165,21 @@ print(buffer.snapshot())        # 可复现摘要
   --dry-run
 
 # 3. GPU 正式训练：基础权重 SHA256 必须与 registry 完全一致；训练图像和标签只来自 R2。
+# 配置默认输出到 round_1_optimized_base，避免覆盖已回传的候选。
 & .\.venv\Scripts\python.exe -m incremental.train_incremental `
   --config incremental\configs\official_round_1_ir.yaml `
   --base-checkpoint artifacts\models\detection_candidates\det_ir_raw_e100_candidate\model.pt `
   --registry configs\model_registry.yaml `
-  --output-dir artifacts\models\incremental\round_1\ir
+  --output-dir artifacts\models\incremental\round_1_optimized_base\ir
 
-# SAR 使用同样流程，但必须传 SAR 配置和 denoise-light 优化 SAR 基座权重。
+# SAR 使用同样流程，但必须传 SAR 配置和优化 SAR 基座权重。基础权重历史上可来自
+# denoise_light 数据视图；Round 1 配置默认用 raw R2 图像训练，并在 training_metadata.json
+# 中分别记录 base_train_mode、incremental_train_mode 和 runtime_mode。R2 源图文件不会被改写。
 & .\.venv\Scripts\python.exe -m incremental.train_incremental `
   --config incremental\configs\official_round_1_sar.yaml `
   --base-checkpoint artifacts\models\detection_candidates\det_sar_denoise_light_e50_candidate\model.pt `
   --registry configs\model_registry.yaml `
-  --output-dir artifacts\models\incremental\round_1\sar
+  --output-dir artifacts\models\incremental\round_1_optimized_base\sar
 ```
 
 ### 训练输出
@@ -247,7 +250,7 @@ python -m pytest -q
 ## MVP/reference 边界
 
 - 在线 `IncrementalSelector` 只选样，不训练——它是 metadata-only selector，不存储、复制或重建旧基础图像或标签。
-- 离线训练不得读取旧基础样本：`train_incremental.py` 和 `data_config.py` 内置 stage/class 守卫，拒绝 `base_train`、`base_test`、`base_val` 和未登记增量 stage 进入训练数据。
+- 离线训练不得读取旧基础样本：`train_incremental.py` 和 `data_config.py` 内置 stage/class 守卫，只允许明确声明的 `incremental_round_N` 进入训练数据；它们不依赖文件路径中是否出现 `R1` 等字符串作判断。
 - 基础类别名从 `configs/data_split_v1.yaml` 读取；未来类别名只能由 `incremental_data.classes_path` 加载官方 `classes.txt`，并拒绝重映射已有类别 ID 或重复类别名。
 - proxy 实验不代表正式比赛指标：所有代理配置、版本号、CLI 输出和元数据均含 `proxy` 标记，不得登记为正式 New-mAP50/KRR。
 - Round 1 数据准备和预检完成后，才允许启动正式 GPU 训练；正式测试集尚未发放，候选权重仍不可登记为比赛最终结果。
