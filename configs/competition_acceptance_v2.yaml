@@ -57,3 +57,14 @@ states:
       SAR:
         version: det_sar_opt_v1_inc_r2_round_1_candidate@1.0.0-candidate
         sha256: d36912b07f3e6bd8923ac9a91ed45aee79e77ed27fb68c2dcc2647bdab5856a4
+
+submission_sets:
+  base_model_base_test:
+    state: base
+    output_directory: 基础模型-基础测试集推理结果
+  incremental_model_base_test:
+    state: incremental_candidate
+    output_directory: 增量模型-基础测试集推理结果
+  incremental_model_incremental_test:
+    state: incremental_candidate
+    output_directory: 增量模型-增量测试集推理结果

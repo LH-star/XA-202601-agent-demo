@@ -43,6 +43,7 @@ _RUNTIME_FILES = (
     "scene_understanding/sensor_resolver.py",
     "deployment/__init__.py",
     "deployment/acceptance.py",
+    "deployment/official_evaluation.py",
     "deployment/submission.py",
     "deployment/ascend/__init__.py",
     "deployment/ascend/acl_bindings.py",
@@ -59,6 +60,7 @@ _RUNTIME_FILES = (
     "tools/_ascend_submission.py",
     "tools/benchmark_ascend_submission.py",
     "tools/check_ascend_parity.py",
+    "tools/evaluate_official_submission.py",
     "tools/run_ascend_pipeline.py",
     "tools/run_ascend_submission.py",
 )

@@ -13,14 +13,16 @@ from typing import Sequence
 import zipfile
 
 
-_EXPECTED_EVIDENCE_SCHEMA = "xa_ascend310b4_auto_v7"
+_EXPECTED_EVIDENCE_SCHEMA = "xa_ascend310b4_auto_v8"
 _EXPECTED_EVIDENCE_STATUS = "candidate_auto_pipeline_verified"
 _EXPECTED_MODEL_IDS = (
     "sensor_v1",
     "scene_v1",
     "decision_v1",
-    "det_ir_v1_inc_r2_round_1_candidate",
-    "det_sar_v1_inc_r2_round_1_candidate",
+    "det_ir_v1",
+    "det_sar_v1",
+    "det_ir_opt_v1_inc_r2_round_1_candidate",
+    "det_sar_opt_v1_inc_r2_round_1_candidate",
 )
 _CANDIDATE_STATUS = "unpromoted_pending_official_new_map50_and_krr"
 _ARCHIVE_NAME = "ascend310b4-release-freeze-v1.zip"
@@ -200,8 +202,8 @@ def _read_evidence(path: Path) -> dict[str, object]:
         raise ReleasePackageError("Ascend AUTO evidence schema_version is unsupported")
     if payload.get("status") != _EXPECTED_EVIDENCE_STATUS:
         raise ReleasePackageError("Ascend AUTO evidence is not a verified candidate pipeline")
-    promotion = payload.get("promotion")
-    if not isinstance(promotion, dict) or promotion.get("incremental_candidate_promoted") is not False:
+    candidate = payload.get("candidate")
+    if not isinstance(candidate, dict) or candidate.get("status") != _CANDIDATE_STATUS:
         raise ReleasePackageError("Ascend AUTO evidence must retain the unpromoted incremental candidate")
     return payload
 
@@ -332,7 +334,11 @@ def _parse_model(value: str) -> ReleaseModel:
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--evidence", type=Path, default=Path("docs/metrics/ascend_auto_v7.json"))
+    parser.add_argument(
+        "--evidence",
+        type=Path,
+        default=Path("docs/metrics/ascend_auto_v8_optimized_base_run2.json"),
+    )
     parser.add_argument("--runtime-dir", required=True)
     parser.add_argument("--cann-root", required=True)
     parser.add_argument("--model", action="append", required=True)

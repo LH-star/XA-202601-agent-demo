@@ -23,6 +23,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--input-dir", type=Path, required=True, help="directory containing hidden-test or evaluation images")
     parser.add_argument("--output-dir", type=Path, required=True, help="same-relative-name YOLO confidence result directory")
     parser.add_argument("--report-json", type=Path, help="optional full disk-to-result timing report")
+    parser.add_argument(
+        "--warmup-routes",
+        action="store_true",
+        help="run each requested detector route once before formal timing; no labels are written during warmup",
+    )
     add_ascend_model_arguments(parser)
     return parser
 
@@ -46,6 +51,8 @@ def main(
             output_root=args.output_dir,
             sensor_type=args.sensor,
             class_count=args.class_count,
+            warmup_routes=args.warmup_routes,
+            flat_output=True,
         )
         if acceptance is not None:
             profile, state, runtime = acceptance
@@ -57,6 +64,7 @@ def main(
                 output_root=args.output_dir,
                 measured_runs=int(payload["processed_frames"]),
                 input_image_count=int(payload["input_image_count"]),
+                submission_set=args.submission_set,
             )
         encoded = dumps_json(payload, indent=2)
         if args.report_json is not None:

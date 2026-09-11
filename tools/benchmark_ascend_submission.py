@@ -23,6 +23,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--input-dir", type=Path, required=True, help="directory of representative images")
     parser.add_argument("--output-dir", type=Path, required=True, help="dedicated benchmark result directory")
     parser.add_argument("--warmup", type=int, default=10, help="full decode-to-write warmup runs excluded from metrics")
+    parser.add_argument(
+        "--warmup-routes",
+        action="store_true",
+        help="run each requested detector route once before the benchmark warmup; no labels are written during route warmup",
+    )
     parser.add_argument("--repeat", type=int, default=30, help="full decode-to-write measured frames")
     parser.add_argument("--output-json", type=Path, required=True, help="full-path benchmark evidence JSON")
     add_ascend_model_arguments(parser)
@@ -48,6 +53,7 @@ def main(
             class_count=args.class_count,
             warmup_runs=args.warmup,
             measured_runs=args.repeat,
+            warmup_routes=args.warmup_routes,
         )
         if acceptance is not None:
             profile, state, runtime = acceptance
@@ -59,6 +65,7 @@ def main(
                 output_root=args.output_dir,
                 measured_runs=int(payload["processed_frames"]),
                 input_image_count=int(payload["input_image_count"]),
+                submission_set=args.submission_set,
             )
         encoded = dumps_json(payload, indent=2)
         args.output_json.parent.mkdir(parents=True, exist_ok=True)

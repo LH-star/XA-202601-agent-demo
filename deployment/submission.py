@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import math
 import hashlib
 import json
@@ -158,6 +159,7 @@ def _process_frame(
     sensor_type: str,
     class_count: int,
     image_loader: ImageLoader,
+    flat_output: bool = False,
 ) -> tuple[float, Any, Path]:
     started = perf_counter()
     item = image_loader(image_path, sensor_type)
@@ -167,13 +169,23 @@ def _process_frame(
         raise SubmissionError("pipeline result must expose a DetectionResult as detections")
     destination = write_submission_label(
         output_root=output_root,
-        relative_image_path=image_path.relative_to(input_root),
+        relative_image_path=Path(image_path.name) if flat_output else image_path.relative_to(input_root),
         detection=detection,
         width=item.meta.width,
         height=item.meta.height,
         class_count=class_count,
     )
     return (perf_counter() - started) * 1000.0, result, destination
+
+
+def _validate_flat_output_names(paths: tuple[Path, ...]) -> None:
+    stems = [path.stem for path in paths]
+    if len(stems) == len(set(stems)):
+        return
+    duplicates = sorted({stem for stem in stems if stems.count(stem) > 1})
+    raise SubmissionError(
+        "official flat output cannot represent duplicate image stems: " + ", ".join(duplicates[:5])
+    )
 
 
 def _model_versions(results: Iterable[Any]) -> tuple[str, ...]:
@@ -187,6 +199,61 @@ def _model_versions(results: Iterable[Any]) -> tuple[str, ...]:
     return tuple(versions)
 
 
+def _stage_latency_summary(results: Iterable[Any]) -> dict[str, dict[str, float | int]]:
+    samples: dict[str, list[float]] = {}
+    for result in results:
+        timing = getattr(result, "timing", None)
+        stage_times = getattr(timing, "stage_times_ms", {})
+        if not isinstance(stage_times, Mapping):
+            continue
+        for name, value in stage_times.items():
+            if not isinstance(name, str) or not name or isinstance(value, bool):
+                continue
+            duration = float(value)
+            if not math.isfinite(duration) or duration < 0.0:
+                continue
+            samples.setdefault(name, []).append(duration)
+    return {
+        name: {
+            "count": len(values),
+            "mean": float(np.mean(values)),
+            "p50": float(np.percentile(values, 50)),
+            "p95": float(np.percentile(values, 95)),
+            "max": float(np.max(values)),
+        }
+        for name, values in sorted(samples.items())
+    }
+
+
+def _warm_submission_routes(
+    pipeline: Any,
+    *,
+    paths: tuple[Path, ...],
+    sensor_type: str,
+    image_loader: ImageLoader,
+) -> dict[str, object]:
+    """Trigger each requested detector route before the formal timed pass.
+
+    This intentionally does not create result files: warmup establishes lazy
+    detector model state, while the measured pass remains disk-to-label only.
+    """
+
+    normalized_sensor = str(sensor_type).upper()
+    requested_routes = ["IR", "SAR"] if normalized_sensor == "AUTO" else [normalized_sensor]
+    resolved_detector_ids: list[str] = []
+    for route in requested_routes:
+        item = image_loader(paths[0], route)
+        result = pipeline.run(item)
+        detector_id = getattr(result, "resolved_detector_id", None)
+        if not isinstance(detector_id, str) or not detector_id:
+            raise SubmissionError("route warmup pipeline result must expose resolved_detector_id")
+        resolved_detector_ids.append(detector_id)
+    return {
+        "requested_routes": requested_routes,
+        "resolved_detector_ids": resolved_detector_ids,
+    }
+
+
 def _summary(
     *,
     results: list[Any],
@@ -196,23 +263,36 @@ def _summary(
     warmup_runs: int,
     measured_runs: int,
     input_inventory: dict[str, object],
+    route_warmup: dict[str, object] | None = None,
+    flat_output: bool = False,
 ) -> dict[str, object]:
     if not results or not latencies_ms or total_elapsed_ms <= 0.0:
         raise SubmissionError("full submission measurement produced no positive-duration frames")
     timing = getattr(results[0], "timing", None)
     latency_array = np.asarray(latencies_ms, dtype=np.float64)
     input_image_count = int(input_inventory["image_count"])
-    input_reused = measured_runs != input_image_count
+    unique_processed_frames = min(measured_runs, input_image_count)
+    input_reused = measured_runs > input_image_count
+    full_input_pass = measured_runs == input_image_count
+    if full_input_pass:
+        benchmark_kind = "directory_full_pass"
+    elif input_reused:
+        benchmark_kind = "repeated_input_development_benchmark"
+    else:
+        benchmark_kind = "partial_input_development_benchmark"
     return {
         "benchmark_id": str(uuid4()),
         "backend": str(getattr(timing, "backend", "unknown")),
         "model_versions": list(_model_versions(results)),
+        "stage_latency_ms": _stage_latency_summary(results),
         "sensor_type": "UNKNOWN" if str(sensor_type).upper() == "AUTO" else str(sensor_type).upper(),
         "warmup_runs": warmup_runs,
         "measured_runs": measured_runs,
         "processed_frames": measured_runs,
+        "unique_processed_frames": unique_processed_frames,
         "input_image_count": input_image_count,
         "input_reused": input_reused,
+        "full_input_pass": full_input_pass,
         "input_inventory": input_inventory,
         "total_elapsed_ms": float(total_elapsed_ms),
         "avg_latency_ms": float(total_elapsed_ms / measured_runs),
@@ -222,10 +302,13 @@ def _summary(
         "max_latency_ms": float(np.max(latency_array)),
         "end_to_end_fps": float(1000.0 * measured_runs / total_elapsed_ms),
         "measurement_scope": "full_disk_to_result_file",
+        "output_layout": "flat_official" if flat_output else "relative_path",
         "included_stages": list(_INCLUDED_STAGES),
-        "initialization_excluded": ["model_load", "pipeline_build"],
-        "competition_fps_eligible": not input_reused,
-        "benchmark_kind": "directory_full_pass" if not input_reused else "repeated_input_development_benchmark",
+        "initialization_excluded": ["pipeline_build", "eager_model_load"],
+        "detector_model_load_excluded": route_warmup is not None,
+        "warmup": route_warmup or {"requested_routes": [], "resolved_detector_ids": []},
+        "competition_fps_eligible": full_input_pass,
+        "benchmark_kind": benchmark_kind,
         "contract_version": "1.0",
     }
 
@@ -238,14 +321,28 @@ def run_submission(
     sensor_type: str,
     class_count: int,
     image_loader: ImageLoader = _default_image_loader,
+    warmup_routes: bool = False,
+    flat_output: bool = False,
 ) -> dict[str, object]:
     """Process every image once, writing official labels and full-path timing evidence."""
 
     source = Path(input_root).resolve()
     destination = Path(output_root).resolve()
     paths = discover_submission_images(source)
+    if flat_output:
+        _validate_flat_output_names(paths)
     _prepare_output_root(source, destination)
     inventory = _input_inventory(source, paths)
+    route_warmup = (
+        _warm_submission_routes(
+            pipeline,
+            paths=paths,
+            sensor_type=sensor_type,
+            image_loader=image_loader,
+        )
+        if warmup_routes
+        else None
+    )
     results: list[Any] = []
     latencies: list[float] = []
     started = perf_counter()
@@ -258,6 +355,7 @@ def run_submission(
             sensor_type=sensor_type,
             class_count=class_count,
             image_loader=image_loader,
+            flat_output=flat_output,
         )
         latencies.append(elapsed)
         results.append(result)
@@ -270,6 +368,8 @@ def run_submission(
         warmup_runs=0,
         measured_runs=len(paths),
         input_inventory=inventory,
+        route_warmup=route_warmup,
+        flat_output=flat_output,
     )
 
 
@@ -283,6 +383,7 @@ def benchmark_submission(
     warmup_runs: int,
     measured_runs: int,
     image_loader: ImageLoader = _default_image_loader,
+    warmup_routes: bool = False,
 ) -> dict[str, object]:
     """Benchmark full decode-to-write execution while keeping model initialization outside timing."""
 
@@ -295,6 +396,16 @@ def benchmark_submission(
     paths = discover_submission_images(source)
     _prepare_output_root(source, destination)
     inventory = _input_inventory(source, paths)
+    route_warmup = (
+        _warm_submission_routes(
+            pipeline,
+            paths=paths,
+            sensor_type=sensor_type,
+            image_loader=image_loader,
+        )
+        if warmup_routes
+        else None
+    )
     for index in range(warmup_runs):
         _process_frame(
             pipeline,
@@ -329,4 +440,5 @@ def benchmark_submission(
         warmup_runs=warmup_runs,
         measured_runs=measured_runs,
         input_inventory=inventory,
+        route_warmup=route_warmup,
     )
