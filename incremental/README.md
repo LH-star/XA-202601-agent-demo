@@ -47,6 +47,19 @@ python -m pip install -r incremental/requirements.txt
 
 `tools.prepare_incremental_round` 会在 `artifacts/incremental_round_1/` 中建立 IR/SAR 独立视图、过滤后的新类标签、审计报告和可移植 manifest。它只读原始包，不覆盖标签或图片。IR 配置只能路由到 `det_ir`，SAR 配置只能路由到 `det_sar`；`--dry-run` 会先验证该边界且不会创建训练输出。
 
+### R2 候选选择
+
+`candidate_selection.py` 将 GPU 回传候选限制在官方 R2 `incremental_round_1` 的 `val` 指标中比较：新类 mAP50 优先，差距不超过 `0.005` 时比较旧类代理 mAP50，再比较 teacher drift 和更新时延。它拒绝 R1/base/test 指标和输出饱和候选，结果始终标记为等待官方 New-mAP50/KRR：
+
+```powershell
+& ".\.venv\Scripts\python.exe" -m tools.select_incremental_candidate `
+  --config incremental\configs\round_1_candidate_selection.yaml `
+  --metrics artifacts\experiments\incremental_round_1_gpu_metrics.json `
+  --output artifacts\experiments\incremental_round_1_selection.json
+```
+
+GPU 运行矩阵、回传字段和禁止使用的数据范围见 [R2 增量模型冲分 GPU 操作单](../docs/GPU_INCREMENTAL_SCORE_SPRINT.md)。
+
 > **代理阶段已交付（v1 proxy）。** 输出头扩展、KD/LwF、Evaluator、指标计算链路、代理 smoke 测试全部完成。
 > ⚠️ 代理结果只能证明算法链路可以运行，**不得登记为比赛正式 New-mAP50/KRR**。
 > GPU 重训已经完成；正式官方增量指标只等待后续官方测试集评估，不再等待训练实现。

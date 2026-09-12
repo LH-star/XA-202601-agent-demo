@@ -104,6 +104,8 @@ readiness 成功时状态为 `ready_except_external_blockers`。当前只允许�
 
 GPU 电脑产生的 Decision v2 或 R2 Round 1 结果统一使用 `python -m tools.gpu_handoff pack` 生成私有交接包，负责人使用 `python -m tools.gpu_handoff verify` 校验并导入。完整操作手册只通过受限渠道分发，不进入 Git；权重、原始数据、训练输出和交接 ZIP 同样不得提交。
 
+R2 候选冲分不是新的训练数据路线：只允许官方 `datasets_r2_inc_train` 的 `incremental_round_1` validation 指标决定 C0/C1/C2 的晋级，工具会拒绝 R1/base/test 指标。GPU 执行与回传字段见 [R2 增量模型冲分 GPU 操作单](docs/GPU_INCREMENTAL_SCORE_SPRINT.md)，选择结果仍需等待官方 New-mAP50/KRR 才能晋级。
+
 2026-08-26 已完成 GPU 回传验收。Decision v2 候选可加载，但固定 val mAP50 为 `0.764958`，低于规则策略的 `0.769308`，因此不晋级，详见 [Decision v2 回传验收](docs/metrics/decision_v2_gpu_handoff.json)。增量首轮候选因新类别 bias 未继承旧类别负先验而打满 `max_det=300`，已保留为失败证据；PR #59 修复后，重训候选已通过 140 张 R2 训练图的饱和扫描，IR 每图 5–10 框、SAR 每图 3–10 框，饱和图均为 0。该结果只解除实现门禁，候选仍不进入 registry 或 Pipeline，等待官方增量测试集计算 New-mAP50/KRR，详见 [Round 1 回传验收](docs/metrics/incremental_round_1_gpu_handoff.json)。
 
 已经激活 `.venv` 时，reference 入口是 `python -m tools.run_pipeline_v1 --image "D:\path\to\one_ir_or_sar_image.png"`；本地正式入口是 `python -m tools.run_formal_pipeline --image "D:\path\to\one_ir_or_sar_image.png" --sensor IR`。
