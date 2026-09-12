@@ -47,6 +47,7 @@ def test_ascend_deployment_package_contains_only_runtime_code_and_manifest(tmp_p
         "scene_understanding/sensor_resolver.py",
         "deployment/__init__.py",
         "deployment/acceptance.py",
+        "deployment/official_evaluation.py",
         "deployment/submission.py",
         "deployment/ascend/__init__.py",
         "deployment/ascend/acl_bindings.py",
@@ -63,6 +64,7 @@ def test_ascend_deployment_package_contains_only_runtime_code_and_manifest(tmp_p
         "tools/_ascend_submission.py",
         "tools/benchmark_ascend_submission.py",
         "tools/check_ascend_parity.py",
+        "tools/evaluate_official_submission.py",
         "tools/run_ascend_pipeline.py",
         "tools/run_ascend_submission.py",
     ):
@@ -84,6 +86,8 @@ def test_ascend_deployment_package_contains_only_runtime_code_and_manifest(tmp_p
         assert "runtime_code/deployment/ascend/sensor_adapter.py" in names
         assert "runtime_code/deployment/submission.py" in names
         assert "runtime_code/deployment/acceptance.py" in names
+        assert "runtime_code/deployment/official_evaluation.py" in names
+        assert "runtime_code/tools/evaluate_official_submission.py" in names
         assert "runtime_code/data_pipeline/image_processing.py" in names
         assert "runtime_code/configs/competition_acceptance_v1.yaml" in names
         assert "runtime_code/configs/competition_acceptance_v2.yaml" in names

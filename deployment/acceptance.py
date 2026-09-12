@@ -36,6 +36,7 @@ _PROVENANCE_FIELDS = frozenset(
 _PROVENANCE_EVIDENCE = frozenset(
     {"declared", "legacy_inferred_raw", "legacy_image_process_mode"}
 )
+_SUBMISSION_SET_FIELDS = frozenset({"state", "output_directory"})
 
 
 class AcceptanceError(ValueError):
@@ -128,6 +129,11 @@ class AcceptanceProfile:
     def models(self) -> dict[str, dict[str, object]]:
         return {name: dict(value) for name, value in self.payload.get("models", {}).items()}
 
+    @property
+    def submission_sets(self) -> dict[str, dict[str, str]]:
+        raw = self.payload.get("submission_sets", {})
+        return {name: dict(value) for name, value in raw.items()}
+
     def with_model_hashes(self, hashes: Mapping[str, str]) -> "AcceptanceProfile":
         payload = dict(self.payload)
         models = self.models
@@ -175,7 +181,41 @@ def load_acceptance_profile(path: str | Path) -> AcceptanceProfile:
         for sensor, detector in detectors.items():
             _detector_spec(detector, f"states.{state_name}.detectors.{sensor}")
     _validate_training_provenance(runtime, payload.get("training_provenance"))
+    _validate_submission_sets(states, payload.get("submission_sets"))
     return AcceptanceProfile(source, payload, _profile_sha256(payload))
+
+
+def _validate_submission_sets(states: Mapping[str, object], value: object) -> None:
+    if value is None:
+        return
+    submission_sets = _mapping(value, "submission_sets")
+    for name, raw in submission_sets.items():
+        _non_empty(name, "submission_sets key")
+        entry = _mapping(raw, f"submission_sets.{name}")
+        if set(entry) != _SUBMISSION_SET_FIELDS:
+            raise AcceptanceError(f"submission_sets.{name} fields do not match schema")
+        state = _non_empty(entry.get("state"), f"submission_sets.{name}.state")
+        if state not in states:
+            raise AcceptanceError(f"submission_sets.{name}.state is unknown")
+        output_directory = _non_empty(entry.get("output_directory"), f"submission_sets.{name}.output_directory")
+        if output_directory in {".", ".."} or "/" in output_directory or "\\" in output_directory:
+            raise AcceptanceError(f"submission_sets.{name}.output_directory must be a directory name")
+
+
+def submission_set_directory(profile: AcceptanceProfile, state: str, submission_set: str | None) -> tuple[str, str | None]:
+    """Resolve the directory name for an optional official three-result role."""
+
+    if submission_set is None:
+        return (
+            _non_empty(profile.states[state].get("prediction_namespace"), f"states.{state}.prediction_namespace"),
+            None,
+        )
+    entry = profile.submission_sets.get(submission_set)
+    if entry is None:
+        raise AcceptanceError(f"unknown submission_set: {submission_set}")
+    if entry["state"] != state:
+        raise AcceptanceError("submission_set state does not match acceptance state")
+    return entry["output_directory"], submission_set
 
 
 def _expected_model_specs(profile: AcceptanceProfile, state: str) -> dict[str, dict[str, object]]:
@@ -239,16 +279,14 @@ def build_acceptance_manifest(
     output_root: str | Path,
     measured_runs: int,
     input_image_count: int,
+    submission_set: str | None = None,
 ) -> dict[str, object]:
     validate_acceptance_runtime(profile, state, runtime)
     source = Path(input_root).resolve()
     destination = Path(output_root).resolve()
     if source == destination or source in destination.parents or destination in source.parents:
         raise AcceptanceError("input_root and output_root must not overlap")
-    expected_namespace = _non_empty(
-        profile.states[state].get("prediction_namespace"),
-        f"states.{state}.prediction_namespace",
-    )
+    expected_namespace, resolved_submission_set = submission_set_directory(profile, state, submission_set)
     if destination.name != expected_namespace:
         raise AcceptanceError(
             "output_root name must match the acceptance prediction_namespace"
@@ -270,6 +308,7 @@ def build_acceptance_manifest(
         "schema_version": "xa_competition_acceptance_run_v1",
         "profile_sha256": profile.sha256,
         "state": state,
+        "submission_set": resolved_submission_set,
         "prediction_namespace": expected_namespace,
         "runtime": {key: runtime[key] for key in (*_RUNTIME_KEYS, "class_count")},
         "models": models,

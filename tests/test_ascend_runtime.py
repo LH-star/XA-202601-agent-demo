@@ -17,6 +17,148 @@ def test_acl_binding_distinguishes_status_codes_from_integer_resources() -> None
         PythonAclBindings._status("failure", lambda: 1)
 
 
+def test_python_acl_binding_reuses_static_datasets_until_model_unload() -> None:
+    from deployment.ascend.acl_bindings import (
+        ACL_MEMCPY_HOST_TO_DEVICE,
+        PythonAclBindings,
+        TensorSpec,
+        _AclModel,
+    )
+
+    class Dataset:
+        def __init__(self) -> None:
+            self.buffers: list[object] = []
+
+    class Buffer:
+        def __init__(self, pointer: str, size: int) -> None:
+            self.pointer = pointer
+            self.size = size
+
+    class FakeAcl:
+        ACL_FLOAT = 0
+
+        def __init__(self) -> None:
+            self.calls: list[str] = []
+            self.memory: dict[str, bytearray] = {}
+            self.next_pointer = 0
+            self.rt = self.Runtime(self)
+            self.mdl = self.Model(self)
+            self.util = self.Util()
+
+        class Runtime:
+            def __init__(self, parent: "FakeAcl") -> None:
+                self.parent = parent
+
+            def malloc(self, size: int, _policy: int) -> str:
+                pointer = f"device-{self.parent.next_pointer}"
+                self.parent.next_pointer += 1
+                self.parent.calls.append("malloc")
+                self.parent.memory[pointer] = bytearray(size)
+                return pointer
+
+            def free(self, pointer: str) -> int:
+                self.parent.calls.append("free")
+                self.parent.memory.pop(pointer, None)
+                return 0
+
+            def memcpy(self, destination: object, size: int, source: object, _source_size: int, _kind: int) -> int:
+                self.parent.calls.append("memcpy")
+                if isinstance(destination, str):
+                    self.parent.memory[destination][:size] = np.asarray(source).tobytes()[:size]
+                else:
+                    destination.view(np.uint8)[:size] = np.frombuffer(
+                        self.parent.memory[str(source)][:size], dtype=np.uint8
+                    )
+                return 0
+
+        class Model:
+            def __init__(self, parent: "FakeAcl") -> None:
+                self.parent = parent
+
+            def create_dataset(self) -> Dataset:
+                self.parent.calls.append("create_dataset")
+                return Dataset()
+
+            def add_dataset_buffer(self, dataset: Dataset, buffer: Buffer) -> int:
+                dataset.buffers.append(buffer)
+                self.parent.calls.append("add_dataset_buffer")
+                return 0
+
+            def get_input_size_by_index(self, _desc: object, _index: int) -> int:
+                return 8
+
+            def get_output_size_by_index(self, _desc: object, _index: int) -> int:
+                return 8
+
+            def execute(self, _model_id: object, inputs: Dataset, outputs: Dataset) -> int:
+                self.parent.calls.append("execute")
+                source = np.frombuffer(
+                    self.parent.memory[inputs.buffers[0].pointer], dtype=np.float32
+                ).reshape(1, 2)
+                self.parent.memory[outputs.buffers[0].pointer][:] = np.asarray(
+                    source + np.asarray([[1.0, 2.0]], dtype=np.float32), dtype=np.float32
+                ).tobytes()
+                return 0
+
+            def get_dataset_buffer(self, dataset: Dataset, index: int) -> Buffer:
+                return dataset.buffers[index]
+
+            def get_dataset_num_buffers(self, dataset: Dataset) -> int:
+                return len(dataset.buffers)
+
+            def destroy_dataset(self, _dataset: Dataset) -> int:
+                self.parent.calls.append("destroy_dataset")
+                return 0
+
+            def unload(self, _model_id: object) -> int:
+                self.parent.calls.append("unload")
+                return 0
+
+            def destroy_desc(self, _desc: object) -> int:
+                self.parent.calls.append("destroy_desc")
+                return 0
+
+        class Util:
+            @staticmethod
+            def numpy_to_ptr(value: np.ndarray) -> np.ndarray:
+                return value
+
+        def create_data_buffer(self, pointer: str, size: int) -> Buffer:
+            self.calls.append("create_data_buffer")
+            return Buffer(pointer, size)
+
+        def destroy_data_buffer(self, _buffer: Buffer) -> int:
+            self.calls.append("destroy_data_buffer")
+            return 0
+
+        @staticmethod
+        def get_data_buffer_addr(buffer: Buffer) -> str:
+            return buffer.pointer
+
+        @staticmethod
+        def get_data_buffer_size(buffer: Buffer) -> int:
+            return buffer.size
+
+    bindings = object.__new__(PythonAclBindings)
+    bindings._acl = FakeAcl()
+    bindings.output_specs = lambda _model: (TensorSpec("output", (1, 2), np.dtype(np.float32)),)
+    model = _AclModel(model_id="model", desc="desc", copy_policy=ACL_MEMCPY_HOST_TO_DEVICE)
+
+    first, _ = bindings.execute(model, np.zeros((1, 2), dtype=np.float32))
+    second, _ = bindings.execute(model, np.ones((1, 2), dtype=np.float32))
+
+    np.testing.assert_array_equal(first[0], [[1.0, 2.0]])
+    np.testing.assert_array_equal(second[0], [[2.0, 3.0]])
+    assert bindings._acl.calls.count("create_dataset") == 2
+    assert bindings._acl.calls.count("malloc") == 2
+    assert bindings._acl.calls.count("execute") == 2
+
+    bindings.unload_model(model)
+
+    assert bindings._acl.calls.count("free") == 2
+    assert bindings._acl.calls.count("destroy_dataset") == 2
+
+
 class FakeAclBindings:
     def __init__(self, *, fail_at: str | None = None, output: np.ndarray | None = None) -> None:
         from deployment.ascend.runtime import AscendRunTiming, TensorSpec

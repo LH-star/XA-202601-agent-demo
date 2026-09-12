@@ -35,6 +35,11 @@ def _acceptance_profile(tmp_path: Path, paths: dict[str, Path]) -> Path:
             "base": {"class_count": 4, "prediction_namespace": "base_predictions", "detectors": {"IR": "det_ir_v1@1.0.0", "SAR": "det_sar_v1@1.0.0"}},
             "incremental_candidate": {"class_count": 6, "prediction_namespace": "incremental_predictions", "detectors": {"IR": "det_ir_v1_inc_r2_round_1_candidate@1.0.0-candidate", "SAR": "det_sar_v1_inc_r2_round_1_candidate@1.0.0-candidate"}},
         },
+        "submission_sets": {
+            "base_model_base_test": {"state": "base", "output_directory": "基础模型-基础测试集推理结果"},
+            "incremental_model_base_test": {"state": "incremental_candidate", "output_directory": "增量模型-基础测试集推理结果"},
+            "incremental_model_incremental_test": {"state": "incremental_candidate", "output_directory": "增量模型-增量测试集推理结果"},
+        },
     }
     path = tmp_path / "acceptance.yaml"
     path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
@@ -109,7 +114,7 @@ def test_full_benchmark_cli_forwards_iterations_and_marks_auto_input(tmp_path: P
             "--sensor", "AUTO", "--sensor-model", str(paths["sensor"]),
             "--scene-model", str(paths["scene"]), "--decision-model", str(paths["decision"]),
             "--det-ir-model", str(paths["det-ir"]), "--det-sar-model", str(paths["det-sar"]),
-            "--warmup", "10", "--repeat", "30", "--output-json", str(output_path),
+            "--warmup", "10", "--repeat", "30", "--warmup-routes", "--output-json", str(output_path),
         ],
         pipeline_builder=lambda **_kwargs: PipelineDouble(),
         runner=runner,
@@ -120,6 +125,42 @@ def test_full_benchmark_cli_forwards_iterations_and_marks_auto_input(tmp_path: P
     assert captured["warmup_runs"] == 10
     assert captured["measured_runs"] == 30
     assert captured["sensor_type"] == "AUTO"
+    assert captured["warmup_routes"] is True
+
+
+def test_submission_cli_forwards_explicit_route_warmup(tmp_path: Path, capsys) -> None:
+    from tools.run_ascend_submission import main
+
+    input_dir = tmp_path / "input"
+    input_dir.mkdir()
+    (input_dir / "anonymous.png").write_bytes(b"image")
+    report_path = tmp_path / "report.json"
+    paths = _model_paths(tmp_path)
+    captured: dict[str, object] = {}
+
+    class PipelineDouble:
+        def close(self) -> None:
+            pass
+
+    def runner(_pipeline, **kwargs):
+        captured.update(kwargs)
+        return {"processed_frames": 1, "end_to_end_fps": 12.5}
+
+    code = main(
+        [
+            "--input-dir", str(input_dir), "--output-dir", str(tmp_path / "labels"),
+            "--sensor", "AUTO", "--sensor-model", str(paths["sensor"]),
+            "--scene-model", str(paths["scene"]), "--decision-model", str(paths["decision"]),
+            "--det-ir-model", str(paths["det-ir"]), "--det-sar-model", str(paths["det-sar"]),
+            "--report-json", str(report_path), "--warmup-routes",
+        ],
+        pipeline_builder=lambda **_kwargs: PipelineDouble(),
+        runner=runner,
+    )
+
+    assert code == 0
+    assert captured["warmup_routes"] is True
+    assert captured["flat_output"] is True
 
 
 def test_full_benchmark_marks_repeated_input_as_development_only(tmp_path: Path) -> None:
@@ -178,11 +219,12 @@ def test_submission_cli_profile_binds_runtime_and_writes_acceptance_evidence(tmp
 
     code = main(
         [
-            "--input-dir", str(input_dir), "--output-dir", str(tmp_path / "incremental_predictions"),
+            "--input-dir", str(input_dir), "--output-dir", str(tmp_path / "增量模型-基础测试集推理结果"),
             "--sensor", "AUTO", "--sensor-model", str(paths["sensor"]),
             "--scene-model", str(paths["scene"]), "--decision-model", str(paths["decision"]),
             "--det-ir-model", str(paths["det-ir"]), "--det-sar-model", str(paths["det-sar"]),
             "--acceptance-profile", str(profile), "--acceptance-state", "incremental_candidate",
+            "--submission-set", "incremental_model_base_test",
             "--report-json", str(report_path),
         ],
         pipeline_builder=lambda **_kwargs: PipelineDouble(),
@@ -192,5 +234,6 @@ def test_submission_cli_profile_binds_runtime_and_writes_acceptance_evidence(tmp
     assert code == 0
     payload = json.loads(capsys.readouterr().out)
     assert payload["acceptance"]["state"] == "incremental_candidate"
+    assert payload["acceptance"]["submission_set"] == "incremental_model_base_test"
     assert payload["acceptance"]["input_inventory"]["image_count"] == 1
     assert payload == json.loads(report_path.read_text(encoding="utf-8"))

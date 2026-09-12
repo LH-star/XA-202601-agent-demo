@@ -75,6 +75,9 @@ class _AclModel:
     model_id: object
     desc: object
     copy_policy: int
+    input_dataset: object | None = None
+    output_dataset: object | None = None
+    input_size: int | None = None
 
 
 class PythonAclBindings:
@@ -188,6 +191,11 @@ class PythonAclBindings:
     def unload_model(self, model: object) -> None:
         if not isinstance(model, _AclModel):
             raise BackendUnavailable("invalid Ascend model handle")
+        self._destroy_dataset(model.input_dataset, free_device_memory=True)
+        self._destroy_dataset(model.output_dataset, free_device_memory=True)
+        model.input_dataset = None
+        model.output_dataset = None
+        model.input_size = None
         errors: list[str] = []
         for operation, function, args in (
             ("acl.mdl.unload", self._acl.mdl.unload, (model.model_id,)),
@@ -248,55 +256,49 @@ class PythonAclBindings:
         if not isinstance(model, _AclModel):
             raise BackendUnavailable("invalid Ascend model handle")
         started = time.perf_counter()
-        input_dataset: object | None = None
-        output_dataset: object | None = None
-        try:
-            h2d_started = time.perf_counter()
-            input_dataset = self._create_input_dataset(model, value)
-            h2d_ms = (time.perf_counter() - h2d_started) * 1000.0
-            output_dataset = self._create_output_dataset(model)
+        input_dataset = self._ensure_input_dataset(model, value.nbytes)
+        output_dataset = self._ensure_output_dataset(model)
 
-            execute_started = time.perf_counter()
-            self._status("acl.mdl.execute", self._acl.mdl.execute, model.model_id, input_dataset, output_dataset)
-            execute_ms = (time.perf_counter() - execute_started) * 1000.0
+        h2d_started = time.perf_counter()
+        self._copy_input(model, input_dataset, value)
+        h2d_ms = (time.perf_counter() - h2d_started) * 1000.0
 
-            d2h_started = time.perf_counter()
-            outputs = self._copy_outputs(model, output_dataset)
-            d2h_ms = (time.perf_counter() - d2h_started) * 1000.0
-            total_ms = (time.perf_counter() - started) * 1000.0
-            # ACL uses the same run-mode-dependent copy policy for input and output.
-            return outputs, AscendRunTiming(h2d_ms, execute_ms, d2h_ms, total_ms)
-        finally:
-            self._destroy_dataset(input_dataset, free_device_memory=True)
-            self._destroy_dataset(output_dataset, free_device_memory=True)
+        execute_started = time.perf_counter()
+        self._status("acl.mdl.execute", self._acl.mdl.execute, model.model_id, input_dataset, output_dataset)
+        execute_ms = (time.perf_counter() - execute_started) * 1000.0
 
-    def _create_input_dataset(self, model: _AclModel, value: np.ndarray) -> object:
-        expected_size = self._resource(
-            "acl.mdl.get_input_size_by_index", self._acl.mdl.get_input_size_by_index, model.desc, 0
-        )
-        if expected_size != value.nbytes:
-            raise BackendUnavailable(
-                f"ACL input byte-size mismatch: model expects {expected_size}, got {value.nbytes}"
+        d2h_started = time.perf_counter()
+        outputs = self._copy_outputs(model, output_dataset)
+        d2h_ms = (time.perf_counter() - d2h_started) * 1000.0
+        total_ms = (time.perf_counter() - started) * 1000.0
+        # ACL uses the same run-mode-dependent copy policy for input and output.
+        return outputs, AscendRunTiming(h2d_ms, execute_ms, d2h_ms, total_ms)
+
+    def _ensure_input_dataset(self, model: _AclModel, size: int) -> object:
+        expected_size = model.input_size
+        if expected_size is None:
+            expected_size = self._resource(
+                "acl.mdl.get_input_size_by_index", self._acl.mdl.get_input_size_by_index, model.desc, 0
             )
+            model.input_size = expected_size
+        if expected_size != size:
+            raise BackendUnavailable(
+                f"ACL input byte-size mismatch: model expects {expected_size}, got {size}"
+            )
+        if model.input_dataset is None:
+            model.input_dataset = self._create_input_dataset(model, expected_size)
+        return model.input_dataset
+
+    def _create_input_dataset(self, model: _AclModel, size: int) -> object:
         dataset = self._resource("acl.mdl.create_dataset", self._acl.mdl.create_dataset)
         device_ptr: object | None = None
         buffer: object | None = None
         try:
             device_ptr = self._resource(
-                "acl.rt.malloc", self._acl.rt.malloc, value.nbytes, ACL_MEM_MALLOC_NORMAL_ONLY
+                "acl.rt.malloc", self._acl.rt.malloc, size, ACL_MEM_MALLOC_NORMAL_ONLY
             )
-            buffer = self._resource("acl.create_data_buffer", self._acl.create_data_buffer, device_ptr, value.nbytes)
+            buffer = self._resource("acl.create_data_buffer", self._acl.create_data_buffer, device_ptr, size)
             self._status("acl.mdl.add_dataset_buffer", self._acl.mdl.add_dataset_buffer, dataset, buffer)
-            host_ptr, _keepalive = self._host_pointer(value)
-            self._status(
-                "acl.rt.memcpy(input)",
-                self._acl.rt.memcpy,
-                device_ptr,
-                value.nbytes,
-                host_ptr,
-                value.nbytes,
-                model.copy_policy,
-            )
             return dataset
         except Exception:
             if buffer is not None:
@@ -305,6 +307,25 @@ class PythonAclBindings:
                 self._safe_call(self._acl.rt.free, device_ptr)
             self._safe_call(self._acl.mdl.destroy_dataset, dataset)
             raise
+
+    def _copy_input(self, model: _AclModel, dataset: object, value: np.ndarray) -> None:
+        buffer = self._resource("acl.mdl.get_dataset_buffer", self._acl.mdl.get_dataset_buffer, dataset, 0)
+        device_ptr = self._resource("acl.get_data_buffer_addr", self._acl.get_data_buffer_addr, buffer)
+        host_ptr, _keepalive = self._host_pointer(value)
+        self._status(
+            "acl.rt.memcpy(input)",
+            self._acl.rt.memcpy,
+            device_ptr,
+            value.nbytes,
+            host_ptr,
+            value.nbytes,
+            model.copy_policy,
+        )
+
+    def _ensure_output_dataset(self, model: _AclModel) -> object:
+        if model.output_dataset is None:
+            model.output_dataset = self._create_output_dataset(model)
+        return model.output_dataset
 
     def _create_output_dataset(self, model: _AclModel) -> object:
         specs = self.output_specs(model)

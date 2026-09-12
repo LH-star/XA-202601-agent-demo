@@ -15,8 +15,10 @@ EXPECTED_MODEL_IDS = (
     "sensor_v1",
     "scene_v1",
     "decision_v1",
-    "det_ir_v1_inc_r2_round_1_candidate",
-    "det_sar_v1_inc_r2_round_1_candidate",
+    "det_ir_v1",
+    "det_sar_v1",
+    "det_ir_opt_v1_inc_r2_round_1_candidate",
+    "det_sar_opt_v1_inc_r2_round_1_candidate",
 )
 
 
@@ -28,7 +30,7 @@ def _models(release_model: type[object]) -> tuple[object, ...]:
             sha256=char * 64,
             version=f"{model_id}@1.0.0",
         )
-        for model_id, char in zip(EXPECTED_MODEL_IDS, "abcde", strict=True)
+        for model_id, char in zip(EXPECTED_MODEL_IDS, "1234567", strict=True)
     )
 
 
@@ -36,7 +38,7 @@ def _build_package(tmp_path: Path):
     from tools.package_ascend_release_freeze import ReleaseModel, build_release_package
 
     return build_release_package(
-        evidence_path=REPOSITORY_ROOT / "docs" / "metrics" / "ascend_auto_v7.json",
+        evidence_path=REPOSITORY_ROOT / "docs" / "metrics" / "ascend_auto_v8_optimized_base_run2.json",
         output_dir=tmp_path / "release",
         runtime_dir="/root/xa-202601/app/formal_pipeline_v7/runtime_code",
         cann_root="/usr/local/Ascend/ascend-toolkit/7.0.RC1",
@@ -55,7 +57,7 @@ def test_package_contains_only_manifest_and_standalone_verifier(tmp_path: Path) 
 
     assert manifest["candidate_status"] == "unpromoted_pending_official_new_map50_and_krr"
     assert tuple(item["model_id"] for item in manifest["models"]) == EXPECTED_MODEL_IDS
-    assert manifest["evidence_schema_version"] == "xa_ascend310b4_auto_v7"
+    assert manifest["evidence_schema_version"] == "xa_ascend310b4_auto_v8"
     assert result.sha256_path.read_text(encoding="ascii").startswith(result.sha256)
 
 
@@ -78,7 +80,7 @@ def test_package_rejects_invalid_model_declarations(
 
     with pytest.raises(ReleasePackageError):
         build_release_package(
-            evidence_path=REPOSITORY_ROOT / "docs" / "metrics" / "ascend_auto_v7.json",
+            evidence_path=REPOSITORY_ROOT / "docs" / "metrics" / "ascend_auto_v8_optimized_base_run2.json",
             output_dir=tmp_path / "release",
             runtime_dir="/root/runtime",
             cann_root="/root/cann",

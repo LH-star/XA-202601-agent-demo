@@ -30,6 +30,7 @@ def add_ascend_model_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--sar-process-mode")
     parser.add_argument("--acceptance-profile", type=Path, help="candidate profile that binds model hashes and runtime settings")
     parser.add_argument("--acceptance-state", choices=("base", "incremental_candidate"))
+    parser.add_argument("--submission-set", help="official prediction-set role declared by the acceptance profile")
     parser.add_argument("--device-id", type=int, default=0)
 
 
@@ -79,11 +80,17 @@ def prepare_acceptance_context(args: argparse.Namespace) -> tuple[AcceptanceProf
     if args.acceptance_profile is None:
         if args.acceptance_state is not None:
             raise ConfigError("--acceptance-state requires --acceptance-profile")
+        if args.submission_set is not None:
+            raise ConfigError("--submission-set requires --acceptance-profile")
         _normalise_direct_defaults(args)
         return None
     if args.acceptance_state is None:
         raise ConfigError("--acceptance-profile requires --acceptance-state")
     profile = load_acceptance_profile(args.acceptance_profile)
+    if args.submission_set is not None:
+        from deployment.acceptance import submission_set_directory
+
+        submission_set_directory(profile, args.acceptance_state, args.submission_set)
     for name, value in profile.runtime.items():
         _set_default(args, name, value)
     state = profile.states[args.acceptance_state]

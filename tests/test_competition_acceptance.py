@@ -240,3 +240,24 @@ def test_run2_acceptance_profile_binds_the_verified_optimized_candidate_models()
         "version": "det_sar_opt_v1_inc_r2_round_1_candidate@1.0.0-candidate",
         "sha256": "d36912b07f3e6bd8923ac9a91ed45aee79e77ed27fb68c2dcc2647bdab5856a4",
     }
+
+
+def test_run2_profile_declares_three_official_prediction_sets() -> None:
+    from deployment.acceptance import load_acceptance_profile
+
+    profile = load_acceptance_profile(REPOSITORY_ROOT / "configs" / "competition_acceptance_v2.yaml")
+
+    assert profile.submission_sets == {
+        "base_model_base_test": {
+            "state": "base",
+            "output_directory": "基础模型-基础测试集推理结果",
+        },
+        "incremental_model_base_test": {
+            "state": "incremental_candidate",
+            "output_directory": "增量模型-基础测试集推理结果",
+        },
+        "incremental_model_incremental_test": {
+            "state": "incremental_candidate",
+            "output_directory": "增量模型-增量测试集推理结果",
+        },
+    }
