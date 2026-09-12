@@ -32,7 +32,7 @@ def _acceptance_profile(tmp_path: Path, paths: dict[str, Path]) -> Path:
             "det_sar": {"sha256": digest(paths["det-sar"])},
         },
         "states": {
-            "base": {"class_count": 4, "prediction_namespace": "base_predictions", "detectors": {"IR": "det_ir_v1@1.0.0", "SAR": "det_sar_v1@1.0.0"}},
+            "base": {"class_count": 4, "prediction_namespace": "base_predictions", "detectors": {"IR": "det_ir_opt_v1@1.0.0", "SAR": "det_sar_opt_v1@1.0.0"}},
             "incremental_candidate": {"class_count": 6, "prediction_namespace": "incremental_predictions", "detectors": {"IR": "det_ir_v1_inc_r2_round_1_candidate@1.0.0-candidate", "SAR": "det_sar_v1_inc_r2_round_1_candidate@1.0.0-candidate"}},
         },
         "submission_sets": {

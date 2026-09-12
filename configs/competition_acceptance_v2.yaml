@@ -1,5 +1,7 @@
 # Immutable binding for the optimized-base Round 1 run2 candidate.
 # The earlier v1 profile remains available for its original candidate evidence.
+# Keep this profile pending: base_model_id and states.base.detectors still need
+# explicit identity evidence before any final freeze is allowed.
 schema_version: xa_competition_acceptance_v1
 status: candidate_pending_official_metrics
 
