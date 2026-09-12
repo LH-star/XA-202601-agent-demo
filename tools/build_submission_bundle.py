@@ -417,6 +417,20 @@ def _run_json_command(command: Sequence[str], cwd: Path) -> dict[str, Any]:
         raise BundleError(f"package runtime command returned invalid JSON: {' '.join(command)}") from exc
 
 
+def formal_resource_statuses(resources: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return the package's required formal resources in their declared order."""
+
+    by_model_id = {
+        item.get("model_id"): item
+        for item in resources
+        if isinstance(item.get("model_id"), str)
+    }
+    return [
+        by_model_id.get(model_id, {"model_id": model_id, "status": "missing"})
+        for model_id in FORMAL_MODEL_IDS
+    ]
+
+
 def validate_runtime(zip_path: Path) -> dict[str, Any]:
     """Run readiness plus both CPU ONNX smokes from a fresh ZIP extraction."""
 
@@ -433,7 +447,10 @@ def validate_runtime(zip_path: Path) -> dict[str, Any]:
         if readiness.get("status") != "ready_except_external_blockers":
             raise BundleError("extracted package readiness did not pass")
         resources = readiness.get("local_prerequisites", {}).get("resources", [])
-        if len(resources) != len(FORMAL_MODEL_IDS) or any(item.get("status") != "present" for item in resources):
+        if not isinstance(resources, list):
+            raise BundleError("extracted package formal resources are invalid")
+        formal_resources = formal_resource_statuses(resources)
+        if any(item.get("status") != "present" for item in formal_resources):
             raise BundleError("extracted package formal resources are incomplete")
         smokes: dict[str, dict[str, Any]] = {}
         for sensor, filename in (("IR", "ir_smoke.png"), ("SAR", "sar_smoke.png")):
