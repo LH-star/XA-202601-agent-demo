@@ -1,0 +1,40 @@
+{
+  "schema_version": "xa_final_submission_inputs_v1",
+  "acceptance_profile": "D:/path/to/competition_acceptance_final.yaml",
+  "identity": {
+    "entry_id": "待填写",
+    "organization": "待填写",
+    "contact_name": "待填写",
+    "work_name": "待填写",
+    "phone": "待填写",
+    "fps_label": "待填写"
+  },
+  "materials": {
+    "registration_form": "D:/path/to/registration.docx",
+    "overall_design_report": "D:/path/to/overall_design_report.docx",
+    "technical_presentation": "D:/path/to/technical_presentation.pptx",
+    "execution_guide": "D:/path/to/execution_guide.md",
+    "demo_video": "D:/path/to/ascend310b_demo.mp4",
+    "dataset_description": "D:/path/to/dataset_description.md"
+  },
+  "fps_evidence": {
+    "benchmark_report": "D:/path/to/official_benchmark.json",
+    "run_log": "D:/path/to/official_run.txt",
+    "monitor_log": "D:/path/to/npu_monitor.txt",
+    "board_info": "D:/path/to/board_info.txt"
+  },
+  "results": {
+    "base_model_base_test": "D:/path/to/base_model_base_test",
+    "incremental_model_base_test": "D:/path/to/incremental_model_base_test",
+    "incremental_model_incremental_test": "D:/path/to/incremental_model_incremental_test"
+  },
+  "om_models": {
+    "sensor_v1": "D:/path/to/sensor_v1.om",
+    "scene_v1": "D:/path/to/scene_v1.om",
+    "decision_v1": "D:/path/to/decision_v1.om",
+    "det_ir_base": "D:/path/to/det_ir_base.om",
+    "det_sar_base": "D:/path/to/det_sar_base.om",
+    "det_ir_incremental": "D:/path/to/det_ir_incremental.om",
+    "det_sar_incremental": "D:/path/to/det_sar_incremental.om"
+  }
+}
