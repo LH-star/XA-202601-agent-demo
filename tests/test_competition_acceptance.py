@@ -46,8 +46,8 @@ def _profile(path: Path, *, sar_mode: str = "raw") -> Path:
                 "class_count": 4,
                 "prediction_namespace": "base_predictions",
                 "detectors": {
-                    "IR": {"version": "det_ir_v1@1.0.0"},
-                    "SAR": {"version": "det_sar_v1@1.0.0"},
+                    "IR": {"version": "det_ir_opt_v1@1.0.0"},
+                    "SAR": {"version": "det_sar_opt_v1@1.0.0"},
                 },
             },
             "incremental_candidate": {
@@ -240,6 +240,84 @@ def test_run2_acceptance_profile_binds_the_verified_optimized_candidate_models()
         "version": "det_sar_opt_v1_inc_r2_round_1_candidate@1.0.0-candidate",
         "sha256": "d36912b07f3e6bd8923ac9a91ed45aee79e77ed27fb68c2dcc2647bdab5856a4",
     }
+
+
+def test_profile_requires_base_detector_identity_to_match_provenance(tmp_path: Path) -> None:
+    from deployment.acceptance import AcceptanceError, load_acceptance_profile, validate_acceptance_profile
+
+    path = _profile(tmp_path / "profile.yaml")
+    payload = yaml.safe_load(path.read_text(encoding="utf-8"))
+    payload["states"]["base"]["detectors"]["IR"]["version"] = "det_ir_v1@1.0.0"
+    path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+    profile = load_acceptance_profile(path)
+
+    with pytest.raises(AcceptanceError, match="base_model_id.*det_ir_v1"):
+        validate_acceptance_profile(profile)
+
+
+def test_runtime_validation_rejects_pending_profile_with_mismatched_base_identity(tmp_path: Path) -> None:
+    from deployment.acceptance import AcceptanceError, load_acceptance_profile, validate_acceptance_runtime
+
+    path = _profile(tmp_path / "profile.yaml")
+    payload = yaml.safe_load(path.read_text(encoding="utf-8"))
+    payload["states"]["base"]["detectors"]["IR"]["version"] = "det_ir_v1@1.0.0"
+    path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+    profile = load_acceptance_profile(path)
+
+    with pytest.raises(AcceptanceError, match="base_model_id.*det_ir_v1"):
+        validate_acceptance_runtime(profile, "incremental_candidate", {})
+
+
+def test_profile_rejects_cross_sensor_base_identity_even_when_version_matches(tmp_path: Path) -> None:
+    from deployment.acceptance import AcceptanceError, load_acceptance_profile, validate_acceptance_profile
+
+    path = _profile(tmp_path / "profile.yaml")
+    payload = yaml.safe_load(path.read_text(encoding="utf-8"))
+    payload["training_provenance"]["IR"]["base_model_id"] = "det_sar_v1"
+    payload["states"]["base"]["detectors"]["IR"]["version"] = "det_sar_v1@1.0.0"
+    payload["states"]["base"]["detectors"]["SAR"]["version"] = "det_sar_opt_v1@1.0.0"
+    path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+    profile = load_acceptance_profile(path)
+
+    with pytest.raises(AcceptanceError, match="role|sensor|IR"):
+        validate_acceptance_profile(profile)
+
+
+def test_profile_accepts_verified_base_identity_but_pending_profile_cannot_be_final_frozen(tmp_path: Path) -> None:
+    from deployment.acceptance import AcceptanceError, load_acceptance_profile, validate_acceptance_profile
+
+    path = _profile(tmp_path / "profile.yaml")
+    payload = yaml.safe_load(path.read_text(encoding="utf-8"))
+    payload["states"]["base"]["detectors"]["IR"]["version"] = "det_ir_opt_v1@1.0.0"
+    payload["states"]["base"]["detectors"]["SAR"]["version"] = "det_sar_opt_v1@1.0.0"
+    path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+    profile = load_acceptance_profile(path)
+
+    validate_acceptance_profile(profile)
+    with pytest.raises(AcceptanceError, match="candidate_pending_official_metrics.*final"):
+        validate_acceptance_profile(profile, require_final_freeze=True)
+
+
+def test_profile_rejects_noncanonical_state_class_count(tmp_path: Path) -> None:
+    from deployment.acceptance import AcceptanceError, load_acceptance_profile
+
+    path = _profile(tmp_path / "profile.yaml")
+    payload = yaml.safe_load(path.read_text(encoding="utf-8"))
+    payload["states"]["base"]["class_count"] = 5
+    path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+
+    with pytest.raises(AcceptanceError, match="states.base.class_count.*4"):
+        load_acceptance_profile(path)
+
+
+def test_committed_run2_profile_remains_pending_and_rejects_final_freeze() -> None:
+    from deployment.acceptance import AcceptanceError, load_acceptance_profile, validate_acceptance_profile
+
+    profile = load_acceptance_profile(REPOSITORY_ROOT / "configs" / "competition_acceptance_v2.yaml")
+
+    assert profile.payload["status"] == "candidate_pending_official_metrics"
+    with pytest.raises(AcceptanceError, match="base_model_id.*det_ir_v1"):
+        validate_acceptance_profile(profile, require_final_freeze=True)
 
 
 def test_run2_profile_declares_three_official_prediction_sets() -> None:

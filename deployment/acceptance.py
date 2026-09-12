@@ -10,9 +10,16 @@ from typing import Any, Mapping
 
 import yaml
 
+from common.errors import ConfigError
+from pipeline.model_registry import load_model_registry
+
 
 _IMAGE_SUFFIXES = frozenset({".bmp", ".jpeg", ".jpg", ".png", ".tif", ".tiff"})
 _MODEL_KEYS = ("sensor", "scene", "decision", "det_ir", "det_sar")
+_EXPECTED_CLASS_COUNTS = {"base": 4, "incremental_candidate": 6}
+_PROFILE_STATUSES = frozenset(
+    {"candidate_pending_official_metrics", "candidate_ready_for_final_freeze"}
+)
 _RUNTIME_KEYS = (
     "sensor",
     "confidence_threshold",
@@ -111,6 +118,76 @@ def _validate_training_provenance(runtime: Mapping[str, object], value: object) 
             raise AcceptanceError(f"training_provenance.{sensor}.runtime_mode does not match runtime.{runtime_key}")
 
 
+def _model_registry_path(profile: "AcceptanceProfile") -> Path:
+    candidates = (
+        profile.path.parent / "model_registry.yaml",
+        Path(__file__).resolve().parents[1] / "configs" / "model_registry.yaml",
+    )
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    raise AcceptanceError("model registry source is missing")
+
+
+def _validate_base_detector_identity(profile: "AcceptanceProfile") -> None:
+    try:
+        registry = load_model_registry(_model_registry_path(profile))
+    except ConfigError as exc:
+        raise AcceptanceError(f"model registry source is invalid: {exc}") from exc
+
+    provenance = _mapping(profile.payload.get("training_provenance"), "training_provenance")
+    base_state = _mapping(profile.states.get("base"), "states.base")
+    detectors = _mapping(base_state.get("detectors"), "states.base.detectors")
+    for sensor, detector_key in (("IR", "IR"), ("SAR", "SAR")):
+        base_model_id = _non_empty(
+            _mapping(provenance[sensor], f"training_provenance.{sensor}").get("base_model_id"),
+            f"training_provenance.{sensor}.base_model_id",
+        )
+        try:
+            registered = registry.get(base_model_id)
+        except ConfigError as exc:
+            raise AcceptanceError(
+                f"training_provenance.{sensor}.base_model_id is not registered: {base_model_id}"
+            ) from exc
+        expected_prefix = f"det_{sensor.lower()}"
+        if registered.module != "detection" or not registered.model_id.startswith(expected_prefix):
+            raise AcceptanceError(
+                f"training_provenance.{sensor}.base_model_id={base_model_id} has the wrong "
+                f"sensor role for {sensor}"
+            )
+        detector = _detector_spec(
+            detectors.get(detector_key),
+            f"states.base.detectors.{detector_key}",
+        )
+        expected_version = f"{registered.model_id}@{registered.version}"
+        if detector["version"] != expected_version:
+            raise AcceptanceError(
+                f"training_provenance.{sensor}.base_model_id={base_model_id} does not match "
+                f"states.base.detectors.{detector_key}.version={detector['version']} "
+                f"(expected {expected_version})"
+            )
+
+
+def validate_acceptance_profile(
+    profile: "AcceptanceProfile", *, require_final_freeze: bool = False
+) -> None:
+    """Validate model provenance before treating a profile as freezeable."""
+
+    for state_name, expected_count in _EXPECTED_CLASS_COUNTS.items():
+        state = _mapping(profile.states.get(state_name), f"states.{state_name}")
+        class_count = _positive_int(state.get("class_count"), f"states.{state_name}.class_count")
+        if class_count != expected_count:
+            raise AcceptanceError(
+                f"states.{state_name}.class_count must be {expected_count}"
+            )
+    _validate_base_detector_identity(profile)
+    if require_final_freeze and profile.payload.get("status") != "candidate_ready_for_final_freeze":
+        raise AcceptanceError(
+            f"{profile.payload.get('status')} profile cannot be final-frozen; "
+            "official metrics and provenance evidence are still pending"
+        )
+
+
 @dataclass(frozen=True, slots=True)
 class AcceptanceProfile:
     path: Path
@@ -154,8 +231,8 @@ def load_acceptance_profile(path: str | Path) -> AcceptanceProfile:
     payload = _mapping(payload, "acceptance profile")
     if payload.get("schema_version") != "xa_competition_acceptance_v1":
         raise AcceptanceError("unsupported acceptance profile schema_version")
-    if payload.get("status") != "candidate_pending_official_metrics":
-        raise AcceptanceError("acceptance profile must remain candidate_pending_official_metrics")
+    if payload.get("status") not in _PROFILE_STATUSES:
+        raise AcceptanceError("unsupported acceptance profile status")
     runtime = _mapping(payload.get("runtime"), "runtime")
     missing_runtime = [key for key in _RUNTIME_KEYS if key not in runtime]
     if missing_runtime:
@@ -170,7 +247,12 @@ def load_acceptance_profile(path: str | Path) -> AcceptanceProfile:
     namespaces: set[str] = set()
     for state_name, value in states.items():
         state = _mapping(value, f"states.{state_name}")
-        _positive_int(state.get("class_count"), f"states.{state_name}.class_count")
+        class_count = _positive_int(state.get("class_count"), f"states.{state_name}.class_count")
+        expected_class_count = _EXPECTED_CLASS_COUNTS[state_name]
+        if class_count != expected_class_count:
+            raise AcceptanceError(
+                f"states.{state_name}.class_count must be {expected_class_count}"
+            )
         namespace = _non_empty(state.get("prediction_namespace"), f"states.{state_name}.prediction_namespace")
         if namespace in namespaces:
             raise AcceptanceError("prediction namespaces must be distinct")
@@ -182,7 +264,10 @@ def load_acceptance_profile(path: str | Path) -> AcceptanceProfile:
             _detector_spec(detector, f"states.{state_name}.detectors.{sensor}")
     _validate_training_provenance(runtime, payload.get("training_provenance"))
     _validate_submission_sets(states, payload.get("submission_sets"))
-    return AcceptanceProfile(source, payload, _profile_sha256(payload))
+    profile = AcceptanceProfile(source, payload, _profile_sha256(payload))
+    if profile.payload["status"] == "candidate_ready_for_final_freeze":
+        validate_acceptance_profile(profile)
+    return profile
 
 
 def _validate_submission_sets(states: Mapping[str, object], value: object) -> None:
@@ -235,6 +320,7 @@ def _expected_model_specs(profile: AcceptanceProfile, state: str) -> dict[str, d
 
 
 def validate_acceptance_runtime(profile: AcceptanceProfile, state: str, runtime: Mapping[str, object]) -> None:
+    _validate_base_detector_identity(profile)
     for key, expected in profile.runtime.items():
         if runtime.get(key) != expected:
             raise AcceptanceError(f"runtime.{key} does not match acceptance profile")

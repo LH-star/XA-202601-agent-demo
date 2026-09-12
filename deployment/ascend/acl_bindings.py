@@ -78,6 +78,9 @@ class _AclModel:
     input_dataset: object | None = None
     output_dataset: object | None = None
     input_size: int | None = None
+    model_unloaded: bool = False
+    desc_destroyed: bool = False
+    unloaded: bool = False
 
 
 class PythonAclBindings:
@@ -191,22 +194,38 @@ class PythonAclBindings:
     def unload_model(self, model: object) -> None:
         if not isinstance(model, _AclModel):
             raise BackendUnavailable("invalid Ascend model handle")
-        self._destroy_dataset(model.input_dataset, free_device_memory=True)
-        self._destroy_dataset(model.output_dataset, free_device_memory=True)
-        model.input_dataset = None
-        model.output_dataset = None
+        if model.unloaded:
+            return
+        dataset_errors: list[str] = []
+        for field in ("input_dataset", "output_dataset"):
+            dataset = getattr(model, field)
+            if dataset is None:
+                continue
+            try:
+                self._destroy_dataset(dataset, free_device_memory=True)
+            except BackendUnavailable as exc:
+                dataset_errors.append(str(exc))
+            else:
+                setattr(model, field, None)
+        if dataset_errors:
+            raise BackendUnavailable("; ".join(dataset_errors))
         model.input_size = None
         errors: list[str] = []
-        for operation, function, args in (
-            ("acl.mdl.unload", self._acl.mdl.unload, (model.model_id,)),
-            ("acl.mdl.destroy_desc", self._acl.mdl.destroy_desc, (model.desc,)),
-        ):
+        if not model.model_unloaded:
             try:
-                self._status(operation, function, *args)
+                self._status("acl.mdl.unload", self._acl.mdl.unload, model.model_id)
+                model.model_unloaded = True
+            except BackendUnavailable as exc:
+                errors.append(str(exc))
+        if not model.desc_destroyed:
+            try:
+                self._status("acl.mdl.destroy_desc", self._acl.mdl.destroy_desc, model.desc)
+                model.desc_destroyed = True
             except BackendUnavailable as exc:
                 errors.append(str(exc))
         if errors:
             raise BackendUnavailable("; ".join(errors))
+        model.unloaded = True
 
     def input_specs(self, model: object) -> tuple[TensorSpec, ...]:
         return self._specs(model, kind="input")
@@ -253,8 +272,16 @@ class PythonAclBindings:
     def execute(
         self, model: object, value: np.ndarray
     ) -> tuple[tuple[np.ndarray, ...], AscendRunTiming]:
+        """Execute one frame; calls for a model must be serialized.
+
+        The cached ACL datasets belong to one model and are intentionally not
+        synchronized for concurrent use.
+        """
+
         if not isinstance(model, _AclModel):
             raise BackendUnavailable("invalid Ascend model handle")
+        if model.unloaded:
+            raise BackendUnavailable("Ascend model is unloaded")
         started = time.perf_counter()
         input_dataset = self._ensure_input_dataset(model, value.nbytes)
         output_dataset = self._ensure_output_dataset(model)
@@ -330,6 +357,8 @@ class PythonAclBindings:
     def _create_output_dataset(self, model: _AclModel) -> object:
         specs = self.output_specs(model)
         dataset = self._resource("acl.mdl.create_dataset", self._acl.mdl.create_dataset)
+        device_ptr: object | None = None
+        buffer: object | None = None
         try:
             for index, _spec in enumerate(specs):
                 size = self._resource(
@@ -341,10 +370,18 @@ class PythonAclBindings:
                 device_ptr = self._resource(
                     "acl.rt.malloc", self._acl.rt.malloc, size, ACL_MEM_MALLOC_NORMAL_ONLY
                 )
-                buffer = self._resource("acl.create_data_buffer", self._acl.create_data_buffer, device_ptr, size)
+                buffer = self._resource(
+                    "acl.create_data_buffer", self._acl.create_data_buffer, device_ptr, size
+                )
                 self._status("acl.mdl.add_dataset_buffer", self._acl.mdl.add_dataset_buffer, dataset, buffer)
+                device_ptr = None
+                buffer = None
             return dataset
         except Exception:
+            if buffer is not None:
+                self._safe_call(self._acl.destroy_data_buffer, buffer)
+            if device_ptr is not None:
+                self._safe_call(self._acl.rt.free, device_ptr)
             self._destroy_dataset(dataset, free_device_memory=True)
             raise
 
