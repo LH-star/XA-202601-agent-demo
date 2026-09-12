@@ -9,7 +9,12 @@ from pathlib import Path
 import pytest
 import yaml
 
-from tools.build_submission_bundle import BundleError, build_bundle, validate_bundle
+from tools.build_submission_bundle import (
+    BundleError,
+    build_bundle,
+    formal_resource_statuses,
+    validate_bundle,
+)
 
 
 FORMAL_MODEL_IDS = (
@@ -22,6 +27,21 @@ FORMAL_MODEL_IDS = (
     "det_sar_v1",
     "det_sar_v1_onnx",
 )
+
+
+def test_formal_resource_statuses_ignores_registry_models_not_shipped_in_bundle() -> None:
+    resources = [
+        {"model_id": model_id, "status": "present"}
+        for model_id in FORMAL_MODEL_IDS
+    ] + [
+        {"model_id": "sensor_v1", "status": "missing"},
+        {"model_id": "det_ir_opt_v1", "status": "missing"},
+    ]
+
+    assert formal_resource_statuses(resources) == [
+        {"model_id": model_id, "status": "present"}
+        for model_id in FORMAL_MODEL_IDS
+    ]
 
 
 def _sha256(path: Path) -> str:
