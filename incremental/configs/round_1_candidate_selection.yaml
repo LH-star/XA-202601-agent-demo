@@ -1,0 +1,6 @@
+schema_version: xa_incremental_candidate_selection_v1
+round: incremental_round_1
+data_version: datasets_r2_inc_train
+selection_split: val
+new_map50_tie_tolerance: 0.005
+sensors: [IR, SAR]
