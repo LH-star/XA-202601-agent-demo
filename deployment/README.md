@@ -168,9 +168,32 @@ python -m tools.run_ascend_submission \
 
 该交接只用于产生 KRR 所需的“增量前模型-基础测试集”预测：两份 ONNX 已在 310B4 转为 OM，并以固定 reference 完成 `--class-count 4` 语义对齐；对应 OM SHA256 已写入 `competition_acceptance_v3.yaml` 的 `states.base`。默认验收仍要求 IoU 不低于 `0.95`；对类别、数量、置信度均一致的静态 OM FP16 小框，单边原图坐标偏差不超过 `0.25 px` 也会被记录为受限的量化误差通过。随后以 `--acceptance-state base --submission-set base_model_base_test` 处理官方基础测试集。不得用当前六类候选结果替代这一目录，也不得把 ONNX 哈希写成 OM 哈希。
 
+### 工程保底包与三组运行入口
+
+2026-09-13：四类基础 IR/SAR、六类 score-sprint IR/SAR、sensor、scene、decision 共七份 OM 均已核对实际 SHA256。`run_fallback.sh` 从 v3 配置读取固定阈值、处理方式和官方结果目录名，并在推理前核对 OM 哈希。输出根目录可共用，但已经存在的同角色预测目录不能复用。
+
+在现有 310B4/CANN 环境中，解压工程包后执行（替换数据集路径）：
+
+```bash
+cd /root/xa-202601/fallback_delivery
+bash runtime_code/deployment/run_fallback.sh base_model_base_test /path/to/base_test /root/xa-202601/results/final_run "$PWD/om"
+bash runtime_code/deployment/run_fallback.sh incremental_model_base_test /path/to/base_test /root/xa-202601/results/final_run "$PWD/om"
+bash runtime_code/deployment/run_fallback.sh incremental_model_incremental_test /path/to/incremental_test /root/xa-202601/results/final_run "$PWD/om"
+```
+
+默认 Python 环境为 `/root/xa-202601/venv`；可通过 `XA_VENV` 指定已有环境。包中的 bootstrap ZIP 只安装 Python 依赖，不包含驱动或 CANN。若需要重建 Python 环境，先解压 `ascend310b4-runtime-bootstrap.zip`，再执行其中 `bootstrap/install_runtime.sh /root/xa-202601/venv`。不需要安装 PyTorch 或 ONNX Runtime 来运行 OM。
+
+三条命令分别产生“基础模型-基础测试集推理结果”“增量模型-基础测试集推理结果”“增量模型-增量测试集推理结果”，每图一个六列 YOLO-confidence TXT，允许空检测文件。每条命令另外输出同名角色 JSON，记录帧数、总耗时、配置摘要和模型哈希。脚本自动预热两条检测路由，正式计时包含读图、推理和结果文件写出。
+
+批量转换审计使用 `python -m tools.check_base_batch prepare|run|evaluate --help`。Windows 准备 106 张固定 R1 test 输入张量和 ONNX 输出，板端只接收 NPZ 参考包并返回实际输出；标签留在本机供官方脚本计算 mAP50。该工具显式固定模态以隔离转换误差，不是 AUTO 路由或比赛 FPS 测试。所有检查失败项保留，评估结果为 `review_required`，不自动更改正式模型状态。
+
+本轮结果：整体 ONNX/OM mAP50 为 0.780672/0.781542，IR 为 0.838006/0.841591，SAR 为 0.510011/0.494426。SAR 的 soldier AP50 从 0.242904 降为 0.196150，定位到一个预测框跨过 GT IoU=0.5 边界；这是已知转换风险。101/106 图符合当前受限语义规则，另外五图失败项均保留。以上是固定本地划分的部署诊断，不是官方隐藏测试成绩，也不作为增量训练或调参依据。
+
+三组板端演练已完成：前两组各 106 图，完整流程 FPS 为 10.294 和 10.258；第三组使用两张 R2 训练图作流程 smoke，不计算 New-mAP。工程包可恢复运行，完整参赛材料及正式指标仍需按官方交付要求确认。证据摘要见 `docs/metrics/base_batch_closeout_v1.json`。
+
 ### 板端候选发布冻结与复核
 
-在正式测评前，可生成一个不含模型、数据或日志的发布冻结包。它固定当前已在 310B4 上验证的五个 OM 的板端路径和 SHA256，并附带独立的只读校验脚本；它不复制 OM，不会改变候选的未晋级状态，也不能替代官方 New-mAP50/KRR。
+以下为旧版五模型发布冻结示例，保留用于追溯；当前七模型运行使用上面的工程包入口。在正式测评前，可生成一个不含模型、数据或日志的发布冻结包。它固定指定 OM 的板端路径和 SHA256，并附带独立的只读校验脚本；它不复制 OM，不会改变候选的未晋级状态，也不能替代官方 New-mAP50/KRR。
 
 ```powershell
 & ".\.venv\Scripts\python.exe" -m tools.package_ascend_release_freeze `

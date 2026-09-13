@@ -52,6 +52,7 @@ def test_ascend_deployment_package_contains_only_runtime_code_and_manifest(tmp_p
         "deployment/acceptance.py",
         "deployment/official_evaluation.py",
         "deployment/submission.py",
+        "deployment/run_fallback.sh",
         "deployment/ascend/__init__.py",
         "deployment/ascend/acl_bindings.py",
         "deployment/ascend/runtime.py",
@@ -67,6 +68,7 @@ def test_ascend_deployment_package_contains_only_runtime_code_and_manifest(tmp_p
         "tools/_ascend_submission.py",
         "tools/benchmark_ascend_submission.py",
         "tools/check_ascend_parity.py",
+        "tools/check_base_batch.py",
         "tools/evaluate_official_submission.py",
         "tools/run_ascend_pipeline.py",
         "tools/run_ascend_submission.py",
@@ -75,10 +77,12 @@ def test_ascend_deployment_package_contains_only_runtime_code_and_manifest(tmp_p
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(f"# {relative}\n", encoding="utf-8")
 
+    (source / "deployment/run_fallback.sh").write_bytes(b"#!/bin/bash\r\necho ok\r\n")
     result = build_ascend_deployment_package(source_root=source, output_dir=tmp_path / "output")
 
     with zipfile.ZipFile(result.archive_path) as archive:
         names = archive.namelist()
+        assert archive.read("runtime_code/deployment/run_fallback.sh") == b"#!/bin/bash\necho ok\n"
         assert names == sorted(names)
         assert "runtime_code/tools/benchmark_ascend_pipeline.py" in names
         assert "runtime_code/tools/run_ascend_pipeline.py" in names
@@ -123,6 +127,7 @@ builtins.__import__ = blocked
 import tools.run_ascend_pipeline
 import tools.run_ascend_submission
 import tools.benchmark_ascend_submission
+import tools.check_base_batch
 print('board runtime import ok')
 """
     environment = os.environ | {"PYTHONPATH": str(tmp_path / "runtime" / "runtime_code")}
