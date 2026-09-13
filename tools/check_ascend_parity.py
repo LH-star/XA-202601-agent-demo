@@ -27,6 +27,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--class-count", type=int, default=4, help="YOLO class count for semantic mode")
     parser.add_argument("--min-iou", type=float, default=0.95)
     parser.add_argument("--max-score-delta", type=float, default=0.01)
+    parser.add_argument("--max-coordinate-delta-px", type=float, default=0.25)
     args = parser.parse_args(argv)
     try:
         if args.mode == "tensor":
@@ -55,6 +56,7 @@ def main(argv: list[str] | None = None) -> int:
                 class_count=args.class_count,
                 min_iou=args.min_iou,
                 max_score_delta=args.max_score_delta,
+                max_coordinate_delta_px=args.max_coordinate_delta_px,
             )
     except (FileNotFoundError, ValueError) as exc:
         print(json.dumps({"status": "error", "error": str(exc)}, ensure_ascii=False, allow_nan=False))

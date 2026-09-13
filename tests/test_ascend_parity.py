@@ -158,6 +158,38 @@ def test_yolo_semantic_parity_rejects_changed_class_or_missing_box() -> None:
     assert result["status"] == "fail"
 
 
+def test_yolo_semantic_parity_accepts_bounded_fp16_coordinate_drift_for_small_box() -> None:
+    from deployment.ascend.parity import compare_yolo_detection_semantics
+
+    expected = np.zeros((1, 8, 1), dtype=np.float32)
+    expected[0, :4, 0] = (320.0, 320.0, 8.0, 8.0)
+    expected[0, 5, 0] = 0.90
+    actual = expected.copy()
+    actual[0, 0, 0] += 0.24
+
+    result = compare_yolo_detection_semantics(expected, actual, input_size=(640, 512))
+
+    assert result["min_iou"] < 0.95
+    assert result["status"] == "pass"
+    assert result["matches"][0]["max_coordinate_delta_px"] <= 0.25
+    assert result["matches"][0]["accepted_by"] == "coordinate_tolerance"
+
+
+def test_yolo_semantic_parity_rejects_coordinate_drift_above_fp16_tolerance() -> None:
+    from deployment.ascend.parity import compare_yolo_detection_semantics
+
+    expected = np.zeros((1, 8, 1), dtype=np.float32)
+    expected[0, :4, 0] = (320.0, 320.0, 8.0, 8.0)
+    expected[0, 5, 0] = 0.90
+    actual = expected.copy()
+    actual[0, 0, 0] += 0.26
+
+    result = compare_yolo_detection_semantics(expected, actual, input_size=(640, 512))
+
+    assert result["min_iou"] < 0.95
+    assert result["status"] == "fail"
+
+
 def test_yolo_semantic_parity_writes_a_json_report_and_cli_returns_its_status(tmp_path: Path) -> None:
     from deployment.ascend.parity import check_yolo_semantic_parity
     from tools.check_ascend_parity import main
@@ -225,4 +257,5 @@ def test_yolo_semantic_parity_cli_forwards_six_candidate_classes(
         "class_count": 6,
         "min_iou": 0.95,
         "max_score_delta": 0.01,
+        "max_coordinate_delta_px": 0.25,
     }]

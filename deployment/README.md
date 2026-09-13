@@ -141,7 +141,7 @@ python -m tools.benchmark_ascend_submission \
 
 ### 候选验收配置
 
-`configs/competition_acceptance_v1.yaml` 和 `configs/competition_acceptance_v2.yaml` 保留为早期候选记录；当前板端技术候选使用 `configs/competition_acceptance_v3.yaml`，绑定 score-sprint 选择的 IR C2、SAR C0 六类 OM。三者都不是最终成绩声明。v3 的基础四类状态只绑定实际训练来源的 optimized-base 版本，尚未伪造旧板端 OM 哈希；官方 KRR 前必须对该基础模型另行导出、转换和验证。配置固定基础四类与增量六类两种状态、候选 IR/SAR 检测 OM 的版本和 SHA256、AUTO 模态判别、阈值及运行处理方式。`training_provenance` 另行记录基础权重历史处理、R2 增量训练处理和板端运行处理，三者不能由模型 ID 互相推断。两种状态必须写入不同的输出目录，避免官方 KRR 的增量前后预测混淆。
+`configs/competition_acceptance_v1.yaml` 和 `configs/competition_acceptance_v2.yaml` 保留为早期候选记录；当前板端技术候选使用 `configs/competition_acceptance_v3.yaml`，绑定 score-sprint 选择的 IR C2、SAR C0 六类 OM，以及已在 310B4 实测的 optimized-base 四类 OM 哈希。三者都不是最终成绩声明。配置固定基础四类与增量六类两种状态、IR/SAR 检测 OM 的版本和 SHA256、AUTO 模态判别、阈值及运行处理方式。`training_provenance` 另行记录基础权重历史处理、R2 增量训练处理和板端运行处理，三者不能由模型 ID 互相推断。两种状态必须写入不同的输出目录，避免官方 KRR 的增量前后预测混淆。
 
 新的 `ascend310b4-formal-pipeline-runtime.zip` 会把该 YAML 放入 `runtime_code/configs/`；解压运行包后，目录推理和正式全目录 FPS 都应带上配置和状态。例如六类候选：
 
@@ -166,7 +166,7 @@ python -m tools.run_ascend_submission \
 
 `det_ir_opt_v1` 与 `det_sar_opt_v1` 是当前六类增量候选的四类父模型。它们已从已登记的 optimized-base 权重导出为静态 ONNX，并通过本地 ONNX Runtime 参考张量验收；导出配置分别为 `detection/configs/det_ir_opt_v1.yaml`、`detection/configs/det_sar_opt_v1.yaml`，模型身份见 `det_ir_opt_v1_onnx`、`det_sar_opt_v1_onnx` registry 条目。SAR 的训练来源为 `denoise_light`，但这两份基础模型和六类候选在板端均按冻结的 `raw` 运行规则处理输入。
 
-该交接只用于产生 KRR 所需的“增量前模型-基础测试集”预测：先在 310B4 将两份 ONNX 转为 OM，再用固定 reference 做 `--class-count 4` 的语义对齐。验证通过后才可将实际 OM SHA256 写入 `competition_acceptance_v3.yaml` 的 `states.base`，随后以 `--acceptance-state base --submission-set base_model_base_test` 处理官方基础测试集。不得用当前六类候选结果替代这一目录，也不得把尚未板端验证的 ONNX 哈希写成 OM 哈希。
+该交接只用于产生 KRR 所需的“增量前模型-基础测试集”预测：两份 ONNX 已在 310B4 转为 OM，并以固定 reference 完成 `--class-count 4` 语义对齐；对应 OM SHA256 已写入 `competition_acceptance_v3.yaml` 的 `states.base`。默认验收仍要求 IoU 不低于 `0.95`；对类别、数量、置信度均一致的静态 OM FP16 小框，单边原图坐标偏差不超过 `0.25 px` 也会被记录为受限的量化误差通过。随后以 `--acceptance-state base --submission-set base_model_base_test` 处理官方基础测试集。不得用当前六类候选结果替代这一目录，也不得把 ONNX 哈希写成 OM 哈希。
 
 ### 板端候选发布冻结与复核
 

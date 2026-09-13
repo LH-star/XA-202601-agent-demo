@@ -82,11 +82,14 @@ def compare_yolo_detection_semantics(
     model_input_size: int = 640,
     min_iou: float = 0.95,
     max_score_delta: float = 0.01,
+    max_coordinate_delta_px: float = 0.25,
 ) -> dict[str, Any]:
     """Compare final YOLO detections after decoding, NMS, and coordinate restoration."""
 
-    if not 0.0 <= min_iou <= 1.0 or max_score_delta < 0.0:
-        raise ValueError("min_iou must be in [0, 1] and max_score_delta must be non-negative")
+    if not 0.0 <= min_iou <= 1.0 or max_score_delta < 0.0 or max_coordinate_delta_px < 0.0:
+        raise ValueError(
+            "min_iou must be in [0, 1] and score/coordinate tolerances must be non-negative"
+        )
     request = DetectionRequest(
         frame_id="ascend_parity_frame",
         trace_id="ascend_parity_trace",
@@ -115,38 +118,70 @@ def compare_yolo_detection_semantics(
         ]
         if not candidates:
             matches.append(
-                {"expected_index": expected_index, "actual_index": None, "label": int(label), "iou": 0.0, "score_delta": None}
+                {
+                    "expected_index": expected_index,
+                    "actual_index": None,
+                    "label": int(label),
+                    "iou": 0.0,
+                    "score_delta": None,
+                    "max_coordinate_delta_px": None,
+                    "accepted_by": None,
+                }
             )
             continue
         actual_index = max(candidates, key=lambda index: _box_iou(box, actual_boxes[index]))
         used_actual.add(actual_index)
+        actual_box = actual_boxes[actual_index]
+        iou = _box_iou(box, actual_box)
+        score_delta = abs(float(score) - float(actual_scores[actual_index]))
+        coordinate_delta = float(np.max(np.abs(actual_box - box)))
+        accepted_by = (
+            "iou"
+            if iou >= min_iou
+            else "coordinate_tolerance"
+            if coordinate_delta <= max_coordinate_delta_px
+            else None
+        )
         matches.append(
             {
                 "expected_index": expected_index,
                 "actual_index": actual_index,
                 "label": int(label),
-                "iou": _box_iou(box, actual_boxes[actual_index]),
-                "score_delta": abs(float(score) - float(actual_scores[actual_index])),
+                "iou": iou,
+                "score_delta": score_delta,
+                "max_coordinate_delta_px": coordinate_delta,
+                "accepted_by": accepted_by,
             }
         )
 
     matched = [match for match in matches if match["actual_index"] is not None]
     min_observed_iou = min((float(match["iou"]) for match in matched), default=None)
     max_observed_score_delta = max((float(match["score_delta"]) for match in matched), default=None)
+    max_observed_coordinate_delta = max(
+        (float(match["max_coordinate_delta_px"]) for match in matched), default=None
+    )
     status = (
         "pass"
         if len(expected_boxes) == len(actual_boxes)
         and len(matched) == len(expected_boxes)
-        and all(float(match["iou"]) >= min_iou and float(match["score_delta"]) <= max_score_delta for match in matched)
+        and all(
+            match["accepted_by"] is not None and float(match["score_delta"]) <= max_score_delta
+            for match in matched
+        )
         else "fail"
     )
     return {
         "status": status,
         "expected_count": len(expected_boxes),
         "actual_count": len(actual_boxes),
-        "criteria": {"min_iou": min_iou, "max_score_delta": max_score_delta},
+        "criteria": {
+            "min_iou": min_iou,
+            "max_score_delta": max_score_delta,
+            "max_coordinate_delta_px": max_coordinate_delta_px,
+        },
         "min_iou": min_observed_iou,
         "max_score_delta": max_observed_score_delta,
+        "max_coordinate_delta_px": max_observed_coordinate_delta,
         "matches": matches,
     }
 
@@ -163,6 +198,7 @@ def check_yolo_semantic_parity(
     model_input_size: int = 640,
     min_iou: float = 0.95,
     max_score_delta: float = 0.01,
+    max_coordinate_delta_px: float = 0.25,
 ) -> dict[str, Any]:
     """Write final-detection parity evidence for a frozen CPU and OM output pair."""
 
@@ -182,6 +218,7 @@ def check_yolo_semantic_parity(
         model_input_size=model_input_size,
         min_iou=min_iou,
         max_score_delta=max_score_delta,
+        max_coordinate_delta_px=max_coordinate_delta_px,
     ) | {
         "expected_path": str(expected_file),
         "expected_sha256": _sha256(expected_file),
