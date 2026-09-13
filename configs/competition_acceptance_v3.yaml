@@ -44,8 +44,10 @@ states:
     detectors:
       IR:
         version: det_ir_opt_v1@1.0.0
+        sha256: 552c1d5c13986d2d77fa494c2f8b545d9d39b3f15b78c3ac75ab20eed08ce18a
       SAR:
         version: det_sar_opt_v1@1.0.0
+        sha256: 444be179ce0fb636aabce19a8369d3b5e4287c1f296d9e21bd7dcb60b880c0be
   incremental_candidate:
     class_count: 6
     prediction_namespace: incremental_predictions

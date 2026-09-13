@@ -252,8 +252,14 @@ def test_score_sprint_acceptance_profile_binds_the_selected_board_candidate_mode
     assert profile.runtime["ir_process_mode"] == "raw"
     assert profile.runtime["sar_process_mode"] == "raw"
     assert profile.states["base"]["detectors"] == {
-        "IR": {"version": "det_ir_opt_v1@1.0.0"},
-        "SAR": {"version": "det_sar_opt_v1@1.0.0"},
+        "IR": {
+            "version": "det_ir_opt_v1@1.0.0",
+            "sha256": "552c1d5c13986d2d77fa494c2f8b545d9d39b3f15b78c3ac75ab20eed08ce18a",
+        },
+        "SAR": {
+            "version": "det_sar_opt_v1@1.0.0",
+            "sha256": "444be179ce0fb636aabce19a8369d3b5e4287c1f296d9e21bd7dcb60b880c0be",
+        },
     }
     assert candidate["IR"] == {
         "version": "det_ir_opt_v1_inc_r2_round_1_score_sprint_c2_candidate@1.0.0-candidate",
