@@ -242,6 +242,32 @@ def test_run2_acceptance_profile_binds_the_verified_optimized_candidate_models()
     }
 
 
+def test_score_sprint_acceptance_profile_binds_the_selected_board_candidate_models() -> None:
+    from deployment.acceptance import AcceptanceError, load_acceptance_profile, validate_acceptance_profile
+
+    profile = load_acceptance_profile(REPOSITORY_ROOT / "configs" / "competition_acceptance_v3.yaml")
+    candidate = profile.states["incremental_candidate"]["detectors"]
+
+    assert profile.payload["status"] == "candidate_pending_official_metrics"
+    assert profile.runtime["ir_process_mode"] == "raw"
+    assert profile.runtime["sar_process_mode"] == "raw"
+    assert profile.states["base"]["detectors"] == {
+        "IR": {"version": "det_ir_opt_v1@1.0.0"},
+        "SAR": {"version": "det_sar_opt_v1@1.0.0"},
+    }
+    assert candidate["IR"] == {
+        "version": "det_ir_opt_v1_inc_r2_round_1_score_sprint_c2_candidate@1.0.0-candidate",
+        "sha256": "2d831613d3f1f2c2d59a9813065ad813437050cf392d187eb08543ac864842b8",
+    }
+    assert candidate["SAR"] == {
+        "version": "det_sar_opt_v1_inc_r2_round_1_score_sprint_c0_candidate@1.0.0-candidate",
+        "sha256": "6cc2aff750e6e589f370018901407a666c17e006f8e20afbbbc6be3bfb810152",
+    }
+    validate_acceptance_profile(profile)
+    with pytest.raises(AcceptanceError, match="candidate_pending_official_metrics.*final"):
+        validate_acceptance_profile(profile, require_final_freeze=True)
+
+
 def test_profile_requires_base_detector_identity_to_match_provenance(tmp_path: Path) -> None:
     from deployment.acceptance import AcceptanceError, load_acceptance_profile, validate_acceptance_profile
 

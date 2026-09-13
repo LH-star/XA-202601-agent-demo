@@ -1,0 +1,69 @@
+# Immutable binding for the score-sprint Round 1 candidate selected from the
+# c931c0653251df2b GPU handoff and compiled on Ascend 310B4. This profile is
+# technical acceptance evidence only; official New-mAP50 and KRR remain pending.
+schema_version: xa_competition_acceptance_v1
+status: candidate_pending_official_metrics
+
+runtime:
+  sensor: AUTO
+  confidence_threshold: 0.25
+  nms_threshold: 0.45
+  sensor_minimum_confidence: 0.75
+  ir_process_mode: raw
+  sar_process_mode: raw
+
+training_provenance:
+  IR:
+    base_model_id: det_ir_opt_v1
+    base_train_mode: raw
+    incremental_train_mode: raw
+    runtime_mode: raw
+    evidence: declared
+  SAR:
+    base_model_id: det_sar_opt_v1
+    base_train_mode: denoise_light
+    incremental_train_mode: raw
+    runtime_mode: raw
+    evidence: declared
+
+models:
+  sensor:
+    version: sensor_v1@1.0.0
+    sha256: f29e7cdd5d88a6eea83143972c689aef5ae6b44b932a919dd63e87c7f18b31fa
+  scene:
+    version: scene_v1@1.0.0
+    sha256: 3e9c9f1b8b0e73f4642d7b32ea9afda9c0bec29005f333d3d3aaf354c8430552
+  decision:
+    version: decision_v1@1.0.0
+    sha256: 59e61521bf53d057bd92fbaf0832bbce159ca46906484e10003c882988ad199d
+
+states:
+  base:
+    class_count: 4
+    prediction_namespace: base_predictions
+    detectors:
+      IR:
+        version: det_ir_opt_v1@1.0.0
+      SAR:
+        version: det_sar_opt_v1@1.0.0
+  incremental_candidate:
+    class_count: 6
+    prediction_namespace: incremental_predictions
+    detectors:
+      IR:
+        version: det_ir_opt_v1_inc_r2_round_1_score_sprint_c2_candidate@1.0.0-candidate
+        sha256: 2d831613d3f1f2c2d59a9813065ad813437050cf392d187eb08543ac864842b8
+      SAR:
+        version: det_sar_opt_v1_inc_r2_round_1_score_sprint_c0_candidate@1.0.0-candidate
+        sha256: 6cc2aff750e6e589f370018901407a666c17e006f8e20afbbbc6be3bfb810152
+
+submission_sets:
+  base_model_base_test:
+    state: base
+    output_directory: 基础模型-基础测试集推理结果
+  incremental_model_base_test:
+    state: incremental_candidate
+    output_directory: 增量模型-基础测试集推理结果
+  incremental_model_incremental_test:
+    state: incremental_candidate
+    output_directory: 增量模型-增量测试集推理结果

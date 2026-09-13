@@ -67,6 +67,16 @@ def main(
                 input_image_count=int(payload["input_image_count"]),
                 submission_set=args.submission_set,
             )
+            payload["competition_fps_eligibility_reason"] = (
+                "identity_bound_full_input_pass"
+                if payload.get("competition_fps_eligible")
+                else "full_input_pass_required"
+            )
+        else:
+            # A direct benchmark is useful during development, but its model and
+            # runtime identity are not frozen for competition evidence.
+            payload["competition_fps_eligible"] = False
+            payload["competition_fps_eligibility_reason"] = "acceptance_profile_required"
         encoded = dumps_json(payload, indent=2)
         args.output_json.parent.mkdir(parents=True, exist_ok=True)
         args.output_json.write_text(encoded + "\n", encoding="utf-8")
