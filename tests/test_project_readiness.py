@@ -181,7 +181,20 @@ def test_local_resources_are_reported_without_changing_project_status(tmp_path: 
     assert resources["det_ir_v1"] == "missing"
     assert resources["det_ir_opt_v1"] == "missing"
     assert resources["det_sar_opt_v1"] == "missing"
-    assert len(resources) == 10
+    assert set(resources) == {
+        "decision_v1",
+        "decision_v1_onnx",
+        "det_ir_opt_v1",
+        "det_ir_opt_v1_onnx",
+        "det_ir_v1",
+        "det_ir_v1_onnx",
+        "det_sar_opt_v1",
+        "det_sar_opt_v1_onnx",
+        "det_sar_v1",
+        "det_sar_v1_onnx",
+        "scene_v1",
+        "scene_v1_onnx",
+    }
 
 
 def test_cli_writes_strict_json_snapshot(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

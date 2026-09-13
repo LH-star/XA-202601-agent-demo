@@ -1,0 +1,31 @@
+{
+  "model_id": "det_ir_opt_v1",
+  "model_version": "1.0.0",
+  "detector_id": "det_ir",
+  "sensor_type": "IR",
+  "status": "optimized_base_local_cpu_onnx_validated",
+  "selection_split": "val",
+  "dataset_version": "base_split_v1",
+  "training_process_version": "raw",
+  "runtime_process_version": "raw",
+  "metrics": {
+    "precision": 0.9233293930579077,
+    "recall": 0.8283818461595164,
+    "map50": 0.9006349793506139,
+    "map50_95": 0.48676018340074945
+  },
+  "weight_sha256": "015f95435f6c5fe36c903d897492bee583ff096a18684824f10d6bb63df95b98",
+  "onnx_cpu_alignment": {
+    "status": "pass",
+    "opset": 13,
+    "onnx_sha256": "3d3d2d65ac669b9aadb9fdf75caf29cecd47a8e77ac8b09cfcc8e163836dd07c",
+    "reference_backend": "pytorch",
+    "onnxruntime": "1.19.2",
+    "atol": 1e-05,
+    "rtol": 0.001
+  },
+  "limitations": [
+    "Selection metrics are validation-only and are not official competition metrics.",
+    "Ascend OM conversion and semantic parity remain pending."
+  ]
+}

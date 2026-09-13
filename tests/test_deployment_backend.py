@@ -174,6 +174,66 @@ runtime_check:
     assert runtime_check["status"] == "FAIL"
 
 
+def test_formal_check_command_resolves_reference_paths_from_spec_directory(tmp_path):
+    """A portable handoff may keep reference arrays beside its model spec."""
+    model = tmp_path / "toy.onnx"
+    create_toy_onnx(str(model))
+    reference = np.full((1, 3, 224, 224), 0.25, dtype=np.float32)
+    np.save(tmp_path / "reference_input.npy", reference)
+    np.save(tmp_path / "reference_output.npy", reference)
+    sha256 = hashlib.sha256(model.read_bytes()).hexdigest()
+    spec = tmp_path / "formal.yaml"
+    spec.write_text(
+        f"""
+artifact_path: {model.name}
+opset_version: 17
+sha256: {sha256}
+inputs:
+  - name: input
+    shape: [1, 3, 224, 224]
+    dtype: float32
+outputs:
+  - name: output
+    shape: [1, 3, 224, 224]
+    dtype: float32
+runtime_check:
+  enabled: true
+  input: reference_input.npy
+  output: reference_output.npy
+  atol: 1.0e-5
+  rtol: 0.001
+""",
+        encoding="utf-8",
+    )
+    report = tmp_path / "report.json"
+
+    process = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "deployment.check_onnx",
+            "--model",
+            str(model),
+            "--spec",
+            str(spec),
+            "--artifact-kind",
+            "formal",
+            "--report",
+            str(report),
+        ],
+        capture_output=True,
+        text=True,
+    )
+
+    assert process.returncode == 0, process.stderr
+    runtime_check = next(
+        item
+        for item in json.loads(report.read_text(encoding="utf-8"))["checks"]
+        if item["name"] == "runtime_test"
+    )
+    assert runtime_check["status"] == "PASS"
+
+
 # ==========================
 # check_onnx failure tests
 # ==========================

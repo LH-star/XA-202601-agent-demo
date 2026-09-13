@@ -143,3 +143,33 @@ models:
     input_size: [640, 640]
     config_path: detection/configs/det_sar_v1.yaml
     metrics_path: docs/metrics/det_sar_v1.json
+
+  - model_id: det_ir_opt_v1_onnx
+    version: "1.0.0"
+    owner: student_6
+    module: detection
+    backend: onnxruntime_cpu
+    artifact_path: artifacts/models/detection/det_ir_opt_v1/model.onnx
+    dataset_version: base_split_v1
+    reproduce_command: >-
+      python -m detection.export_onnx --config detection/configs/det_ir_opt_v1.yaml
+      --weights artifacts/models/detection_candidates/det_ir_raw_e100_candidate/model.pt
+    sha256: 3d3d2d65ac669b9aadb9fdf75caf29cecd47a8e77ac8b09cfcc8e163836dd07c
+    input_size: [640, 640]
+    config_path: detection/configs/det_ir_opt_v1.yaml
+    metrics_path: docs/metrics/det_ir_opt_v1.json
+
+  - model_id: det_sar_opt_v1_onnx
+    version: "1.0.0"
+    owner: student_6
+    module: detection
+    backend: onnxruntime_cpu
+    artifact_path: artifacts/models/detection/det_sar_opt_v1/model.onnx
+    dataset_version: base_split_v1
+    reproduce_command: >-
+      python -m detection.export_onnx --config detection/configs/det_sar_opt_v1.yaml
+      --weights artifacts/models/detection_candidates/det_sar_denoise_light_e50_candidate/model.pt
+    sha256: 1767c222cb013ee32b2a6ab2e9d915a3acc730982a463f47f1b1348661f2c63a
+    input_size: [640, 640]
+    config_path: detection/configs/det_sar_opt_v1.yaml
+    metrics_path: docs/metrics/det_sar_opt_v1.json
