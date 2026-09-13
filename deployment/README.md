@@ -122,7 +122,7 @@ python -m tools.run_ascend_submission \
 
 报告以总帧数除以从磁盘读图开始、到结果 `.txt` 原子写入完成为止的总耗时计算 `end_to_end_fps`。模型加载和 Pipeline 装配明确排除在该统计之外，报告会列出 `image_decode`、`pipeline`、`yolo_result_write` 三个已包含阶段。
 
-`tools.benchmark_ascend_submission` 用代表性图片做 `warmup + repeat` 的完整路径性能测试，输出目录必须和最终提交目录分开。它会重新解码每一帧并写结果文件。若 `repeat` 与输入目录实际图片数不同，报告会明确标记 `input_reused=true` 和 `competition_fps_eligible=false`，只能作为开发期重复输入基准；正式 FPS 应在发布的完整测试目录上让每张图片恰好处理一次，并保留输入清单、输出目录和计时 JSON。
+`tools.benchmark_ascend_submission` 用代表性图片做 `warmup + repeat` 的完整路径性能测试，输出目录必须和最终提交目录分开。它会重新解码每一帧并写结果文件。只有带 `--acceptance-profile`、模型和运行参数通过配置绑定、且完整测试目录每张图片恰好处理一次时，报告才会写入 `competition_fps_eligible=true`；缺少 profile 或出现输入复用时都会明确标记为开发期技术基准。正式 FPS 还应保留输入清单、输出目录和计时 JSON。
 
 ```bash
 python -m tools.benchmark_ascend_submission \
@@ -141,7 +141,7 @@ python -m tools.benchmark_ascend_submission \
 
 ### 候选验收配置
 
-`configs/competition_acceptance_v1.yaml` 保留为早期候选的冻结记录；`configs/competition_acceptance_v2.yaml` 绑定已在 310B4 通过 ATC、语义对齐和 AUTO 路由验证的 optimized-base Round 1 run2 候选。两者都不是最终成绩声明。配置固定基础四类与增量六类两种状态、各自 IR/SAR 检测 OM 的版本和 SHA256、AUTO 模态判别、阈值及运行处理方式。`training_provenance` 另行记录基础权重历史处理、R2 增量训练处理和板端运行处理，三者不能由模型 ID 互相推断。两种状态必须写入不同的输出目录，避免官方 KRR 的增量前后预测混淆。
+`configs/competition_acceptance_v1.yaml` 和 `configs/competition_acceptance_v2.yaml` 保留为早期候选记录；当前板端技术候选使用 `configs/competition_acceptance_v3.yaml`，绑定 score-sprint 选择的 IR C2、SAR C0 六类 OM。三者都不是最终成绩声明。v3 的基础四类状态只绑定实际训练来源的 optimized-base 版本，尚未伪造旧板端 OM 哈希；官方 KRR 前必须对该基础模型另行导出、转换和验证。配置固定基础四类与增量六类两种状态、候选 IR/SAR 检测 OM 的版本和 SHA256、AUTO 模态判别、阈值及运行处理方式。`training_provenance` 另行记录基础权重历史处理、R2 增量训练处理和板端运行处理，三者不能由模型 ID 互相推断。两种状态必须写入不同的输出目录，避免官方 KRR 的增量前后预测混淆。
 
 新的 `ascend310b4-formal-pipeline-runtime.zip` 会把该 YAML 放入 `runtime_code/configs/`；解压运行包后，目录推理和正式全目录 FPS 都应带上配置和状态。例如六类候选：
 
@@ -153,9 +153,9 @@ python -m tools.run_ascend_submission \
   --sensor-model /root/xa-202601/om/sensor_v1.om \
   --scene-model /root/xa-202601/om/scene_v1.om \
   --decision-model /root/xa-202601/om/decision_v1.om \
-  --det-ir-model /root/xa-202601/om/det_ir_v1_inc_r2_round_1_candidate.om \
-  --det-sar-model /root/xa-202601/om/det_sar_v1_inc_r2_round_1_candidate.om \
-  --acceptance-profile /root/xa-202601/app/formal_pipeline_v8/runtime_code/configs/competition_acceptance_v2.yaml \
+  --det-ir-model /root/xa-202601/om/det_ir_opt_v1_inc_r2_round_1_score_sprint_c2_candidate.om \
+  --det-sar-model /root/xa-202601/om/det_sar_opt_v1_inc_r2_round_1_score_sprint_c0_candidate.om \
+  --acceptance-profile /root/xa-202601/app/formal_pipeline_current/runtime_code/configs/competition_acceptance_v3.yaml \
   --acceptance-state incremental_candidate \
   --report-json /root/xa-202601/logs/incremental_candidate_submission.json
 ```

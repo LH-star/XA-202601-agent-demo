@@ -126,6 +126,52 @@ def test_full_benchmark_cli_forwards_iterations_and_marks_auto_input(tmp_path: P
     assert captured["measured_runs"] == 30
     assert captured["sensor_type"] == "AUTO"
     assert captured["warmup_routes"] is True
+    payload = json.loads(output_path.read_text(encoding="utf-8"))
+    assert payload["competition_fps_eligible"] is False
+    assert payload["competition_fps_eligibility_reason"] == "acceptance_profile_required"
+
+
+def test_full_benchmark_cli_marks_identity_bound_full_input_run_as_eligible(tmp_path: Path, capsys) -> None:
+    from tools.benchmark_ascend_submission import main
+
+    input_dir = tmp_path / "input"
+    input_dir.mkdir()
+    for index in range(30):
+        (input_dir / f"anonymous_{index:03d}.png").write_bytes(b"image")
+    output_path = tmp_path / "benchmark.json"
+    paths = _model_paths(tmp_path)
+    profile = _acceptance_profile(tmp_path, paths)
+
+    class PipelineDouble:
+        def close(self) -> None:
+            pass
+
+    def runner(_pipeline, **_kwargs):
+        return {
+            "processed_frames": 30,
+            "input_image_count": 30,
+            "end_to_end_fps": 10.0,
+            "competition_fps_eligible": True,
+        }
+
+    code = main(
+        [
+            "--input-dir", str(input_dir), "--output-dir", str(tmp_path / "incremental_predictions"),
+            "--sensor", "AUTO", "--sensor-model", str(paths["sensor"]),
+            "--scene-model", str(paths["scene"]), "--decision-model", str(paths["decision"]),
+            "--det-ir-model", str(paths["det-ir"]), "--det-sar-model", str(paths["det-sar"]),
+            "--acceptance-profile", str(profile), "--acceptance-state", "incremental_candidate",
+            "--warmup", "10", "--repeat", "30", "--output-json", str(output_path),
+        ],
+        pipeline_builder=lambda **_kwargs: PipelineDouble(),
+        runner=runner,
+    )
+
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["competition_fps_eligible"] is True
+    assert payload["competition_fps_eligibility_reason"] == "identity_bound_full_input_pass"
+    assert payload["acceptance"]["state"] == "incremental_candidate"
 
 
 def test_submission_cli_forwards_explicit_route_warmup(tmp_path: Path, capsys) -> None:

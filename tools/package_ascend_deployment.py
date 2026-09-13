@@ -19,6 +19,7 @@ _RUNTIME_FILES = (
     "common/serialization.py",
     "configs/competition_acceptance_v1.yaml",
     "configs/competition_acceptance_v2.yaml",
+    "configs/competition_acceptance_v3.yaml",
     "configs/model_registry.yaml",
     "decision/__init__.py",
     "decision/features.py",
