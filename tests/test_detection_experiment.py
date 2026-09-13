@@ -138,6 +138,42 @@ def test_ir_experiment_config_uses_canonical_sensor_view() -> None:
     assert config.expected_split_counts == {"train": 380, "val": 77, "test": 83}
 
 
+@pytest.mark.parametrize(
+    ("config_name", "model_id", "sensor_type", "expected_output"),
+    [
+        (
+            "det_ir_opt_v1.yaml",
+            "det_ir_opt_v1",
+            "IR",
+            "artifacts/models/detection/det_ir_opt_v1",
+        ),
+        (
+            "det_sar_opt_v1.yaml",
+            "det_sar_opt_v1",
+            "SAR",
+            "artifacts/models/detection/det_sar_opt_v1",
+        ),
+    ],
+)
+def test_optimized_base_export_configs_use_canonical_raw_runtime_views(
+    config_name: str,
+    model_id: str,
+    sensor_type: str,
+    expected_output: str,
+) -> None:
+    config = load_experiment_config(ROOT / "detection" / "configs" / config_name)
+
+    assert config.model_id == model_id
+    assert config.sensor_type == sensor_type
+    assert config.process_version == "raw"
+    assert config.data_path == (
+        ROOT / "artifacts" / "yolo_dataset" / "views" / sensor_type.lower() / "dataset.yaml"
+    )
+    assert config.output_root == ROOT / expected_output
+    assert config.onnx_opset == 13
+    assert config.onnx_simplify is False
+
+
 def test_config_rejects_detector_id_that_does_not_match_sensor(tmp_path: Path) -> None:
     source = (ROOT / "detection" / "configs" / "det_ir_v1.yaml").read_text(encoding="utf-8")
     invalid = tmp_path / "invalid.yaml"

@@ -162,6 +162,12 @@ python -m tools.run_ascend_submission \
 
 `report-json` 内的 `acceptance` 字段保存配置 SHA256、模型 SHA256、输入图片哈希清单、状态、类别数和输入是否复用。若模型路径、版本、哈希、类别数或处理模式与冻结配置不一致，命令会在加载 OM 前失败。
 
+### KRR 的四类增量前模型
+
+`det_ir_opt_v1` 与 `det_sar_opt_v1` 是当前六类增量候选的四类父模型。它们已从已登记的 optimized-base 权重导出为静态 ONNX，并通过本地 ONNX Runtime 参考张量验收；导出配置分别为 `detection/configs/det_ir_opt_v1.yaml`、`detection/configs/det_sar_opt_v1.yaml`，模型身份见 `det_ir_opt_v1_onnx`、`det_sar_opt_v1_onnx` registry 条目。SAR 的训练来源为 `denoise_light`，但这两份基础模型和六类候选在板端均按冻结的 `raw` 运行规则处理输入。
+
+该交接只用于产生 KRR 所需的“增量前模型-基础测试集”预测：先在 310B4 将两份 ONNX 转为 OM，再用固定 reference 做 `--class-count 4` 的语义对齐。验证通过后才可将实际 OM SHA256 写入 `competition_acceptance_v3.yaml` 的 `states.base`，随后以 `--acceptance-state base --submission-set base_model_base_test` 处理官方基础测试集。不得用当前六类候选结果替代这一目录，也不得把尚未板端验证的 ONNX 哈希写成 OM 哈希。
+
 ### 板端候选发布冻结与复核
 
 在正式测评前，可生成一个不含模型、数据或日志的发布冻结包。它固定当前已在 310B4 上验证的五个 OM 的板端路径和 SHA256，并附带独立的只读校验脚本；它不复制 OM，不会改变候选的未晋级状态，也不能替代官方 New-mAP50/KRR。

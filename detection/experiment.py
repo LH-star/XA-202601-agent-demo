@@ -24,6 +24,10 @@ from tools.build_sensor_yolo_views import EXPECTED_SENSOR_COUNTS
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 _SPLITS = ("train", "val", "test")
 _SENSORS = {"IR": "det_ir", "SAR": "det_sar"}
+_EXPORTABLE_MODEL_IDS = {
+    "IR": {"det_ir_v1", "det_ir_opt_v1"},
+    "SAR": {"det_sar_v1", "det_sar_opt_v1"},
+}
 _FORMAL_NATIVE_IMAGE_SIZE = (640, 512)
 _FORMAL_MODEL_INPUT_SIZE = 640
 _FORMAL_SEED = 20260705
@@ -366,8 +370,10 @@ def load_experiment_config(path: str | Path) -> DetectionExperimentConfig:
             f"detector_id {detector_id!r} does not match sensor_type {sensor_type!r}"
         )
     model_id = _required_text(raw, "model_id")
-    if model_id != f"{detector_id}_v1":
-        raise DetectionExperimentError("model_id must be the versioned detector_id")
+    if model_id not in _EXPORTABLE_MODEL_IDS[sensor_type]:
+        raise DetectionExperimentError(
+            "model_id must be the formal or optimized-base versioned detector_id"
+        )
     dataset_version = _required_text(raw, "dataset_version")
     if dataset_version != "base_split_v1":
         raise DetectionExperimentError("dataset_version must be base_split_v1")

@@ -28,12 +28,32 @@ import os
 import json
 import argparse
 import hashlib
+from pathlib import Path
 
 import onnx
 import yaml
 
 from deployment.onnx_runtime_backend import ONNXRuntimeBackend
 from deployment.reporting import generate_markdown_report
+
+
+def resolve_runtime_reference_paths(spec, spec_path):
+    """Keep legacy repository-relative specs while supporting portable handoffs."""
+    runtime_check = spec.get("runtime_check")
+    if not isinstance(runtime_check, dict):
+        return spec
+
+    resolved = dict(runtime_check)
+    for field in ("input", "output"):
+        value = resolved.get(field)
+        if not isinstance(value, str) or not value:
+            continue
+        path = Path(value)
+        if not path.is_absolute() and not path.is_file():
+            resolved[field] = str(Path(spec_path).parent / path)
+    spec = dict(spec)
+    spec["runtime_check"] = resolved
+    return spec
 
 
 # =========================
@@ -411,6 +431,7 @@ def main():
         # =====================
         with open(args.spec, "r", encoding="utf-8") as f:
             spec = yaml.safe_load(f)
+        spec = resolve_runtime_reference_paths(spec, args.spec)
 
         # =====================
         # 3. ONNX graph 检查
