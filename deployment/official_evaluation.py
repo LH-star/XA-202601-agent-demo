@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import math
+import sys
 from pathlib import Path
 from types import ModuleType
 from typing import Callable, Iterable, Mapping, Sequence
@@ -108,9 +109,19 @@ def _load_evaluator(path: Path) -> ModuleType:
     if specification is None or specification.loader is None:
         raise OfficialEvaluationError(f"unable to load official evaluator: {path}")
     module = importlib.util.module_from_spec(specification)
-    specification.loader.exec_module(module)
-    if not callable(getattr(module, "evaluate_all", None)):
-        raise OfficialEvaluationError("official evaluator must expose evaluate_all")
+    previous = sys.modules.get(specification.name)
+    # Dataclasses with postponed annotations resolve their owner via sys.modules.
+    sys.modules[specification.name] = module
+    try:
+        specification.loader.exec_module(module)
+        if not callable(getattr(module, "evaluate_all", None)):
+            raise OfficialEvaluationError("official evaluator must expose evaluate_all")
+    except BaseException:
+        if previous is None:
+            sys.modules.pop(specification.name, None)
+        else:
+            sys.modules[specification.name] = previous
+        raise
     return module
 
 

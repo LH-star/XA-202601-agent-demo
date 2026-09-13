@@ -1,0 +1,25 @@
+{
+  "status": "engineering_rehearsal_complete_with_precision_risk",
+  "official_score": false,
+  "dataset": "canonical R1 test 106: IR 83, SAR 23",
+  "source_baseline": "0e37180 (PR 89)",
+  "acceptance_profile_sha256": "5eeb591960585988890e05ad0cb83b2c5f25b4dc335df3f1a09086d1a90a9144",
+  "evaluator_sha256": "0f2233ee59982a2f1f545ebaaa5fcb23a1a4cfa199175b4f444a777cfca4557d",
+  "bundle_manifest_sha256": "211b605252545cbaee1d466da593380edda7cc2091e7976a5a8e19a07ef3da11",
+  "board_batch_report_sha256": "5f2afb561129f65a008b8ba9d19a49e1c285b7ff2cab3f012427b3ea71f9442b",
+  "strict_tensor_pass_count": 0,
+  "semantic_pass_count": 101,
+  "sample_count": 106,
+  "map50": {
+    "all": {"onnx": 0.780672272272353, "om": 0.7815416043291784},
+    "IR": {"onnx": 0.8380062091889892, "om": 0.8415907052369302},
+    "SAR": {"onnx": 0.51001100110011, "om": 0.4944261092775944}
+  },
+  "risk": "SAR soldier AP50 0.242904 -> 0.196150; one prediction crosses the GT IoU=0.5 boundary. No threshold change or retraining performed.",
+  "rehearsal": {
+    "base_model_base_test": {"frames": 106, "fps": 10.293743537745378},
+    "incremental_model_base_test": {"frames": 106, "fps": 10.258430438642806},
+    "incremental_model_incremental_test": {"frames": 2, "scope": "R2 training-image smoke only; not official New-mAP"}
+  },
+  "pending": ["Official hidden test predictions and scores", "Final competition materials review"]
+}

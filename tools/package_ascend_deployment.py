@@ -48,6 +48,7 @@ _RUNTIME_FILES = (
     "deployment/acceptance.py",
     "deployment/official_evaluation.py",
     "deployment/submission.py",
+    "deployment/run_fallback.sh",
     "deployment/ascend/__init__.py",
     "deployment/ascend/acl_bindings.py",
     "deployment/ascend/runtime.py",
@@ -63,6 +64,7 @@ _RUNTIME_FILES = (
     "tools/_ascend_submission.py",
     "tools/benchmark_ascend_submission.py",
     "tools/check_ascend_parity.py",
+    "tools/check_base_batch.py",
     "tools/evaluate_official_submission.py",
     "tools/run_ascend_pipeline.py",
     "tools/run_ascend_submission.py",
@@ -88,7 +90,10 @@ def build_ascend_deployment_package(*, source_root: Path, output_dir: Path) -> A
         source = source_root / relative
         if not source.is_file():
             raise FileNotFoundError(f"required Ascend runtime source does not exist: {source}")
-        entries[f"runtime_code/{relative}"] = source.read_bytes()
+        content = source.read_bytes()
+        if source.suffix == ".sh":
+            content = content.replace(b"\r\n", b"\n")
+        entries[f"runtime_code/{relative}"] = content
     manifest = {
         "format_version": 1,
         "target": {"architecture": "aarch64", "python": "3.10", "soc": "Ascend310B4"},
