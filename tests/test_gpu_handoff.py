@@ -81,6 +81,17 @@ def _write_incremental_source(tmp_path: Path) -> tuple[Path, Path, Path]:
             "old_class_output_positive_steps": 1,
             "teacher_device": "cuda:0",
             "student_device": "cuda:0",
+            "validation_split": {
+                "strategy": "stratified_holdout_v1",
+                "fraction": 0.2,
+                "seed": 20260705,
+                "train_images": 80 if sensor == "ir" else 32,
+                "val_images": 20 if sensor == "ir" else 8,
+                "train_class_ids": [2, 3, 4, 5],
+                "val_class_ids": [2, 3, 4, 5],
+                "train_list_sha256": "a" * 64,
+                "val_list_sha256": "b" * 64,
+            },
             "config_snapshot": {
                 "official_round": {
                     "stage": "incremental_round_1",
@@ -171,6 +182,49 @@ def test_pack_rejects_missing_or_invalid_old_output_evidence(tmp_path, field, va
                          commands_path=commands, output_path=tmp_path / "blocked.zip",
                          environment=_ENVIRONMENT, registry_path=registry)
     assert not (tmp_path / "blocked.zip").exists()
+
+
+@pytest.mark.parametrize(
+    "validation_split",
+    (
+        None,
+        {
+            "strategy": "stratified_holdout_v1",
+            "fraction": 0.25,
+            "seed": 20260705,
+            "train_images": 80,
+            "val_images": 20,
+            "train_class_ids": [2, 3, 4, 5],
+            "val_class_ids": [2, 3, 4, 5],
+            "train_list_sha256": "a" * 64,
+            "val_list_sha256": "b" * 64,
+        },
+    ),
+)
+def test_pack_rejects_missing_or_changed_independent_validation_evidence(
+    tmp_path: Path,
+    validation_split: dict | None,
+) -> None:
+    from tools.gpu_handoff import GPUHandoffError, pack_gpu_handoff
+
+    source, commands, registry = _write_incremental_source(tmp_path)
+    path = source / "ir" / "training_metadata.json"
+    metadata = json.loads(path.read_text(encoding="utf-8"))
+    if validation_split is None:
+        metadata.pop("validation_split")
+    else:
+        metadata["validation_split"] = validation_split
+    path.write_text(json.dumps(metadata), encoding="utf-8")
+
+    with pytest.raises(GPUHandoffError, match="validation"):
+        pack_gpu_handoff(
+            profile="incremental_round_1",
+            source_root=source,
+            commands_path=commands,
+            output_path=tmp_path / "blocked-validation.zip",
+            environment=_ENVIRONMENT,
+            registry_path=registry,
+        )
 
 
 def test_decision_handoff_round_trip_preserves_candidate_and_reports(

@@ -333,7 +333,12 @@ def test_ultralytics_training_uses_verified_teacher_and_returns_kd_evidence(
 
     monkeypatch.setattr(
         "incremental.data_config.build_proxy_data_yaml",
-        lambda **kwargs: {"train_images": 1, "missing": [], "total_classes": 6},
+        lambda **kwargs: {
+            "train_images": 1,
+            "val_images": 1,
+            "missing": [],
+            "total_classes": 6,
+        },
     )
     monkeypatch.setattr(
         "incremental.distillation.extend_yolo_head",
@@ -375,6 +380,11 @@ def test_ultralytics_training_uses_verified_teacher_and_returns_kd_evidence(
             "manifest": str(tmp_path / "manifest.csv"),
             "stage_filter": ["incremental_round_1"],
             "classes_path": None,
+            "validation": {
+                "strategy": "stratified_holdout_v1",
+                "fraction": 0.2,
+                "seed": 20260705,
+            },
         },
     }
 

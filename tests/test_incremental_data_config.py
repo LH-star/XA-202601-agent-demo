@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import csv
 
 import numpy as np
 import pytest
@@ -37,6 +38,52 @@ def _write_sample(tmp_path: Path, label_text: str) -> tuple[Path, Path]:
     label_path = label_dir / "sample.txt"
     label_path.write_text(label_text, encoding="utf-8")
     return image_path, label_path
+
+
+def _write_stratified_manifest(tmp_path: Path, *, counts: tuple[int, ...] = (5, 5)) -> Path:
+    source = tmp_path / "source"
+    image_dir = source / "images" / "incremental"
+    label_dir = source / "labels" / "incremental"
+    image_dir.mkdir(parents=True)
+    label_dir.mkdir(parents=True)
+    manifest = tmp_path / "manifest.csv"
+    fields = (
+        "image_path", "label_path", "split", "stage", "class_ids",
+        "sensor_type", "scene_label",
+    )
+    strata = (("sea", "2|4"), ("forest", "3|5"))
+    with manifest.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fields)
+        writer.writeheader()
+        for (scene, class_ids), count in zip(strata, counts):
+            for index in range(1, count + 1):
+                stem = f"ir_r2_inc_{scene}_{index:06d}"
+                image = image_dir / f"{stem}.png"
+                label = label_dir / f"{stem}.txt"
+                image.write_bytes(b"png:" + stem.encode("ascii"))
+                label.write_text(
+                    "".join(
+                        f"{class_id} 0.5 0.5 0.1 0.1\n"
+                        for class_id in class_ids.split("|")
+                    ),
+                    encoding="utf-8",
+                )
+                writer.writerow(
+                    {
+                        "image_path": image,
+                        "label_path": label,
+                        "split": "incremental",
+                        "stage": "incremental_round_1",
+                        "class_ids": class_ids,
+                        "sensor_type": "IR",
+                        "scene_label": scene,
+                    }
+                )
+    return manifest
+
+
+def _list_stems(path: str | Path) -> set[str]:
+    return {Path(line).stem for line in Path(path).read_text(encoding="utf-8").splitlines()}
 
 
 @pytest.mark.parametrize("class_ids", ["0|3", "0"])
@@ -227,3 +274,62 @@ def test_incremental_data_can_load_future_class_names_from_an_official_classes_f
     classes.write_text("old_a\nold_b\nnew_c\n", encoding="utf-8")
 
     assert load_class_names_file(classes) == {0: "old_a", 1: "old_b", 2: "new_c"}
+
+
+def test_validation_holdout_is_deterministic_disjoint_and_stratified(tmp_path: Path) -> None:
+    manifest = _write_stratified_manifest(tmp_path)
+    summaries = []
+    configs = []
+    for name in ("first", "second"):
+        output = tmp_path / name / "incremental_data.yaml"
+        summaries.append(
+            build_proxy_data_yaml(
+                manifest,
+                output,
+                old_class_ids={0, 1, 2, 3},
+                new_class_ids={4, 5},
+                class_names={4: "patrol_boat", 5: "armored_vehicle"},
+                stage_filter={"incremental_round_1"},
+                preserve_old_labels=True,
+                validation_fraction=0.2,
+                validation_seed=20260705,
+            )
+        )
+        configs.append(yaml.safe_load(output.read_text(encoding="utf-8")))
+
+    first_train = _list_stems(configs[0]["train"])
+    first_val = _list_stems(configs[0]["val"])
+    assert first_train.isdisjoint(first_val)
+    assert first_train == _list_stems(configs[1]["train"])
+    assert first_val == _list_stems(configs[1]["val"])
+    assert len(first_train) == 8
+    assert len(first_val) == 2
+    assert configs[0]["train"] != configs[0]["val"]
+    assert configs[0]["test"] == configs[0]["val"]
+    assert summaries[0]["train_images"] == 8
+    assert summaries[0]["val_images"] == 2
+    assert summaries[0]["validation_split"]["train_class_ids"] == [2, 3, 4, 5]
+    assert summaries[0]["validation_split"]["val_class_ids"] == [2, 3, 4, 5]
+    assert len(summaries[0]["validation_split"]["train_list_sha256"]) == 64
+    assert len(summaries[0]["validation_split"]["val_list_sha256"]) == 64
+    assert configs[0]["validation_split"] == summaries[0]["validation_split"]
+    for split in ("train", "val"):
+        assert len(list((tmp_path / "first/proxy_dataset/images" / split).glob("*.png")))
+        assert len(list((tmp_path / "first/proxy_dataset/labels" / split).glob("*.txt")))
+
+
+def test_validation_holdout_rejects_a_stratum_that_cannot_be_split(tmp_path: Path) -> None:
+    manifest = _write_stratified_manifest(tmp_path, counts=(1, 5))
+
+    with pytest.raises(ValueError, match="stratum.*at least two"):
+        build_proxy_data_yaml(
+            manifest,
+            tmp_path / "out/incremental_data.yaml",
+            old_class_ids={0, 1, 2, 3},
+            new_class_ids={4, 5},
+            class_names={4: "patrol_boat", 5: "armored_vehicle"},
+            stage_filter={"incremental_round_1"},
+            preserve_old_labels=True,
+            validation_fraction=0.2,
+            validation_seed=20260705,
+        )

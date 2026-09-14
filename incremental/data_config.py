@@ -21,8 +21,11 @@ Usage::
 from __future__ import annotations
 
 import csv
+import hashlib
 import re
 import shutil
+from collections import defaultdict
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Collection, Mapping
 
@@ -49,6 +52,70 @@ FORBIDDEN_TRAINING_STAGES: frozenset[str] = frozenset({
 })
 
 _INCREMENTAL_ROUND_PATTERN = re.compile(r"^incremental_round_[1-9][0-9]*$")
+
+
+@dataclass(frozen=True, slots=True)
+class _EligibleSample:
+    image_path: Path
+    label_path: Path
+    class_ids: tuple[int, ...]
+    sensor_type: str
+    scene_label: str
+
+
+def _sha256_path(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _build_stratified_holdout(
+    samples: list[_EligibleSample],
+    *,
+    fraction: float,
+    seed: int,
+) -> tuple[list[_EligibleSample], list[_EligibleSample]]:
+    if isinstance(fraction, bool) or not isinstance(fraction, (int, float)) or not 0 < fraction < 1:
+        raise ValueError("validation_fraction must be between 0 and 1")
+    if isinstance(seed, bool) or not isinstance(seed, int):
+        raise ValueError("validation_seed must be an integer")
+    if not samples:
+        raise ValueError("validation holdout requires at least one eligible sample")
+
+    strata: dict[tuple[str, str, tuple[int, ...]], list[_EligibleSample]] = defaultdict(list)
+    for sample in samples:
+        if not sample.sensor_type or not sample.scene_label:
+            raise ValueError("validation holdout requires sensor_type and scene_label provenance")
+        strata[(sample.sensor_type, sample.scene_label, sample.class_ids)].append(sample)
+
+    selected_validation: set[_EligibleSample] = set()
+    for key, stratum in sorted(strata.items()):
+        if len(stratum) < 2:
+            raise ValueError(f"validation stratum {key!r} requires at least two samples")
+        validation_count = max(1, min(len(stratum) - 1, round(len(stratum) * fraction)))
+        ordered = sorted(
+            stratum,
+            key=lambda sample: (
+                hashlib.sha256(
+                    f"{seed}:{sample.image_path.stem}".encode("utf-8")
+                ).hexdigest(),
+                sample.image_path.stem,
+            ),
+        )
+        selected_validation.update(ordered[:validation_count])
+
+    training = [sample for sample in samples if sample not in selected_validation]
+    validation = [sample for sample in samples if sample in selected_validation]
+    if set(training) & set(validation):
+        raise RuntimeError("incremental train and validation samples overlap")
+    all_classes = set().union(*(set(sample.class_ids) for sample in samples))
+    train_classes = set().union(*(set(sample.class_ids) for sample in training))
+    validation_classes = set().union(*(set(sample.class_ids) for sample in validation))
+    if train_classes != all_classes or validation_classes != all_classes:
+        raise ValueError("incremental train and validation class coverage is incomplete")
+    return training, validation
 
 
 def _validate_training_stages(
@@ -243,6 +310,8 @@ def build_proxy_data_yaml(
     image_process_mode: str = "raw",
     sensor_type: str | None = None,
     preserve_old_labels: bool = False,
+    validation_fraction: float | None = None,
+    validation_seed: int | None = None,
 ) -> dict:
     """Validate one official stage and build an isolated YOLO data.yaml.
 
@@ -304,7 +373,7 @@ def build_proxy_data_yaml(
     _validate_training_stages(stage_set, allow_base_train=allow_base_train)
 
     # ---- Count eligible samples --------------------------------------------
-    training_pairs: list[tuple[Path, Path]] = []
+    eligible_samples: list[_EligibleSample] = []
     missing: list[str] = []
 
     with manifest_path.open(newline="", encoding="utf-8") as fh:
@@ -353,7 +422,15 @@ def build_proxy_data_yaml(
             if not lbl_path.is_file():
                 missing.append(str(lbl_path))
                 continue
-            training_pairs.append((img_path, lbl_path))
+            eligible_samples.append(
+                _EligibleSample(
+                    image_path=img_path,
+                    label_path=lbl_path,
+                    class_ids=tuple(sorted(class_ids)),
+                    sensor_type=(row.get("sensor_type") or "").strip().upper(),
+                    scene_label=(row.get("scene_label") or "").strip().lower(),
+                )
+            )
 
     all_class_ids = old_set | new_set
     total_classes = max(all_class_ids) + 1
@@ -372,51 +449,90 @@ def build_proxy_data_yaml(
         raise ValueError(
             "incremental data artifact already exists; use a new output directory"
         )
+    validation_enabled = validation_fraction is not None
+    if validation_enabled:
+        if validation_seed is None:
+            raise ValueError("validation_seed is required with validation_fraction")
+        training_samples, validation_samples = _build_stratified_holdout(
+            eligible_samples,
+            fraction=validation_fraction,
+            seed=validation_seed,
+        )
+    else:
+        training_samples = eligible_samples
+        validation_samples = []
+
     images_train_dir = dataset_root / "images" / "train"
     labels_train_dir = dataset_root / "labels" / "train"
     images_train_dir.mkdir(parents=True, exist_ok=True)
     labels_train_dir.mkdir(parents=True, exist_ok=True)
     train_list_path = dataset_root / "train_list.txt"
+    val_list_path = dataset_root / "val_list.txt"
     removed_old_labels = 0
-    materialised_images: list[Path] = []
+    materialised_images: dict[str, list[Path]] = {"train": [], "val": []}
     seen_stems: set[str] = set()
 
-    for image_path, label_path in training_pairs:
-        if image_path.stem in seen_stems:
-            raise ValueError(f"duplicate image stem in incremental manifest: {image_path.stem}")
-        seen_stems.add(image_path.stem)
-        isolated_image = images_train_dir / image_path.name
-        isolated_label = labels_train_dir / f"{image_path.stem}.txt"
-        kept_labels, removed_old = _filter_yolo_label(
-            label_path, isolated_label, new_set, old_set,
-            preserve_old_labels=preserve_old_labels,
-        )
-        if kept_labels == 0 and not preserve_old_labels:
-            isolated_label.unlink(missing_ok=True)
-            raise ValueError(
-                f"incremental label has no declared new-class annotation: {label_path}"
+    for split_name, samples in (("train", training_samples), ("val", validation_samples)):
+        images_dir = dataset_root / "images" / split_name
+        labels_dir = dataset_root / "labels" / split_name
+        images_dir.mkdir(parents=True, exist_ok=True)
+        labels_dir.mkdir(parents=True, exist_ok=True)
+        for sample in samples:
+            image_path = sample.image_path
+            label_path = sample.label_path
+            if image_path.stem in seen_stems:
+                raise ValueError(f"duplicate image stem in incremental manifest: {image_path.stem}")
+            seen_stems.add(image_path.stem)
+            isolated_image = images_dir / image_path.name
+            isolated_label = labels_dir / f"{image_path.stem}.txt"
+            kept_labels, removed_old = _filter_yolo_label(
+                label_path, isolated_label, new_set, old_set,
+                preserve_old_labels=preserve_old_labels,
             )
-        if image_process_mode == "raw":
-            shutil.copy2(image_path, isolated_image)
-        else:
-            with Image.open(image_path) as source_image:
-                processed_image = process_image(
-                    source_image.copy(), image_process_mode, sensor=sensor_type or "UNKNOWN"
+            if kept_labels == 0 and not preserve_old_labels:
+                isolated_label.unlink(missing_ok=True)
+                raise ValueError(
+                    f"incremental label has no declared new-class annotation: {label_path}"
                 )
-            processed_image.save(isolated_image)
-        materialised_images.append(isolated_image.resolve())
-        removed_old_labels += removed_old
+            if image_process_mode == "raw":
+                shutil.copy2(image_path, isolated_image)
+            else:
+                with Image.open(image_path) as source_image:
+                    processed_image = process_image(
+                        source_image.copy(), image_process_mode, sensor=sensor_type or "UNKNOWN"
+                    )
+                processed_image.save(isolated_image)
+            materialised_images[split_name].append(isolated_image.resolve())
+            removed_old_labels += removed_old
 
     with train_list_path.open("w", encoding="utf-8") as handle:
-        for image_path in materialised_images:
+        for image_path in materialised_images["train"]:
             handle.write(image_path.as_posix() + "\n")
+    if validation_enabled:
+        with val_list_path.open("w", encoding="utf-8") as handle:
+            for image_path in materialised_images["val"]:
+                handle.write(image_path.as_posix() + "\n")
+
+    validation_split = None
+    if validation_enabled:
+        validation_split = {
+            "strategy": "stratified_holdout_v1",
+            "fraction": float(validation_fraction),
+            "seed": validation_seed,
+            "train_images": len(materialised_images["train"]),
+            "val_images": len(materialised_images["val"]),
+            "train_class_ids": sorted(set().union(*(set(sample.class_ids) for sample in training_samples))),
+            "val_class_ids": sorted(set().union(*(set(sample.class_ids) for sample in validation_samples))),
+            "train_list_sha256": _sha256_path(train_list_path),
+            "val_list_sha256": _sha256_path(val_list_path),
+        }
 
     # ---- Write data YAML ---------------------------------------------------
     data_config = {
         "path": dataset_root.as_posix(),
         "train": train_list_path.as_posix(),
-        "val": train_list_path.as_posix(),
-        "test": train_list_path.as_posix(),
+        "val": (val_list_path if validation_enabled else train_list_path).as_posix(),
+        "test": (val_list_path if validation_enabled else train_list_path).as_posix(),
         "nc": total_classes,
         "names": names,
         "source_is_official_incremental_round": True,
@@ -428,13 +544,16 @@ def build_proxy_data_yaml(
         "image_process_mode": image_process_mode,
         "sensor_type": sensor_type,
     }
+    if validation_split is not None:
+        data_config["validation_split"] = validation_split
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     with output_path.open("w", encoding="utf-8") as fh:
         yaml.safe_dump(data_config, fh, default_flow_style=False, allow_unicode=True)
 
     return {
-        "train_images": len(materialised_images),
+        "train_images": len(materialised_images["train"]),
+        "val_images": len(materialised_images["val"]),
         "missing": missing,
         "total_classes": total_classes,
         "old_class_count": len(old_set),
@@ -446,4 +565,5 @@ def build_proxy_data_yaml(
         "image_process_mode": image_process_mode,
         "sensor_type": sensor_type,
         "output_path": str(output_path),
+        "validation_split": validation_split,
     }

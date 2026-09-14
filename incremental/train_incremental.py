@@ -24,6 +24,13 @@ import yaml
 
 from incremental.base_checkpoint import verify_registered_checkpoint
 
+
+_OFFICIAL_VALIDATION_POLICY = {
+    "strategy": "stratified_holdout_v1",
+    "fraction": 0.2,
+    "seed": 20260705,
+}
+
 # ---------------------------------------------------------------------------
 # helpers
 # ---------------------------------------------------------------------------
@@ -112,6 +119,11 @@ def validate_official_incremental_preflight(config: dict[str, Any]) -> dict[str,
         raise SystemExit("official Round 1 class_filter must be [0, 1, 2, 3, 4, 5]")
     if incremental_data.get("stage_filter") != ["incremental_round_1"]:
         raise SystemExit("official Round 1 stage_filter must be [incremental_round_1]")
+    if incremental_data.get("validation") != _OFFICIAL_VALIDATION_POLICY:
+        raise SystemExit(
+            "official Round 1 validation must use the frozen "
+            "stratified_holdout_v1 policy (fraction=0.2, seed=20260705)"
+        )
 
     classes_path = incremental_data.get("classes_path")
     if not isinstance(classes_path, str) or not classes_path.strip():
@@ -217,6 +229,99 @@ def _resolve_config(
 # ---------------------------------------------------------------------------
 
 
+def _load_validation_split_evidence(output_dir: Path) -> dict[str, Any]:
+    data_yaml_path = output_dir / "incremental_data.yaml"
+    try:
+        data_config = yaml.safe_load(data_yaml_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, yaml.YAMLError) as exc:
+        raise RuntimeError("official candidate is missing resolved validation evidence") from exc
+    if not isinstance(data_config, dict):
+        raise RuntimeError("official candidate validation evidence must be a mapping")
+    evidence = data_config.get("validation_split")
+    expected_fields = {
+        "strategy",
+        "fraction",
+        "seed",
+        "train_images",
+        "val_images",
+        "train_class_ids",
+        "val_class_ids",
+        "train_list_sha256",
+        "val_list_sha256",
+    }
+    if not isinstance(evidence, dict) or set(evidence) != expected_fields:
+        raise RuntimeError("official candidate validation evidence is incomplete")
+    if (
+        evidence.get("strategy") != _OFFICIAL_VALIDATION_POLICY["strategy"]
+        or evidence.get("fraction") != _OFFICIAL_VALIDATION_POLICY["fraction"]
+        or evidence.get("seed") != _OFFICIAL_VALIDATION_POLICY["seed"]
+    ):
+        raise RuntimeError("official candidate validation evidence policy is inconsistent")
+    for field in ("train_images", "val_images"):
+        value = evidence.get(field)
+        if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+            raise RuntimeError(f"official candidate validation evidence has invalid {field}")
+    train_classes = evidence.get("train_class_ids")
+    val_classes = evidence.get("val_class_ids")
+    if (
+        not isinstance(train_classes, list)
+        or any(isinstance(value, bool) or not isinstance(value, int) for value in train_classes)
+        or train_classes != val_classes
+        or not {4, 5}.issubset(train_classes)
+    ):
+        raise RuntimeError("official candidate validation evidence has incomplete class coverage")
+
+    resolved_lists: dict[str, Path] = {}
+    split_members: dict[str, set[Path]] = {}
+    for split in ("train", "val"):
+        raw_path = data_config.get(split)
+        if not isinstance(raw_path, str) or not raw_path.strip():
+            raise RuntimeError(f"official candidate validation evidence is missing {split} list")
+        list_path = Path(raw_path)
+        if not list_path.is_absolute():
+            list_path = (data_yaml_path.parent / list_path).resolve()
+        if not list_path.is_file():
+            raise RuntimeError(f"official candidate validation evidence {split} list is missing")
+        expected_digest = evidence.get(f"{split}_list_sha256")
+        if (
+            not isinstance(expected_digest, str)
+            or len(expected_digest) != 64
+            or any(character not in "0123456789abcdef" for character in expected_digest)
+            or _sha256_hex(list_path) != expected_digest
+        ):
+            raise RuntimeError(f"official candidate validation evidence {split} list hash mismatch")
+        resolved_lists[split] = list_path.resolve()
+        try:
+            raw_members = [
+                line.strip()
+                for line in list_path.read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            ]
+        except (OSError, UnicodeError) as exc:
+            raise RuntimeError(
+                f"official candidate validation evidence {split} list is unreadable"
+            ) from exc
+        declared_count = evidence[f"{split}_images"]
+        if len(raw_members) != declared_count:
+            raise RuntimeError(
+                f"official candidate validation evidence {split} image count mismatch"
+            )
+        members = {
+            (Path(member) if Path(member).is_absolute() else list_path.parent / member).resolve()
+            for member in raw_members
+        }
+        if len(members) != len(raw_members):
+            raise RuntimeError(
+                f"official candidate validation evidence {split} list contains duplicates"
+            )
+        split_members[split] = members
+    if resolved_lists["train"] == resolved_lists["val"]:
+        raise RuntimeError("official candidate train and validation lists must be independent")
+    if split_members["train"] & split_members["val"]:
+        raise RuntimeError("official candidate validation evidence contains overlapping samples")
+    return dict(evidence)
+
+
 def _save_metadata(
     output_dir: Path,
     config: dict[str, Any],
@@ -245,6 +350,9 @@ def _save_metadata(
     incremental_mode = str(preprocessing.get("mode", "raw"))
     runtime_mode = str(preprocessing.get("runtime_mode", incremental_mode))
     base_mode = str(base_cfg.get("preprocessing_mode", "unknown"))
+    validation_split = (
+        _load_validation_split_evidence(output_dir) if official_eligible else None
+    )
 
     meta = {
         "experiment": exp.get("name"),
@@ -275,6 +383,8 @@ def _save_metadata(
     }
     if training_evidence is not None:
         meta.update(training_evidence.to_metadata())
+    if validation_split is not None:
+        meta["validation_split"] = validation_split
     meta_path = output_dir / "training_metadata.json"
     meta_path.write_text(
         json.dumps(meta, indent=2, ensure_ascii=False, allow_nan=False),
@@ -321,6 +431,10 @@ def _train_with_ultralytics(
         manifest_path = (Path.cwd() / manifest_path).resolve()
 
     data_yaml_path = output_dir / "incremental_data.yaml"
+    incremental_data = config.get("incremental_data", {})
+    validation = incremental_data.get("validation")
+    validation_fraction = validation.get("fraction") if isinstance(validation, dict) else None
+    validation_seed = validation.get("seed") if isinstance(validation, dict) else None
 
     data_summary = build_proxy_data_yaml(
         manifest_path=manifest_path,
@@ -334,9 +448,12 @@ def _train_with_ultralytics(
         image_process_mode=str(config.get("preprocessing", {}).get("mode", "raw")),
         sensor_type=str(config.get("official_round", {}).get("sensor_type", "")) or None,
         preserve_old_labels=isinstance(config.get("official_round"), dict),
+        validation_fraction=validation_fraction,
+        validation_seed=validation_seed,
     )
     print(f"Incremental data YAML: {data_yaml_path}")
     print(f"  Train images : {data_summary['train_images']}")
+    print(f"  Val images   : {data_summary['val_images']}")
     print(f"  Missing      : {len(data_summary['missing'])}")
     print(f"  Total classes: {data_summary['total_classes']}")
 
@@ -346,6 +463,8 @@ def _train_with_ultralytics(
             "Audit the released incremental manifest, then check that "
             f"new_class_ids={proxy['new_class_ids']} samples exist in the selected stage."
         )
+    if validation is not None and data_summary["val_images"] == 0:
+        raise RuntimeError("Independent R2 validation split contains no images")
 
     # --- Prepare student model with extended head --------------------------
     from incremental.distillation import extend_yolo_head
