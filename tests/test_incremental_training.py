@@ -434,14 +434,26 @@ class TestNoBaseDataGuards:
 class TestConfigGuards:
     """Verify config validation rejects base-data leakage."""
 
+    @pytest.mark.parametrize("stage", ["base_train", "base_val", "base_test", "val", "test"])
+    def test_official_full_class_filter_cannot_allow_base_stages(self, stage):
+        from incremental.train_incremental import _assert_no_base_train_references
+
+        config = {
+            "official_round": {"stage": "incremental_round_1", "sensor_type": "IR"},
+            "experiment": {"proxy_split": {"old_class_ids": [0, 1, 2, 3], "new_class_ids": [4, 5]}},
+            "incremental_data": {"class_filter": list(range(6)), "stage_filter": [stage]},
+        }
+        with pytest.raises(SystemExit, match="forbidden"):
+            _assert_no_base_train_references(config)
+
     def test_rejects_old_class_ids_in_class_filter(self):
         from incremental.train_incremental import _assert_no_base_train_references
 
         config = {
             "experiment": {"proxy_split": {"old_class_ids": [0, 1, 2], "new_class_ids": [3]}},
-            "incremental_data": {"class_filter": [0, 3]},  # 0 is old!
+            "incremental_data": {"class_filter": [0, 3], "stage_filter": ["incremental_round_1"]},
         }
-        with pytest.raises(SystemExit):
+        with pytest.raises(SystemExit, match="old class IDs"):
             _assert_no_base_train_references(config)
 
     def test_allows_only_new_class_ids(self):

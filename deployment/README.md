@@ -80,7 +80,7 @@ python -m pip install -r deployment/requirements.txt
 
 Contracts v1 已定义 `DeploymentTimingResult` 和 `DeploymentBenchmarkResult`，当前部署模块已完成 CPU/mock 验证闭环，可用于模型交付前检查和性能参考。
 
-当前结论：部署模块已具备 ONNX 检查、CPU backend、benchmark、全模型 CPU ONNX Pipeline 接入和可审计 ATC 门禁；IR/SAR Detector 的 ONNX 解码、host NMS、原图坐标恢复与 PT 对齐已完成。基础四模型、`sensor_v1` 和 Round 1 六类别候选都已有真实 Ascend310B4 ATC、OM、CANN/ACL 与 Pipeline 技术证据，候选技术验收已完成；候选未晋级的唯一模型侧原因是官方 New-mAP50/KRR 尚未发布，不是设备部署缺失。
+当前结论：部署模块已具备 ONNX 检查、CPU backend、benchmark、全模型 CPU ONNX Pipeline 接入和可审计 ATC 门禁；IR/SAR Detector 的 ONNX 解码、host NMS、原图坐标恢复与 PT 对齐已完成。基础四模型、`sensor_v1` 和 Round 1 六类别候选都已有真实 Ascend310B4 ATC、OM、CANN/ACL 与 Pipeline 技术证据。但 2026-09-13 复核已确认 score-sprint 候选旧类 AP 为零，除正式成绩待测外还存在真实的旧类保持阻断；技术可运行不等于模型精度验收通过。修复顺序见 [当前任务](../docs/issue_backlog.md#2026-09-13-旧类保持阻断与修复顺序)。
 
 ### Round 1 增量候选上板边界
 
@@ -169,6 +169,8 @@ python -m tools.run_ascend_submission \
 该交接只用于产生 KRR 所需的“增量前模型-基础测试集”预测：两份 ONNX 已在 310B4 转为 OM，并以固定 reference 完成 `--class-count 4` 语义对齐；对应 OM SHA256 已写入 `competition_acceptance_v3.yaml` 的 `states.base`。默认验收仍要求 IoU 不低于 `0.95`；对类别、数量、置信度均一致的静态 OM FP16 小框，单边原图坐标偏差不超过 `0.25 px` 也会被记录为受限的量化误差通过。随后以 `--acceptance-state base --submission-set base_model_base_test` 处理官方基础测试集。不得用当前六类候选结果替代这一目录，也不得把 ONNX 哈希写成 OM 哈希。
 
 ### 工程保底包与三组运行入口
+
+此处“保底包”仅指可恢复运行的工程快照，不保证比赛得分。相同 106 图的 AUTO 全流程复核为基础旧类 mAP50=0.722106、增量旧类 mAP50/KRR=0；不得继续以候选新类高分或 FPS 掩盖该问题。以下命令保留用于复现，当前模型与参数不变，模型精度修复另行验收。
 
 2026-09-13：四类基础 IR/SAR、六类 score-sprint IR/SAR、sensor、scene、decision 共七份 OM 均已核对实际 SHA256。`run_fallback.sh` 从 v3 配置读取固定阈值、处理方式和官方结果目录名，并在推理前核对 OM 哈希。输出根目录可共用，但已经存在的同角色预测目录不能复用。
 

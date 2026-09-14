@@ -134,7 +134,7 @@ def test_registered_checkpoint_requires_registry_digest(tmp_path: Path) -> None:
 
 class _DeviceModel:
     def __init__(self, device: str) -> None:
-        self._parameter = SimpleNamespace(device=torch.device(device))
+        self._parameter = SimpleNamespace(device=torch.device(device), requires_grad=False)
 
     def parameters(self):
         yield self._parameter
@@ -247,6 +247,9 @@ def test_run_distillation_training_passes_formal_ultralytics_arguments(
         def train(self, **kwargs):
             self.train_kwargs = kwargs
             trainer = _fake_distillation_trainer(dis_loss=0.25)
+            trainer.loss_items["old_cls_loss"] = torch.tensor(0.1)
+            trainer.model.output_distillation_version = "old_class_bernoulli_kl_v1"
+            trainer.model.old_class_active_anchors = 3
             for callback in tuple(self.callbacks["on_train_batch_end"]):
                 callback(trainer)
             return object()
@@ -270,6 +273,22 @@ def test_run_distillation_training_passes_formal_ultralytics_arguments(
     trainer = object.__new__(yolo.train_kwargs["trainer"])
     assert trainer.get_model() is student
     assert yolo.callbacks["on_train_batch_end"] == []
+    assert evidence.to_metadata()["old_class_output_positive_steps"] == 1
+
+
+def test_formal_evidence_rejects_feature_only_or_zero_output_supervision():
+    from incremental.ultralytics_kd import DistillationEvidence
+
+    evidence = DistillationEvidence(require_old_class_output=True)
+    trainer = _fake_distillation_trainer()
+    with pytest.raises(RuntimeError, match="old_cls_loss"):
+        evidence.record_batch(trainer)
+    trainer.loss_items["old_cls_loss"] = torch.tensor(0.0)
+    trainer.model.output_distillation_version = "old_class_bernoulli_kl_v1"
+    trainer.model.old_class_active_anchors = 0
+    evidence.record_batch(trainer)
+    with pytest.raises(RuntimeError, match="no positive old-class"):
+        evidence.require_complete()
 
 
 def test_run_distillation_training_rejects_unpinned_ultralytics(tmp_path: Path) -> None:

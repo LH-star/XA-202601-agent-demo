@@ -49,7 +49,7 @@ def _rows(path: Path) -> list[dict[str, str]]:
         return list(csv.DictReader(handle))
 
 
-def test_prepare_round_one_creates_sensor_manifests_and_filtered_views(tmp_path: Path) -> None:
+def test_prepare_round_one_creates_sensor_manifests_and_complete_views(tmp_path: Path) -> None:
     source = _write_official_source(tmp_path)
     source_label = source / "ir_r2_inc_sea_000001.txt"
     source_hash = _sha256(source_label)
@@ -76,7 +76,7 @@ def test_prepare_round_one_creates_sensor_manifests_and_filtered_views(tmp_path:
     assert ir_row["class_ids"] == "2|4"
 
     filtered_label = ir_manifest.parent / ir_row["label_path"]
-    assert filtered_label.read_text(encoding="utf-8") == "4 0.25 0.25 0.20 0.20\n"
+    assert filtered_label.read_bytes() == source_label.read_bytes()
 
 
 @pytest.mark.parametrize(
@@ -96,18 +96,19 @@ def test_prepare_round_one_rejects_incompatible_official_classes(
         prepare_official_incremental_round(source, tmp_path / "out")
 
 
-def test_prepare_round_one_rejects_source_labels_without_new_classes(tmp_path: Path) -> None:
+def test_prepare_round_one_includes_old_only_r2_images(tmp_path: Path) -> None:
     source = _write_official_source(
         tmp_path,
         samples=(("ir_r2_inc_sea_000001", "2 0.50 0.50 0.10 0.10\n"),),
     )
 
-    with pytest.raises(ValueError, match="new-class"):
-        prepare_official_incremental_round(
-            source,
-            tmp_path / "out",
-            expected_counts={"total": 1, "IR": 1, "SAR": 0},
-        )
+    result = prepare_official_incremental_round(
+        source, tmp_path / "out", expected_counts={"total": 1, "IR": 1, "SAR": 0},
+    )
+    manifest = Path(result["sensor_manifests"]["IR"])
+    row = _rows(manifest)[0]
+    assert row["class_ids"] == "2"
+    assert (manifest.parent / row["label_path"]).read_bytes() == (source / "ir_r2_inc_sea_000001.txt").read_bytes()
 
 
 def test_prepare_round_one_rejects_unexpected_sensor_counts(tmp_path: Path) -> None:
@@ -119,3 +120,14 @@ def test_prepare_round_one_rejects_unexpected_sensor_counts(tmp_path: Path) -> N
             tmp_path / "out",
             expected_counts={"total": 2, "IR": 2, "SAR": 0},
         )
+
+
+def test_prepare_round_one_refuses_existing_output_without_mutation(tmp_path: Path) -> None:
+    source = _write_official_source(tmp_path)
+    output = tmp_path / "out"
+    output.mkdir()
+    existing = output / "previous.txt"
+    existing.write_bytes(b"previous-run")
+    with pytest.raises(ValueError, match="already contain data"):
+        prepare_official_incremental_round(source, output)
+    assert existing.read_bytes() == b"previous-run"

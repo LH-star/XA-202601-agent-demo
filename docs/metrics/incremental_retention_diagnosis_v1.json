@@ -1,0 +1,82 @@
+{
+  "schema_version": "xa_incremental_retention_diagnosis_v1",
+  "date": "2026-09-14",
+  "status": "code_fixed_short_gpu_validation_pending",
+  "official_score": false,
+  "training_weights_fixed": false,
+  "board_models_changed": false,
+  "r1_usage": "post_hoc_diagnosis_only_not_training_or_candidate_ranking",
+  "local_auto_board_review": {
+    "image_count": 106,
+    "base_old_map50": 0.7221057583090564,
+    "incremental_old_map50": 0.0,
+    "krr": 0.0,
+    "source": "artifacts/metrics/sar_score_audit_v1/full_pipeline_review.json",
+    "source_sha256": "638f96dc0b8d01c5dd0ee7852fc48981a03ccb5f50c4f3502329db52dc068ede"
+  },
+  "r2_validation_review": {
+    "candidates_per_sensor": 3,
+    "all_ir_and_sar_old_class_proxy_map50": 0.0,
+    "old_classes_present_in_r2": [2, 3],
+    "selected_ir_new_class_map50": 0.9877128934343844,
+    "selected_sar_new_class_map50": 0.9714959641557659,
+    "source": "artifacts/models/incremental/round_1_score_sprint/c931c0653251df2b/payload/incremental_round_1_gpu_metrics.json",
+    "source_sha256": "cd71402e081b96c231e2c6c494a474089add7397b0a5c0a7aa4f089ef5818090"
+  },
+  "gradient_probe": {
+    "scope": "one_real_R2_image_per_sensor_with_synthetic_new_class_target",
+    "accuracy_evaluation": false,
+    "preprocessing": "raw_letterbox640_for_structural_probe_only",
+    "optimizer_steps": 0,
+    "torch": "2.5.1+cpu",
+    "ultralytics": "8.4.120",
+    "old_classifier_parameters_inherited_exactly": true,
+    "initial_old_output_max_abs_delta_ir": 7.275957614183426e-12,
+    "initial_old_output_max_abs_delta_sar": 5.820766091346741e-11,
+    "teacher_frozen": true,
+    "student_old_classifier_trainable": true,
+    "feature_kd_classifier_bias_gradient_max_abs": 0.0,
+    "detection_old_bias_gradients_all_positive": true,
+    "source": "artifacts/metrics/incremental_retention_diagnosis_v1/gradient_probe.json",
+    "source_sha256": "55d13509c7473b945144c374ecfa132fec6f494cbf8e0076dbd6011535b4ca06"
+  },
+  "frozen_checkpoint_probe": {
+    "scope": "one_identical_R2_reference_per_sensor_not_accuracy_evaluation",
+    "pytorch_old_class_max_score_ir": 0.00008592555968789384,
+    "pytorch_old_class_max_score_sar": 0.000917235272936523,
+    "onnx_old_class_max_score_ir": 0.00008594989776611328,
+    "onnx_old_class_max_score_sar": 0.0009172260761260986,
+    "pytorch_onnx_max_abs_error_ir": 0.00103759765625,
+    "pytorch_onnx_max_abs_error_sar": 0.00029754638671875,
+    "source": "artifacts/metrics/incremental_retention_diagnosis_v1/checkpoint_probe.json",
+    "source_sha256": "b8d4289c83d41ef10521e1cbfa29de6f5b2d24a9d926b9087ff6c41ca8e7d141"
+  },
+  "confirmed_root_causes": [
+    "official_R2_preparation_removes_old_class_annotations",
+    "active_feature_distillation_does_not_supervise_old_classifier_outputs",
+    "previous_candidate_selection_allowed_zero_old_class_AP"
+  ],
+  "fixed_in_this_change": [
+    "require_positive_new_and_old_R2_validation_AP_before_ranking",
+    "abort_if_either_sensor_has_no_eligible_candidate",
+    "retain_all_rejection_reasons_on_successful_selection",
+    "preserve_all_legal_R2_labels_and_old_only_R2_images",
+    "reject_stale_new_only_prepared_R2_artifacts",
+    "add_foreground_old_class_Bernoulli_KL_on_R2_inputs",
+    "require_direct_old_class_output_evidence_in_GPU_handoff"
+  ],
+  "local_training_smoke": {
+    "accuracy_evaluation": false,
+    "scope": "two_real_R2_IR_images_one_CPU_epoch_same_images_for_train_and_val",
+    "saved_and_reloaded_student": true,
+    "onnx_output_shape": [1, 10, 8400],
+    "onnx_output_finite": true,
+    "pytorch_onnx_max_abs_error": 0.000793,
+    "old_class_output_positive_steps": 1
+  },
+  "remaining": [
+    "R2_only_short_training_then_fixed_validation",
+    "ONNX_OM_accuracy_and_full_pipeline_acceptance"
+  ],
+  "minimum_gate_is_not_official_KRR_acceptance": true
+}

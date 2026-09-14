@@ -42,7 +42,7 @@ def _official_config(
     (root / "classes.txt").write_text("\n".join(_CLASS_NAMES) + "\n", encoding="utf-8")
     (root / "images" / "incremental" / "sample.png").write_bytes(b"png")
     (root / "labels" / "incremental" / "sample.txt").write_text(
-        "4 0.50 0.50 0.10 0.10\n", encoding="utf-8"
+        "2 0.50 0.50 0.10 0.10\n4 0.50 0.50 0.10 0.10\n", encoding="utf-8"
     )
     manifest = root / "incremental_manifest.csv"
     with manifest.open("w", newline="", encoding="utf-8") as handle:
@@ -78,7 +78,7 @@ def _official_config(
         "incremental_data": {
             "manifest": str(manifest),
             "classes_path": str(root / "classes.txt"),
-            "class_filter": [4, 5],
+            "class_filter": [0, 1, 2, 3, 4, 5],
             "stage_filter": ["incremental_round_1"],
         },
         "base_model": {"detector_id": detector_id, "class_count": 4},
@@ -95,6 +95,25 @@ def test_official_preflight_accepts_matching_ir_manifest_and_detector(tmp_path: 
         "sample_count": 1,
         "new_class_ids": [4, 5],
     }
+
+
+def test_official_preflight_rejects_stale_new_only_preparation(tmp_path: Path) -> None:
+    config = _official_config(tmp_path)
+    (tmp_path / "round_1/labels/incremental/sample.txt").write_text(
+        "4 0.50 0.50 0.10 0.10\n", encoding="utf-8"
+    )
+    with pytest.raises(SystemExit, match="provenance.*fresh"):
+        validate_official_incremental_preflight(config)
+
+
+def test_official_preflight_accepts_old_only_r2_image(tmp_path: Path) -> None:
+    config = _official_config(tmp_path)
+    manifest = Path(config["incremental_data"]["manifest"])
+    manifest.write_text(manifest.read_text().replace("2|4", "2"), encoding="utf-8")
+    (tmp_path / "round_1/labels/incremental/sample.txt").write_text(
+        "2 0.50 0.50 0.10 0.10\n", encoding="utf-8"
+    )
+    assert validate_official_incremental_preflight(config)["sample_count"] == 1
 
 
 def test_official_preflight_rejects_sar_row_in_ir_manifest(tmp_path: Path) -> None:
@@ -128,6 +147,9 @@ def test_optimized_base_round_configs_keep_candidate_outputs_and_preprocessing_d
 
     assert ir["preprocessing"]["mode"] == "raw"
     assert sar["preprocessing"]["mode"] == "raw"
+    for config in (ir, sar):
+        assert config["incremental_data"]["class_filter"] == list(range(6))
+        assert "incremental_round_1_full_labels" in config["incremental_data"]["manifest"]
     assert ir["output"]["dir"] == "artifacts/models/incremental/round_1_optimized_base/ir"
     assert sar["output"]["dir"] == "artifacts/models/incremental/round_1_optimized_base/sar"
     assert "round_1/" not in ir["output"]["dir"]

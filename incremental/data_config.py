@@ -167,10 +167,12 @@ def _filter_yolo_label(
     output_path: Path,
     new_class_ids: set[int],
     old_class_ids: set[int],
+    *,
+    preserve_old_labels: bool = False,
 ) -> tuple[int, int]:
-    """Write a copy of *label_path* with old-class lines removed.
+    """Write declared labels, optionally retaining old-class supervision.
 
-    Returns ``(kept_new_lines, removed_old_lines)``.
+    Returns ``(kept_lines, removed_old_lines)``.
     """
     kept = 0
     removed_old = 0
@@ -208,11 +210,11 @@ def _filter_yolo_label(
                     f"by old_class_ids or new_class_ids"
                 )
 
-            if cls_id in old_set:
+            if cls_id in old_set and not preserve_old_labels:
                 removed_old += 1
                 continue
 
-            if cls_id in new_set:
+            if cls_id in new_set or preserve_old_labels:
                 f_out.write(line)
                 kept += 1
 
@@ -240,6 +242,7 @@ def build_proxy_data_yaml(
     class_names: Mapping[int, str] | None = None,
     image_process_mode: str = "raw",
     sensor_type: str | None = None,
+    preserve_old_labels: bool = False,
 ) -> dict:
     """Validate one official stage and build an isolated YOLO data.yaml.
 
@@ -263,9 +266,12 @@ def build_proxy_data_yaml(
     output_path:
         Where to write the generated ``data.yaml``.
     new_class_ids:
-        Only samples containing ≥ 1 of these class IDs are included.
+        Unless preserving old labels, only samples containing these IDs are included.
     old_class_ids:
-        Old class IDs — filtered out of training labels.
+        Old class IDs, removed unless preserve_old_labels is True.
+    preserve_old_labels:
+        Keep all declared R2 labels and include old-only images. Defaults to
+        False for legacy proxy filtering; never permits base-stage training.
     stage_filter:
         Exactly one or more explicitly named ``incremental_round_N`` stages.
     allow_base_train:
@@ -319,7 +325,7 @@ def build_proxy_data_yaml(
                 continue
 
             class_ids = set(_parse_class_ids(raw_class_ids))
-            if not (class_ids & new_set):
+            if not preserve_old_labels and not (class_ids & new_set):
                 continue
 
             if raw_stage in FORBIDDEN_TRAINING_STAGES:
@@ -362,6 +368,10 @@ def build_proxy_data_yaml(
 
     # ---- Materialise an isolated YOLO-compatible image/label view ---------
     dataset_root = output_path.parent / "proxy_dataset"
+    if preserve_old_labels and (output_path.exists() or dataset_root.exists()):
+        raise ValueError(
+            "incremental data artifact already exists; use a new output directory"
+        )
     images_train_dir = dataset_root / "images" / "train"
     labels_train_dir = dataset_root / "labels" / "train"
     images_train_dir.mkdir(parents=True, exist_ok=True)
@@ -377,10 +387,11 @@ def build_proxy_data_yaml(
         seen_stems.add(image_path.stem)
         isolated_image = images_train_dir / image_path.name
         isolated_label = labels_train_dir / f"{image_path.stem}.txt"
-        kept_new_labels, removed_old = _filter_yolo_label(
-            label_path, isolated_label, new_set, old_set
+        kept_labels, removed_old = _filter_yolo_label(
+            label_path, isolated_label, new_set, old_set,
+            preserve_old_labels=preserve_old_labels,
         )
-        if kept_new_labels == 0:
+        if kept_labels == 0 and not preserve_old_labels:
             isolated_label.unlink(missing_ok=True)
             raise ValueError(
                 f"incremental label has no declared new-class annotation: {label_path}"
@@ -409,6 +420,7 @@ def build_proxy_data_yaml(
         "nc": total_classes,
         "names": names,
         "source_is_official_incremental_round": True,
+        "preserve_old_labels": preserve_old_labels,
         "old_class_ids": sorted(old_set),
         "new_class_ids": sorted(new_set),
         "stage_filter": sorted(stage_set),
@@ -428,6 +440,7 @@ def build_proxy_data_yaml(
         "old_class_count": len(old_set),
         "new_class_count": len(new_set),
         "filtered_old_labels": removed_old_labels,
+        "preserve_old_labels": preserve_old_labels,
         "proxy_labels_dir": str(labels_train_dir),
         "allow_base_train": False,
         "image_process_mode": image_process_mode,

@@ -75,6 +75,10 @@ def _write_incremental_source(tmp_path: Path) -> tuple[Path, Path, Path]:
             "promotable": False,
             "distillation_backend": "ultralytics_feature_distillation",
             "kd_step_count": 2,
+            "old_class_output_distillation": "old_class_bernoulli_kl_v1",
+            "teacher_foreground_threshold": 0.25,
+            "old_class_output_steps": 2,
+            "old_class_output_positive_steps": 1,
             "teacher_device": "cuda:0",
             "student_device": "cuda:0",
             "config_snapshot": {
@@ -146,6 +150,27 @@ def test_incremental_handoff_round_trip_preserves_weights_and_metadata(
     assert report["ok"] is True
     assert report["profile"] == "incremental_round_1"
     assert report["bundle_id"] == imported.name
+
+
+@pytest.mark.parametrize("field,value", [
+    ("old_class_output_distillation", None),
+    ("old_class_output_positive_steps", 0),
+    ("old_class_output_positive_steps", 3),
+    ("teacher_foreground_threshold", 0.01),
+])
+def test_pack_rejects_missing_or_invalid_old_output_evidence(tmp_path, field, value):
+    from tools.gpu_handoff import GPUHandoffError, pack_gpu_handoff
+
+    source, commands, registry = _write_incremental_source(tmp_path)
+    path = source / "ir" / "training_metadata.json"
+    metadata = json.loads(path.read_text(encoding="utf-8"))
+    metadata[field] = value
+    path.write_text(json.dumps(metadata), encoding="utf-8")
+    with pytest.raises(GPUHandoffError, match="old.class|foreground"):
+        pack_gpu_handoff(profile="incremental_round_1", source_root=source,
+                         commands_path=commands, output_path=tmp_path / "blocked.zip",
+                         environment=_ENVIRONMENT, registry_path=registry)
+    assert not (tmp_path / "blocked.zip").exists()
 
 
 def test_decision_handoff_round_trip_preserves_candidate_and_reports(

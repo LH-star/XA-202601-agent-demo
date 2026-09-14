@@ -269,6 +269,16 @@ def _validate_incremental_metadata(
     kd_steps = metadata.get("kd_step_count")
     if isinstance(kd_steps, bool) or not isinstance(kd_steps, int) or kd_steps <= 0:
         raise GPUHandoffError(f"{sensor} metadata must record positive kd_step_count")
+    if metadata.get("old_class_output_distillation") != "old_class_bernoulli_kl_v1":
+        raise GPUHandoffError(f"{sensor} metadata must prove old-class output distillation")
+    if metadata.get("teacher_foreground_threshold") != 0.25:
+        raise GPUHandoffError(f"{sensor} metadata has an unsupported teacher foreground threshold")
+    output_steps = metadata.get("old_class_output_steps")
+    positive_steps = metadata.get("old_class_output_positive_steps")
+    if (isinstance(output_steps, bool) or not isinstance(output_steps, int)
+            or isinstance(positive_steps, bool) or not isinstance(positive_steps, int)
+            or not 0 < positive_steps <= output_steps <= kd_steps):
+        raise GPUHandoffError(f"{sensor} metadata must record valid positive old-class output steps")
     teacher_device = _required_text(metadata, "teacher_device")
     student_device = _required_text(metadata, "student_device")
     if teacher_device != student_device or not teacher_device.startswith("cuda"):

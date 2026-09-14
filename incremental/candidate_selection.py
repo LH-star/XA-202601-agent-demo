@@ -209,10 +209,26 @@ def select_incremental_candidates(
             raise CandidateSelectionError(f"missing {sensor} candidate metrics")
         for candidate in scoped:
             _validate_scope(config, candidate)
-        ranked = _rank(scoped, config.new_map50_tie_tolerance)
+        eligible = []
+        blocked = {}
+        for candidate in scoped:
+            if candidate.old_class_proxy_map50 <= 0.0:
+                blocked[candidate.candidate_id] = "old_class_retention_unproven"
+            elif candidate.new_class_map50 <= 0.0:
+                blocked[candidate.candidate_id] = "new_class_learning_unproven"
+            else:
+                eligible.append(candidate)
+        if not eligible:
+            details = ", ".join(f"{key}: {reason}" for key, reason in sorted(blocked.items()))
+            raise CandidateSelectionError(f"{sensor} has no eligible retained candidate ({details})")
+        ranked = _rank(eligible, config.new_map50_tie_tolerance)
         winner = ranked[0]
         selected[sensor] = winner.as_dict()
-        rejected[sensor] = [candidate.as_dict() for candidate in ranked[1:]]
+        rejected[sensor] = [
+            candidate.as_dict() | {"rejection_reason": blocked.get(candidate.candidate_id, "lower_rank")}
+            for candidate in sorted(scoped, key=lambda item: item.candidate_id)
+            if candidate.candidate_id != winner.candidate_id
+        ]
     return {
         "schema_version": "xa_incremental_candidate_selection_report_v1",
         "status": "selected_pending_official_metrics",
@@ -223,6 +239,8 @@ def select_incremental_candidates(
             "selection_split": config.selection_split,
         },
         "selection_policy": {
+            # This is a viability check, not a KRR or official-score guarantee.
+            "retention_gate": "positive_new_and_old_r2_validation_map50",
             "new_map50_tie_tolerance": config.new_map50_tie_tolerance,
             "ranking": [
                 "highest_new_class_map50",
