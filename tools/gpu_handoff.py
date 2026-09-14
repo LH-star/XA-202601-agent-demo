@@ -180,7 +180,12 @@ def _preprocessing_summary(metadata: Mapping[str, Any]) -> tuple[dict[str, str],
     }
     if set(declared) != expected:
         raise GPUHandoffError("preprocessing fields do not match schema")
-    result = {field: _required_text(declared, f"preprocessing.{field}") for field in expected}
+    result: dict[str, str] = {}
+    for field in expected:
+        value = declared.get(field)
+        if not isinstance(value, str) or not value.strip():
+            raise GPUHandoffError(f"preprocessing.{field} must be a non-empty string")
+        result[field] = value.strip()
     for field in ("base_train_mode", "incremental_train_mode", "runtime_mode"):
         if result[field] not in _PROCESS_MODES:
             raise GPUHandoffError(f"preprocessing.{field} must be a supported preprocessing mode")
