@@ -351,6 +351,23 @@ def test_profile_accepts_verified_base_identity_but_pending_profile_cannot_be_fi
         validate_acceptance_profile(profile, require_final_freeze=True)
 
 
+def test_submission_ready_profile_can_be_packaged_before_organizer_scoring(tmp_path: Path) -> None:
+    from deployment.acceptance import AcceptanceError, load_acceptance_profile, validate_acceptance_profile
+
+    path = _profile(tmp_path / "profile.yaml")
+    payload = yaml.safe_load(path.read_text(encoding="utf-8"))
+    payload["status"] = "submission_ready_pending_official_scoring"
+    payload["states"]["base"]["detectors"]["IR"]["version"] = "det_ir_opt_v1@1.0.0"
+    payload["states"]["base"]["detectors"]["SAR"]["version"] = "det_sar_opt_v1@1.0.0"
+    path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+
+    profile = load_acceptance_profile(path)
+
+    validate_acceptance_profile(profile, require_submission_ready=True)
+    with pytest.raises(AcceptanceError, match="submission_ready_pending_official_scoring.*final"):
+        validate_acceptance_profile(profile, require_final_freeze=True)
+
+
 def test_profile_rejects_noncanonical_state_class_count(tmp_path: Path) -> None:
     from deployment.acceptance import AcceptanceError, load_acceptance_profile
 
@@ -392,3 +409,27 @@ def test_run2_profile_declares_three_official_prediction_sets() -> None:
             "output_directory": "增量模型-增量测试集推理结果",
         },
     }
+
+
+def test_c0_submission_profile_binds_board_verified_models_and_required_result_roles() -> None:
+    from deployment.acceptance import load_acceptance_profile, validate_acceptance_profile
+
+    profile = load_acceptance_profile(REPOSITORY_ROOT / "configs" / "competition_acceptance_c0_50_submission.yaml")
+
+    assert profile.payload["status"] == "submission_ready_pending_official_scoring"
+    assert profile.states["incremental_candidate"]["detectors"] == {
+        "IR": {
+            "version": "det_ir_c0_50_selected_candidate@1.0.0-candidate",
+            "sha256": "c7244257f4c0fffef193f948a3effd0c3e323c1ee00b2cab9a139207cb435d6c",
+        },
+        "SAR": {
+            "version": "det_sar_c0_50_selected_candidate@1.0.0-candidate",
+            "sha256": "907ee145293e4c8e2173ea87afe39bab858ee320c9490bbce2facabb3cd95c38",
+        },
+    }
+    assert set(profile.submission_sets) == {
+        "base_model_base_test",
+        "incremental_model_base_test",
+        "incremental_model_incremental_test",
+    }
+    validate_acceptance_profile(profile, require_submission_ready=True)

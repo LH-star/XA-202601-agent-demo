@@ -79,6 +79,9 @@ FINAL_INPUT_SECTIONS = {
 }
 _PLACEHOLDER_VALUES = {"tbd", "todo", "unknown", "待填写", "待确认", "未知", "xxx", "xx"}
 _WINDOWS_FILENAME_FORBIDDEN = re.compile(r'[<>:"/\\|?*]')
+_FINAL_PACKAGE_PROFILE_STATUSES = frozenset(
+    {"submission_ready_pending_official_scoring", "candidate_ready_for_final_freeze"}
+)
 
 
 class BundleError(RuntimeError):
@@ -424,10 +427,18 @@ def _load_final_acceptance_profile(manifest_base: Path, value: Any) -> tuple[Acc
     )
     try:
         profile = load_acceptance_profile(path)
-        validate_acceptance_profile(profile, require_final_freeze=True)
+        validate_acceptance_profile(profile, require_submission_ready=True)
     except AcceptanceError as exc:
-        raise BundleError(f"acceptance_profile is not ready for final freeze: {exc}") from exc
+        raise BundleError(f"acceptance_profile is not ready for final submission: {exc}") from exc
     return profile, path
+
+
+def _official_metrics_status(profile_status: str) -> str:
+    if profile_status == "submission_ready_pending_official_scoring":
+        return "pending_organizer_scoring"
+    if profile_status == "candidate_ready_for_final_freeze":
+        return "final_freeze_complete"
+    raise BundleError(f"acceptance_profile has unsupported final-package status: {profile_status}")
 
 
 def _final_model_specs(profile: AcceptanceProfile) -> dict[str, dict[str, object]]:
@@ -809,13 +820,16 @@ def validate_final_bundle(zip_path: Path) -> dict[str, Any]:
             raise BundleError("final bundle root does not match its declared identity")
         archive_names = {item.filename for item in members}
         acceptance_profile = manifest.get("acceptance_profile")
+        profile_status = acceptance_profile.get("status") if isinstance(acceptance_profile, dict) else None
         if (
             not isinstance(acceptance_profile, dict)
-            or acceptance_profile.get("status") != "candidate_ready_for_final_freeze"
+            or profile_status not in _FINAL_PACKAGE_PROFILE_STATUSES
             or not isinstance(acceptance_profile.get("path"), str)
             or f"{root_name}/{acceptance_profile['path']}" not in archive_names
         ):
-            raise BundleError("final bundle lacks a final-freeze acceptance profile")
+            raise BundleError("final bundle lacks a submission-ready acceptance profile")
+        if manifest.get("official_metrics_status") != _official_metrics_status(profile_status):
+            raise BundleError("final bundle official metric status does not match its acceptance profile")
         materials = _require_exact_mapping(
             manifest.get("materials"), field="final materials", required=FINAL_MATERIAL_DESTINATIONS
         )
@@ -925,6 +939,7 @@ def build_final_bundle(
             "source_commit": _git_head(repo_root),
             "identity": identity,
             "acceptance_profile": copied["acceptance_profile"],
+            "official_metrics_status": _official_metrics_status(copied["acceptance_profile"]["status"]),
             "materials": copied["materials"],
             "fps_evidence": copied["fps_evidence"],
             "fps_summary": {

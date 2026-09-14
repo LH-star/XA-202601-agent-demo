@@ -401,13 +401,35 @@ def test_final_bundle_rejects_pending_acceptance_profile(final_inputs: dict[str,
     profile["status"] = "candidate_pending_official_metrics"
     _write(profile_path, json.dumps(profile))
 
-    with pytest.raises(BundleError, match="not ready for final freeze"):
+    with pytest.raises(BundleError, match="not ready for final submission"):
         build_final_bundle(
             repo_root=final_inputs["repo_root"],
             inputs_manifest=final_inputs["manifest"],
             output_dir=final_inputs["output_dir"],
             build_date="20260912",
         )
+
+
+def test_final_bundle_accepts_submission_ready_profile_and_declares_metrics_pending(
+    final_inputs: dict[str, Path],
+) -> None:
+    payload = json.loads(final_inputs["manifest"].read_text(encoding="utf-8"))
+    profile_path = Path(payload["acceptance_profile"])
+    profile = json.loads(profile_path.read_text(encoding="utf-8"))
+    profile["status"] = "submission_ready_pending_official_scoring"
+    _write(profile_path, json.dumps(profile))
+
+    result = build_final_bundle(
+        repo_root=final_inputs["repo_root"],
+        inputs_manifest=final_inputs["manifest"],
+        output_dir=final_inputs["output_dir"],
+        build_date="20260912",
+    )
+
+    with zipfile.ZipFile(result.zip_path) as archive:
+        manifest = json.loads(archive.read("研究院_张三_时变智能体_13800138000/PACKAGE_MANIFEST.json"))
+    assert manifest["acceptance_profile"]["status"] == "submission_ready_pending_official_scoring"
+    assert manifest["official_metrics_status"] == "pending_organizer_scoring"
 
 
 def test_final_bundle_rejects_om_hash_outside_acceptance_profile(final_inputs: dict[str, Path]) -> None:

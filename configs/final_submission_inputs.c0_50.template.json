@@ -1,0 +1,40 @@
+{
+  "schema_version": "xa_final_submission_inputs_v1",
+  "acceptance_profile": "competition_acceptance_c0_50_submission.yaml",
+  "identity": {
+    "entry_id": "待填写作品编号",
+    "organization": "待填写申报单位",
+    "contact_name": "待填写申报人",
+    "work_name": "待填写作品名称",
+    "phone": "待填写联系电话",
+    "fps_label": "10.08"
+  },
+  "materials": {
+    "registration_form": "D:/path/to/参赛报名表.docx",
+    "overall_design_report": "../docs/XA-202601总体方案设计报告.docx",
+    "technical_presentation": "D:/path/to/技术方案PPT.pptx",
+    "execution_guide": "../deployment/README.md",
+    "demo_video": "D:/path/to/硬件端运行演示视频.mp4",
+    "dataset_description": "../docs/data_engineering_report.md"
+  },
+  "fps_evidence": {
+    "benchmark_report": "../artifacts/official_submission/20260914/c0_50/submission_draft/待填作品编号_FPS指标10.08/FPS指标证明材料/incremental_model_incremental_test.json",
+    "run_log": "D:/path/to/c0_50_board_run.txt",
+    "monitor_log": "D:/path/to/c0_50_npu_monitor.txt",
+    "board_info": "D:/path/to/c0_50_board_info.txt"
+  },
+  "results": {
+    "base_model_base_test": "../artifacts/official_submission/20260914/c0_50/submission_draft/待填作品编号_FPS指标10.08/基础模型-基础测试集推理结果",
+    "incremental_model_base_test": "../artifacts/official_submission/20260914/c0_50/submission_draft/待填作品编号_FPS指标10.08/增量模型-基础测试集推理结果",
+    "incremental_model_incremental_test": "../artifacts/official_submission/20260914/c0_50/submission_draft/待填作品编号_FPS指标10.08/增量模型-增量测试集推理结果"
+  },
+  "om_models": {
+    "sensor_v1": "D:/path/to/sensor_v1.om",
+    "scene_v1": "D:/path/to/scene_v1.om",
+    "decision_v1": "D:/path/to/decision_v1.om",
+    "det_ir_base": "D:/path/to/det_ir_opt_v1.om",
+    "det_sar_base": "D:/path/to/det_sar_opt_v1.om",
+    "det_ir_incremental": "D:/path/to/det_ir_c0_50_selected_candidate.om",
+    "det_sar_incremental": "D:/path/to/det_sar_c0_50_selected_candidate.om"
+  }
+}
