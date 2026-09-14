@@ -19,7 +19,14 @@ _MODEL_KEYS = ("sensor", "scene", "decision", "det_ir", "det_sar")
 _FUSED_MODEL_KEYS = ("sensor", "scene", "decision", "det_ir_old", "det_sar_old", "det_ir", "det_sar")
 _EXPECTED_CLASS_COUNTS = {"base": 4, "incremental_candidate": 6}
 _PROFILE_STATUSES = frozenset(
-    {"candidate_pending_official_metrics", "candidate_ready_for_final_freeze"}
+    {
+        "candidate_pending_official_metrics",
+        "submission_ready_pending_official_scoring",
+        "candidate_ready_for_final_freeze",
+    }
+)
+_SUBMISSION_READY_STATUSES = frozenset(
+    {"submission_ready_pending_official_scoring", "candidate_ready_for_final_freeze"}
 )
 _RUNTIME_KEYS = (
     "sensor",
@@ -185,7 +192,7 @@ def _validate_base_detector_identity(profile: "AcceptanceProfile") -> None:
 
 
 def validate_acceptance_profile(
-    profile: "AcceptanceProfile", *, require_final_freeze: bool = False
+    profile: "AcceptanceProfile", *, require_final_freeze: bool = False, require_submission_ready: bool = False
 ) -> None:
     """Validate model provenance before treating a profile as freezeable."""
 
@@ -201,6 +208,11 @@ def validate_acceptance_profile(
         raise AcceptanceError(
             f"{profile.payload.get('status')} profile cannot be final-frozen; "
             "official metrics and provenance evidence are still pending"
+        )
+    if require_submission_ready and profile.payload.get("status") not in _SUBMISSION_READY_STATUSES:
+        raise AcceptanceError(
+            f"{profile.payload.get('status')} profile cannot be submitted; "
+            "verified runtime and prediction evidence are still pending"
         )
 
 
@@ -282,7 +294,7 @@ def load_acceptance_profile(path: str | Path) -> AcceptanceProfile:
     _validate_training_provenance(runtime, payload.get("training_provenance"))
     _validate_submission_sets(states, payload.get("submission_sets"))
     profile = AcceptanceProfile(source, payload, _profile_sha256(payload))
-    if profile.payload["status"] == "candidate_ready_for_final_freeze":
+    if profile.payload["status"] in _SUBMISSION_READY_STATUSES:
         validate_acceptance_profile(profile)
     return profile
 

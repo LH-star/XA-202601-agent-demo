@@ -1,0 +1,70 @@
+# C0 50-epoch selected board release. Hidden test-label metrics are scored by
+# the organizer after submission; this profile freezes only team-verifiable evidence.
+schema_version: xa_competition_acceptance_v1
+status: submission_ready_pending_official_scoring
+
+runtime:
+  sensor: AUTO
+  confidence_threshold: 0.25
+  nms_threshold: 0.45
+  sensor_minimum_confidence: 0.75
+  ir_process_mode: raw
+  sar_process_mode: raw
+
+training_provenance:
+  IR:
+    base_model_id: det_ir_opt_v1
+    base_train_mode: raw
+    incremental_train_mode: raw
+    runtime_mode: raw
+    evidence: declared
+  SAR:
+    base_model_id: det_sar_opt_v1
+    base_train_mode: denoise_light
+    incremental_train_mode: raw
+    runtime_mode: raw
+    evidence: declared
+
+models:
+  sensor:
+    version: sensor_v1@1.0.0
+    sha256: f29e7cdd5d88a6eea83143972c689aef5ae6b44b932a919dd63e87c7f18b31fa
+  scene:
+    version: scene_v1@1.0.0
+    sha256: 3e9c9f1b8b0e73f4642d7b32ea9afda9c0bec29005f333d3d3aaf354c8430552
+  decision:
+    version: decision_v1@1.0.0
+    sha256: 59e61521bf53d057bd92fbaf0832bbce159ca46906484e10003c882988ad199d
+
+states:
+  base:
+    class_count: 4
+    prediction_namespace: base_predictions
+    detectors:
+      IR:
+        version: det_ir_opt_v1@1.0.0
+        sha256: 552c1d5c13986d2d77fa494c2f8b545d9d39b3f15b78c3ac75ab20eed08ce18a
+      SAR:
+        version: det_sar_opt_v1@1.0.0
+        sha256: 444be179ce0fb636aabce19a8369d3b5e4287c1f296d9e21bd7dcb60b880c0be
+  incremental_candidate:
+    class_count: 6
+    prediction_namespace: incremental_predictions
+    detectors:
+      IR:
+        version: det_ir_c0_50_selected_candidate@1.0.0-candidate
+        sha256: c7244257f4c0fffef193f948a3effd0c3e323c1ee00b2cab9a139207cb435d6c
+      SAR:
+        version: det_sar_c0_50_selected_candidate@1.0.0-candidate
+        sha256: 907ee145293e4c8e2173ea87afe39bab858ee320c9490bbce2facabb3cd95c38
+
+submission_sets:
+  base_model_base_test:
+    state: base
+    output_directory: 基础模型-基础测试集推理结果
+  incremental_model_base_test:
+    state: incremental_candidate
+    output_directory: 增量模型-基础测试集推理结果
+  incremental_model_incremental_test:
+    state: incremental_candidate
+    output_directory: 增量模型-增量测试集推理结果
