@@ -54,7 +54,7 @@
 
 每个 IR/SAR 候选须提交下列文件，再由负责人比较：
 
-1. 六类 checkpoint、ONNX 文件及各自 SHA256。
+1. 六类 checkpoint 及其 SHA256；候选选择后才导出 ONNX，并记录其 SHA256。
 2. `training_metadata.json`：seed、R2 数据版本、R2 validation split、训练时长、KD/LwF 配置、基础/教师模型 SHA256、三段预处理模式。
 3. R2 validation 指标 JSON：`new_class_map50`、`old_class_proxy_map50`、`teacher_drift`、`update_latency_ms`；不得包含 R1/base/test 指标。
 4. 新类别输出饱和检查：有限数目的 R2 图像、有限且非零预测、无 NaN/越界框。
@@ -95,3 +95,61 @@
 ```
 
 选择规则固定为：新类 R2 validation mAP50 最高；差距不超过 `0.005` 时旧类代理 mAP50 更高者优先；再依次比较较小 teacher drift、较短更新时延和候选 ID。工具拒绝 `test`、`base_test`、R1/base 数据版本以及饱和候选。结果仍是 `selected_pending_official_metrics`；只有官方三个预测集经过组织方程序计算后，才可声明 New-mAP50/KRR。
+
+## C0 完成后的候选审计
+
+50 epoch C0 回传后，不要重新训练、不要导出 ONNX，也不要覆盖板端 OM。先在 GPU 电脑更新到含审计工具的 `develop`，对 C0 与登记的四类基础模型在同一份 R2 验证清单上做一次只推理审计。该命令输出逐类 AP50、旧类教师预测漂移以及 R2 train+val 的 `max_det=300` 饱和扫描；不会读取 R1/base/test 图像或标签。
+
+```powershell
+$Repo = "E:\XA-202601-agent-demo"
+$Work = "E:\gpu_independent_val_20260914_144522_b89a915d"
+$Py = Join-Path $Repo ".venv\Scripts\python.exe"
+$Run = Join-Path $Work "artifacts\independent_val_c0_50_v1"
+
+Set-Location $Repo
+git pull --ff-only origin develop
+
+& $Py -m tools.audit_incremental_candidate `
+  --candidate-id ir_c0_50 `
+  --sensor IR `
+  --candidate "$Run\ir\candidate_round_1.pt" `
+  --teacher "$Repo\artifacts\models\detection_candidates\det_ir_raw_e100_candidate\model.pt" `
+  --data "$Run\ir\incremental_data.yaml" `
+  --metadata "$Run\ir\training_metadata.json" `
+  --output "$Run\ir_audit.json"
+
+& $Py -m tools.audit_incremental_candidate `
+  --candidate-id sar_c0_50 `
+  --sensor SAR `
+  --candidate "$Run\sar\candidate_round_1.pt" `
+  --teacher "$Repo\artifacts\models\detection_candidates\det_sar_denoise_light_e50_candidate\model.pt" `
+  --data "$Run\sar\incremental_data.yaml" `
+  --metadata "$Run\sar\training_metadata.json" `
+  --output "$Run\sar_audit.json"
+```
+
+成功后合成选择器输入；`selected_pending_official_metrics` 仅表示内部 R2 候选选择完成，不代表官方 New-mAP50 或 KRR 已达标：
+
+```powershell
+$env:XA_C0_RUN = $Run
+@'
+from pathlib import Path
+import json
+import os
+
+root = Path(os.environ["XA_C0_RUN"])
+reports = [json.loads((root / name).read_text(encoding="utf-8")) for name in ("ir_audit.json", "sar_audit.json")]
+assert all(item["audit_scope"]["official_test_used"] is False for item in reports)
+(root / "c0_50_metrics.json").write_text(
+    json.dumps({"candidates": [item["selection_metric"] for item in reports]}, ensure_ascii=False, indent=2) + "\n",
+    encoding="utf-8",
+)
+'@ | & $Py -
+
+& $Py -m tools.select_incremental_candidate `
+  --config incremental\configs\round_1_candidate_selection.yaml `
+  --metrics "$Run\c0_50_metrics.json" `
+  --output "$Run\c0_50_selection.json"
+```
+
+回传 `ir_audit.json`、`sar_audit.json`、`c0_50_metrics.json` 与 `c0_50_selection.json`。只有负责人确认候选后，才安排 ONNX/OM 与板端完整 FPS 验收。
