@@ -1719,6 +1719,19 @@ def _weekly_task_status(backlog: str, task_id: str) -> str:
     return matches[0].rstrip("|").split("|")[-1].strip()
 
 
+def test_incremental_gpu_guide_requires_independent_r2_validation_evidence():
+    guide = (ROOT / "docs" / "GPU_INCREMENTAL_SCORE_SPRINT.md").read_text(
+        encoding="utf-8"
+    )
+
+    assert "stratified_holdout_v1" in guide
+    assert "fraction=0.2" in guide
+    assert "seed=20260705" in guide
+    assert "训练与验证清单必须独立且哈希不同" in guide
+    assert "上一轮 5 epoch 回包只证明 PR91 损失路径可运行" in guide
+    assert "train/val 仍引用同一份" not in guide
+
+
 def test_closeout_docs_have_one_readiness_entry_and_no_stale_internal_tasks():
     root = (ROOT / "README.md").read_text(encoding="utf-8")
     backlog = (ROOT / "docs" / "issue_backlog.md").read_text(encoding="utf-8")

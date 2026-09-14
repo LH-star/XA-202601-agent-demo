@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+from hashlib import sha256
 from pathlib import Path
 
 import pytest
@@ -27,6 +28,35 @@ _CLASS_NAMES = (
     "armored_vehicle",
 )
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _write_validation_evidence(output_dir: Path) -> dict:
+    train_list = output_dir / "train_list.txt"
+    val_list = output_dir / "val_list.txt"
+    train_list.write_text("train.png\n", encoding="utf-8")
+    val_list.write_text("val.png\n", encoding="utf-8")
+    evidence = {
+        "strategy": "stratified_holdout_v1",
+        "fraction": 0.2,
+        "seed": 20260705,
+        "train_images": 1,
+        "val_images": 1,
+        "train_class_ids": [2, 3, 4, 5],
+        "val_class_ids": [2, 3, 4, 5],
+        "train_list_sha256": sha256(train_list.read_bytes()).hexdigest(),
+        "val_list_sha256": sha256(val_list.read_bytes()).hexdigest(),
+    }
+    (output_dir / "incremental_data.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "train": train_list.as_posix(),
+                "val": val_list.as_posix(),
+                "validation_split": evidence,
+            }
+        ),
+        encoding="utf-8",
+    )
+    return evidence
 
 
 def _official_config(
@@ -80,6 +110,11 @@ def _official_config(
             "classes_path": str(root / "classes.txt"),
             "class_filter": [0, 1, 2, 3, 4, 5],
             "stage_filter": ["incremental_round_1"],
+            "validation": {
+                "strategy": "stratified_holdout_v1",
+                "fraction": 0.2,
+                "seed": 20260705,
+            },
         },
         "base_model": {"detector_id": detector_id, "class_count": 4},
     }
@@ -150,10 +185,38 @@ def test_optimized_base_round_configs_keep_candidate_outputs_and_preprocessing_d
     for config in (ir, sar):
         assert config["incremental_data"]["class_filter"] == list(range(6))
         assert "incremental_round_1_full_labels" in config["incremental_data"]["manifest"]
+        assert config["incremental_data"]["validation"] == {
+            "strategy": "stratified_holdout_v1",
+            "fraction": 0.2,
+            "seed": 20260705,
+        }
     assert ir["output"]["dir"] == "artifacts/models/incremental/round_1_optimized_base/ir"
     assert sar["output"]["dir"] == "artifacts/models/incremental/round_1_optimized_base/sar"
     assert "round_1/" not in ir["output"]["dir"]
     assert "round_1/" not in sar["output"]["dir"]
+
+
+@pytest.mark.parametrize(
+    "validation",
+    (
+        None,
+        {"strategy": "random_holdout", "fraction": 0.2, "seed": 20260705},
+        {"strategy": "stratified_holdout_v1", "fraction": 0.25, "seed": 20260705},
+        {"strategy": "stratified_holdout_v1", "fraction": 0.2, "seed": 7},
+    ),
+)
+def test_official_preflight_freezes_independent_validation_policy(
+    tmp_path: Path,
+    validation: dict | None,
+) -> None:
+    config = _official_config(tmp_path)
+    if validation is None:
+        config["incremental_data"].pop("validation")
+    else:
+        config["incremental_data"]["validation"] = validation
+
+    with pytest.raises(SystemExit, match="validation"):
+        validate_official_incremental_preflight(config)
 
 
 def test_official_dry_run_preflights_without_creating_training_output(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -187,6 +250,7 @@ def test_official_round_metadata_does_not_use_proxy_candidate_identity(tmp_path:
     config["base_model"].update({"model_version": "det_ir_v1", "checkpoint": None})
     output_dir = tmp_path / "output"
     output_dir.mkdir()
+    _write_validation_evidence(output_dir)
     checkpoint = output_dir / _candidate_artifact_name(config)
     checkpoint.write_bytes(b"checkpoint")
 
@@ -218,6 +282,7 @@ def test_official_round_metadata_records_three_stage_preprocessing(tmp_path: Pat
     config["preprocessing"] = {"mode": "raw", "runtime_mode": "raw"}
     output_dir = tmp_path / "output"
     output_dir.mkdir()
+    _write_validation_evidence(output_dir)
     checkpoint = output_dir / _candidate_artifact_name(config)
     checkpoint.write_bytes(b"checkpoint")
 
@@ -237,6 +302,86 @@ def test_official_round_metadata_records_three_stage_preprocessing(tmp_path: Pat
         "runtime_mode": "raw",
         "evidence": "declared",
     }
+
+
+def test_official_round_metadata_records_resolved_validation_evidence(tmp_path: Path) -> None:
+    config = _official_config(tmp_path)
+    config["experiment"].update({"name": "official_incremental_round_1_ir", "method": "kd_lwf"})
+    config["base_model"].update({"model_version": "det_ir_v1", "checkpoint": None})
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+    expected_evidence = _write_validation_evidence(output_dir)
+    checkpoint = output_dir / _candidate_artifact_name(config)
+    checkpoint.write_bytes(b"checkpoint")
+
+    metadata = _save_metadata(
+        output_dir,
+        config,
+        checkpoint,
+        training_time_ms=1.0,
+        convergence_log=[],
+        total_iterations=0,
+        official_eligible=True,
+    )
+
+    assert metadata["validation_split"] == expected_evidence
+
+
+def test_official_round_metadata_rejects_missing_validation_evidence(tmp_path: Path) -> None:
+    config = _official_config(tmp_path)
+    config["experiment"].update({"name": "official_incremental_round_1_ir", "method": "kd_lwf"})
+    config["base_model"].update({"model_version": "det_ir_v1", "checkpoint": None})
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+    checkpoint = output_dir / _candidate_artifact_name(config)
+    checkpoint.write_bytes(b"checkpoint")
+
+    with pytest.raises(RuntimeError, match="validation evidence"):
+        _save_metadata(
+            output_dir,
+            config,
+            checkpoint,
+            training_time_ms=1.0,
+            convergence_log=[],
+            total_iterations=0,
+            official_eligible=True,
+        )
+
+
+@pytest.mark.parametrize("failure_mode", ("count_mismatch", "overlap"))
+def test_official_round_metadata_rejects_invalid_validation_membership(
+    tmp_path: Path,
+    failure_mode: str,
+) -> None:
+    config = _official_config(tmp_path)
+    config["experiment"].update({"name": "official_incremental_round_1_ir", "method": "kd_lwf"})
+    config["base_model"].update({"model_version": "det_ir_v1", "checkpoint": None})
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+    evidence = _write_validation_evidence(output_dir)
+    data_path = output_dir / "incremental_data.yaml"
+    data_config = yaml.safe_load(data_path.read_text(encoding="utf-8"))
+    if failure_mode == "count_mismatch":
+        evidence["train_images"] = 2
+    else:
+        val_list = output_dir / "val_list.txt"
+        val_list.write_text("train.png\n", encoding="utf-8")
+        evidence["val_list_sha256"] = sha256(val_list.read_bytes()).hexdigest()
+    data_config["validation_split"] = evidence
+    data_path.write_text(yaml.safe_dump(data_config), encoding="utf-8")
+    checkpoint = output_dir / _candidate_artifact_name(config)
+    checkpoint.write_bytes(b"checkpoint")
+
+    with pytest.raises(RuntimeError, match="validation evidence"):
+        _save_metadata(
+            output_dir,
+            config,
+            checkpoint,
+            training_time_ms=1.0,
+            convergence_log=[],
+            total_iterations=0,
+            official_eligible=True,
+        )
 
 
 def test_official_config_rejects_synthetic_smoke_mode(tmp_path: Path) -> None:

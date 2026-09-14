@@ -1,6 +1,6 @@
 # R2 增量模型冲分 GPU 操作单
 
-> 2026-09-14 有限解禁：训练实现已经保留 R2 全部合法标注，并接入旧类输出蒸馏。新的权重仍未通过 R2 validation，因此暂不执行 C0/C1/C2 完整矩阵；先各运行一个 IR/SAR 短程候选，确认旧类 AP 不再为零且新类 AP 有效，再决定是否恢复本页矩阵。
+> 2026-09-14 独立验证门禁已补齐：训练实现保留 R2 全部合法标注并接入旧类输出蒸馏，正式配置按模态、场景和标签组合固定划分 80% 训练集与 20% 验证集。上一轮 5 epoch 回包只证明 PR91 损失路径可运行；必须用本页新配置重新短训，才能形成候选比较依据。
 
 本操作单只用于提升 `New-mAP50` 与 KRR 的候选选择。它不替代正式官方评测，也不能使用 R1 基础图片或标签参加训练、早停、阈值选择或候选排序。
 
@@ -10,6 +10,7 @@
 - 固定类别：0-3 为旧类，4 `patrol_boat`、5 `armored_vehicle` 为本轮新增类。
 - 可加载上一阶段基础模型作为初始化和教师模型；教师只对 R2 图片产生预测。
 - 任何 R1/base/test 图像、标签、mAP 或调参记录都不得写入候选排名输入。
+- 固定验证策略：`stratified_holdout_v1`、`fraction=0.2`、`seed=20260705`；训练与验证清单必须独立且哈希不同。
 - 每个模态最多跑 C0、C1、C2 三个候选，避免在官方测试前无限搜索。
 
 ## 候选矩阵
@@ -35,7 +36,7 @@
   --output artifacts\incremental_round_1_full_labels
 ```
 
-当前短程门禁不要直接修改仓库中的正式 YAML。分别复制 IR/SAR 配置为本机临时文件，只改两项：`training.epochs: 5`，以及新的 `output.dir`（例如 `artifacts/models/incremental/retention_short_v1/ir` 和 `.../sar`）。其他字段、seed、数据路径、基础权重和蒸馏权重保持不变。短程输出只用于检查旧类与新类是否同时具有正 AP，不得晋级、上板或登记为正式模型；任一模态仍为零就停止，不启动 50 epoch 矩阵。
+当前短程门禁不要直接修改仓库中的正式 YAML。分别复制 IR/SAR 配置为本机临时文件，只改两项：`training.epochs: 5`，以及新的 `output.dir`（例如 `artifacts/models/incremental/independent_val_short_v1/ir` 和 `.../sar`）。其他字段、seed、验证策略、数据路径、基础权重和蒸馏权重保持不变。不得复用上一轮输出目录或其 `incremental_data.yaml`。短程输出用于确认新旧类在独立 R2 验证集上均有有效 AP；任一模态仍为零就停止，不启动 50 epoch 矩阵。
 
 短程门禁通过后，恢复完整矩阵时，以 IR 为例复制 `incremental/configs/official_round_1_ir.yaml` 为本机候选配置，仅修改候选 ID、KD 权重；基础权重仍必须是登记的优化 IR 基座。SAR 使用 SAR 配置和优化 SAR 基座。每次训练前先运行：
 
@@ -58,6 +59,8 @@
 3. R2 validation 指标 JSON：`new_class_map50`、`old_class_proxy_map50`、`teacher_drift`、`update_latency_ms`；不得包含 R1/base/test 指标。
 4. 新类别输出饱和检查：有限数目的 R2 图像、有限且非零预测、无 NaN/越界框。
 5. GPU 环境（Python、Torch、Ultralytics、CUDA、GPU 名称）和交接包 SHA256。
+
+`training_metadata.json.validation_split` 必须包含固定策略、训练/验证样本数、两侧类别集合及两个清单 SHA256。交接工具会拒绝字段缺失、策略被修改、类别覆盖不一致或两个清单哈希相同的候选。
 
 将所有候选的验证指标合并为下列 JSON，字段必须完整：
 

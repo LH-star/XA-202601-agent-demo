@@ -36,6 +36,11 @@ _INCREMENTAL_BASE_MODELS = {
 _PROCESS_MODES = frozenset(
     {"raw", "denoise_light", "denoise_medium", "denoise_strong", "clahe", "sharpen"}
 )
+_OFFICIAL_VALIDATION_POLICY = {
+    "strategy": "stratified_holdout_v1",
+    "fraction": 0.2,
+    "seed": 20260705,
+}
 _INCREMENTAL_SUMMARY_FIELDS = frozenset(
     {
         "sensor_type",
@@ -184,6 +189,62 @@ def _preprocessing_summary(metadata: Mapping[str, Any]) -> tuple[dict[str, str],
     return result, []
 
 
+def _validate_independent_validation_evidence(
+    metadata: Mapping[str, Any],
+    *,
+    sensor: str,
+) -> None:
+    evidence = metadata.get("validation_split")
+    if not isinstance(evidence, Mapping):
+        raise GPUHandoffError(f"{sensor} metadata must include independent validation evidence")
+
+    expected_fields = {
+        "strategy",
+        "fraction",
+        "seed",
+        "train_images",
+        "val_images",
+        "train_class_ids",
+        "val_class_ids",
+        "train_list_sha256",
+        "val_list_sha256",
+    }
+    if set(evidence) != expected_fields:
+        raise GPUHandoffError(f"{sensor} validation evidence fields do not match schema")
+    for field, expected in _OFFICIAL_VALIDATION_POLICY.items():
+        if evidence.get(field) != expected:
+            raise GPUHandoffError(
+                f"{sensor} validation {field} must be {expected!r}"
+            )
+
+    for field in ("train_images", "val_images"):
+        value = evidence.get(field)
+        if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+            raise GPUHandoffError(f"{sensor} validation {field} must be a positive integer")
+
+    class_lists: dict[str, list[int]] = {}
+    for field in ("train_class_ids", "val_class_ids"):
+        value = evidence.get(field)
+        if (
+            not isinstance(value, list)
+            or not value
+            or any(isinstance(item, bool) or not isinstance(item, int) for item in value)
+        ):
+            raise GPUHandoffError(f"{sensor} validation {field} must be a non-empty integer list")
+        if value != sorted(set(value)):
+            raise GPUHandoffError(f"{sensor} validation {field} must be sorted and unique")
+        class_lists[field] = value
+    if class_lists["train_class_ids"] != class_lists["val_class_ids"]:
+        raise GPUHandoffError(f"{sensor} validation train and val class coverage must match")
+    if not {4, 5}.issubset(class_lists["val_class_ids"]):
+        raise GPUHandoffError(f"{sensor} validation evidence must cover both new classes")
+
+    train_digest = _required_digest(evidence, "train_list_sha256")
+    val_digest = _required_digest(evidence, "val_list_sha256")
+    if train_digest == val_digest:
+        raise GPUHandoffError(f"{sensor} validation train and val manifests must differ")
+
+
 def _load_registry(path: str | Path) -> ModelRegistry:
     try:
         return load_model_registry(path)
@@ -260,6 +321,7 @@ def _validate_incremental_metadata(
     if base_digest != resource.sha256:
         raise GPUHandoffError(f"registered base sha256 mismatch for {base_model}")
     preprocessing, _ = _preprocessing_summary(metadata)
+    _validate_independent_validation_evidence(metadata, sensor=sensor)
     if _required_digest(metadata, "checkpoint_sha256") != candidate_digest:
         raise GPUHandoffError(f"candidate sha256 mismatch for {sensor}")
     if metadata.get("official_eligible") is not True or metadata.get("promotable") is not False:

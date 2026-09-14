@@ -29,6 +29,10 @@ incremental_data:
   classes_path: "artifacts/incremental_round_1_full_labels/classes.txt"
   class_filter: [0, 1, 2, 3, 4, 5]
   stage_filter: ["incremental_round_1"]
+  validation:
+    strategy: "stratified_holdout_v1"
+    fraction: 0.2
+    seed: 20260705
 
 base_model:
   checkpoint: null
