@@ -119,6 +119,41 @@ def test_ascend_formal_pipeline_lazily_loads_only_the_routed_detector(tmp_path: 
     assert RuntimeDouble.closed is True
 
 
+def test_ascend_formal_pipeline_fuses_explicit_old_detector_bindings(tmp_path: Path) -> None:
+    from pipeline.ascend_formal import build_ascend_pipeline
+
+    paths = {name: tmp_path / f"{name}.om" for name in ("scene", "decision", "det_ir", "det_sar", "det_ir_old", "det_sar_old")}
+    for path in paths.values():
+        path.write_bytes(path.stem.encode("ascii"))
+    loaded: list[tuple[Path, int, str]] = []
+
+    class RuntimeDouble:
+        def close(self) -> None:
+            pass
+
+    def detector_factory(path: Path, *, detector_id: str, model_version: str, class_count: int, **_kwargs: object) -> _DetectorDouble:
+        loaded.append((path, class_count, detector_id))
+        return _DetectorDouble(detector_id, model_version)
+
+    pipeline = build_ascend_pipeline(
+        scene_model=paths["scene"], decision_model=paths["decision"],
+        det_ir_model=paths["det_ir"], det_sar_model=paths["det_sar"],
+        det_ir_old_model=paths["det_ir_old"], det_sar_old_model=paths["det_sar_old"],
+        class_count=6,
+        scene_factory=lambda *_args, **_kwargs: _SceneDouble(),
+        decision_factory=lambda *_args, **_kwargs: _DecisionDouble(),
+        detector_factory=detector_factory,
+        runtime_factory=lambda **_kwargs: RuntimeDouble(),
+    )
+
+    result = pipeline.run(_item(tmp_path), trace_id="fused-trace")
+
+    assert result.resolved_detector_id == "det_sar"
+    assert result.detections.model_version.startswith("class_partition_v1:")
+    assert loaded == [(paths["det_sar_old"], 4, "det_sar_old"), (paths["det_sar"], 6, "det_sar")]
+    pipeline.close()
+
+
 def test_ascend_formal_pipeline_resolves_anonymous_sensor_before_routing(tmp_path: Path) -> None:
     from dataclasses import replace
 

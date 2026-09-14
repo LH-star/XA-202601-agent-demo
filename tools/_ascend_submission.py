@@ -17,11 +17,15 @@ def add_ascend_model_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--decision-model", type=Path, required=True, help="verified decision .om model")
     parser.add_argument("--det-ir-model", type=Path, required=True, help="verified IR detector .om model")
     parser.add_argument("--det-sar-model", type=Path, required=True, help="verified SAR detector .om model")
+    parser.add_argument("--det-ir-old-model", type=Path, help="verified old-class IR detector .om model")
+    parser.add_argument("--det-sar-old-model", type=Path, help="verified old-class SAR detector .om model")
     parser.add_argument("--sensor-version")
     parser.add_argument("--scene-version")
     parser.add_argument("--decision-version")
     parser.add_argument("--det-ir-version")
     parser.add_argument("--det-sar-version")
+    parser.add_argument("--det-ir-old-version")
+    parser.add_argument("--det-sar-old-version")
     parser.add_argument("--class-count", type=int, help="active detector class count")
     parser.add_argument("--confidence-threshold", type=float)
     parser.add_argument("--nms-threshold", type=float)
@@ -46,6 +50,8 @@ def _normalise_direct_defaults(args: argparse.Namespace) -> None:
         "decision_version": "decision_v1@1.0.0",
         "det_ir_version": "det_ir_v1@1.0.0",
         "det_sar_version": "det_sar_v1@1.0.0",
+        "det_ir_old_version": "det_ir_opt_v1@1.0.0",
+        "det_sar_old_version": "det_sar_opt_v1@1.0.0",
         "class_count": 4,
         "confidence_threshold": 0.25,
         "nms_threshold": 0.45,
@@ -57,6 +63,16 @@ def _normalise_direct_defaults(args: argparse.Namespace) -> None:
 
 
 def _profile_runtime(args: argparse.Namespace) -> dict[str, object]:
+    models = {
+        "sensor": {"path": args.sensor_model, "version": args.sensor_version},
+        "scene": {"path": args.scene_model, "version": args.scene_version},
+        "decision": {"path": args.decision_model, "version": args.decision_version},
+        "det_ir": {"path": args.det_ir_model, "version": args.det_ir_version},
+        "det_sar": {"path": args.det_sar_model, "version": args.det_sar_version},
+    }
+    if args.det_ir_old_model is not None or args.det_sar_old_model is not None:
+        models["det_ir_old"] = {"path": args.det_ir_old_model, "version": args.det_ir_old_version}
+        models["det_sar_old"] = {"path": args.det_sar_old_model, "version": args.det_sar_old_version}
     return {
         "sensor": args.sensor,
         "class_count": args.class_count,
@@ -65,13 +81,7 @@ def _profile_runtime(args: argparse.Namespace) -> dict[str, object]:
         "sensor_minimum_confidence": args.sensor_minimum_confidence,
         "ir_process_mode": args.ir_process_mode,
         "sar_process_mode": args.sar_process_mode,
-        "models": {
-            "sensor": {"path": args.sensor_model, "version": args.sensor_version},
-            "scene": {"path": args.scene_model, "version": args.scene_version},
-            "decision": {"path": args.decision_model, "version": args.decision_version},
-            "det_ir": {"path": args.det_ir_model, "version": args.det_ir_version},
-            "det_sar": {"path": args.det_sar_model, "version": args.det_sar_version},
-        },
+        "models": models,
     }
 
 
@@ -102,6 +112,13 @@ def prepare_acceptance_context(args: argparse.Namespace) -> tuple[AcceptanceProf
     detectors = state["detectors"]
     _set_default(args, "det_ir_version", detectors["IR"]["version"] if isinstance(detectors["IR"], dict) else detectors["IR"])
     _set_default(args, "det_sar_version", detectors["SAR"]["version"] if isinstance(detectors["SAR"], dict) else detectors["SAR"])
+    fusion = state.get("fusion")
+    if isinstance(fusion, dict) and fusion.get("mode") == "class_partition_v1":
+        if args.det_ir_old_model is None or args.det_sar_old_model is None:
+            raise ConfigError("fused acceptance state requires --det-ir-old-model and --det-sar-old-model")
+        base_detectors = profile.states["base"]["detectors"]
+        _set_default(args, "det_ir_old_version", base_detectors["IR"]["version"] if isinstance(base_detectors["IR"], dict) else base_detectors["IR"])
+        _set_default(args, "det_sar_old_version", base_detectors["SAR"]["version"] if isinstance(base_detectors["SAR"], dict) else base_detectors["SAR"])
     _normalise_direct_defaults(args)
     runtime = _profile_runtime(args)
     validate_acceptance_runtime(profile, args.acceptance_state, runtime)
@@ -131,4 +148,15 @@ def ascend_pipeline_kwargs(args: argparse.Namespace) -> dict[str, object]:
     if args.sensor_model is not None:
         result["sensor_model"] = args.sensor_model
         result["sensor_version"] = args.sensor_version
+    if args.det_ir_old_model is not None or args.det_sar_old_model is not None:
+        if args.det_ir_old_model is None or args.det_sar_old_model is None:
+            raise ConfigError("det-ir-old-model and det-sar-old-model must be supplied together")
+        result.update(
+            {
+                "det_ir_old_model": args.det_ir_old_model,
+                "det_sar_old_model": args.det_sar_old_model,
+                "det_ir_old_version": args.det_ir_old_version,
+                "det_sar_old_version": args.det_sar_old_version,
+            }
+        )
     return result

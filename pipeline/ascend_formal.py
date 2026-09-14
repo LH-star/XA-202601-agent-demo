@@ -15,6 +15,7 @@ from common.errors import InputError
 from decision.quality_baseline import BasicQualityEstimator
 from detection.baseline import BaselineDetector
 from deployment.ascend.lazy_detector import LazyAscendYoloDetector
+from deployment.ascend.partition_detector import ClassPartitionDetector
 from deployment.ascend.runtime import AscendRuntime
 from incremental.buffer import IncrementalBuffer
 from pipeline.factory import PipelineComponents, build_pipeline
@@ -94,6 +95,8 @@ def build_ascend_pipeline(
     decision_model: str | Path,
     det_ir_model: str | Path,
     det_sar_model: str | Path,
+    det_ir_old_model: str | Path | None = None,
+    det_sar_old_model: str | Path | None = None,
     sensor_model: str | Path | None = None,
     class_count: int = 4,
     device_id: int = 0,
@@ -101,6 +104,8 @@ def build_ascend_pipeline(
     decision_version: str = "decision_v1@1.0.0",
     det_ir_version: str = "det_ir_v1@1.0.0",
     det_sar_version: str = "det_sar_v1@1.0.0",
+    det_ir_old_version: str = "det_ir_opt_v1@1.0.0",
+    det_sar_old_version: str = "det_sar_opt_v1@1.0.0",
     sensor_version: str = "sensor_v1@1.0.0",
     confidence_threshold: float = 0.25,
     nms_threshold: float = 0.45,
@@ -119,12 +124,18 @@ def build_ascend_pipeline(
         raise ConfigError("class_count must be a positive integer")
     if sensor_model is None and sensor_factory is not None:
         raise ConfigError("sensor_factory requires sensor_model")
+    if (det_ir_old_model is None) != (det_sar_old_model is None):
+        raise ConfigError("det_ir_old_model and det_sar_old_model must be supplied together")
     paths = {
         "scene": _model_path(scene_model, "scene"),
         "decision": _model_path(decision_model, "decision"),
         "det_ir": _model_path(det_ir_model, "det_ir"),
         "det_sar": _model_path(det_sar_model, "det_sar"),
     }
+    fused = det_ir_old_model is not None
+    if fused:
+        paths["det_ir_old"] = _model_path(det_ir_old_model, "det_ir_old")
+        paths["det_sar_old"] = _model_path(det_sar_old_model, "det_sar_old")
     if sensor_model is not None:
         paths["sensor"] = _model_path(sensor_model, "sensor")
     if scene_factory is None:
@@ -164,17 +175,30 @@ def build_ascend_pipeline(
             runtime=runtime,
         )
         closeables.append(decision)
-        detectors = {
-            "baseline": BaselineDetector(class_count, detector_id="baseline"),
-            "det_ir": LazyAscendYoloDetector(
-                paths["det_ir"], model_version=det_ir_version, detector_id="det_ir", class_count=class_count,
+        detectors = {"baseline": BaselineDetector(class_count, detector_id="baseline")}
+        for sensor, new_version in (("ir", det_ir_version), ("sar", det_sar_version)):
+            new_detector = LazyAscendYoloDetector(
+                paths[f"det_{sensor}"], model_version=new_version, detector_id=f"det_{sensor}", class_count=class_count,
                 device_id=device_id, runtime=runtime, detector_factory=detector_factory,
-            ),
-            "det_sar": LazyAscendYoloDetector(
-                paths["det_sar"], model_version=det_sar_version, detector_id="det_sar", class_count=class_count,
-                device_id=device_id, runtime=runtime, detector_factory=detector_factory,
-            ),
-        }
+            )
+            if not fused:
+                detectors[f"det_{sensor}"] = new_detector
+                continue
+            old_detector = LazyAscendYoloDetector(
+                paths[f"det_{sensor}_old"],
+                model_version=det_ir_old_version if sensor == "ir" else det_sar_old_version,
+                detector_id=f"det_{sensor}_old",
+                class_count=4,
+                device_id=device_id,
+                runtime=runtime,
+                detector_factory=detector_factory,
+            )
+            detectors[f"det_{sensor}"] = ClassPartitionDetector(
+                old_detector,
+                new_detector,
+                nms_threshold=nms_threshold,
+                detector_id=f"det_{sensor}",
+            )
         closeables.extend(detectors.values())
         pipeline = build_pipeline(
             PipelineComponents(

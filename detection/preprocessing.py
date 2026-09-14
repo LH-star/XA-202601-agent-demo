@@ -4,8 +4,12 @@ from __future__ import annotations
 
 from typing import Any
 
-import cv2
 import numpy as np
+
+try:
+    import cv2
+except ModuleNotFoundError:  # pragma: no cover - exercised by minimal host environments
+    cv2 = None
 
 from common.errors import ConfigError
 
@@ -46,7 +50,15 @@ def letterbox_bgr_to_rgb_chw_float32(image: Any, model_input_size: int) -> np.nd
     resized_width = int(round(width * ratio))
     resized_height = int(round(height * ratio))
     if (resized_width, resized_height) != (width, height):
-        bgr = cv2.resize(bgr, (resized_width, resized_height), interpolation=cv2.INTER_LINEAR)
+        if cv2 is not None:
+            bgr = cv2.resize(bgr, (resized_width, resized_height), interpolation=cv2.INTER_LINEAR)
+        else:
+            from PIL import Image
+
+            bgr = np.asarray(
+                Image.fromarray(bgr).resize((resized_width, resized_height), resample=Image.Resampling.BILINEAR),
+                dtype=np.uint8,
+            )
 
     pad_width = model_input_size - resized_width
     pad_height = model_input_size - resized_height
@@ -54,15 +66,18 @@ def letterbox_bgr_to_rgb_chw_float32(image: Any, model_input_size: int) -> np.nd
     right = int(round(pad_width / 2 + 0.1))
     top = int(round(pad_height / 2 - 0.1))
     bottom = int(round(pad_height / 2 + 0.1))
-    bgr = cv2.copyMakeBorder(
-        bgr,
-        top,
-        bottom,
-        left,
-        right,
-        cv2.BORDER_CONSTANT,
-        value=(114, 114, 114),
-    )
+    if cv2 is not None:
+        bgr = cv2.copyMakeBorder(
+            bgr,
+            top,
+            bottom,
+            left,
+            right,
+            cv2.BORDER_CONSTANT,
+            value=(114, 114, 114),
+        )
+    else:
+        bgr = np.pad(bgr, ((top, bottom), (left, right), (0, 0)), mode="constant", constant_values=114)
     rgb = bgr[:, :, ::-1]
     chw = np.transpose(rgb, (2, 0, 1)).astype(np.float32) / 255.0
     return np.ascontiguousarray(chw[None, :, :, :])
