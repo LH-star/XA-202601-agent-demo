@@ -1,7 +1,7 @@
 """Prepare the official R2 incremental Round 1 training release locally.
 
 The source directory is always treated as read-only.  This module creates
-independent IR and SAR artifact views whose labels retain only the new classes
+independent IR and SAR artifact views whose labels retain all released classes
 while their manifests retain source class provenance for auditing.
 """
 
@@ -84,8 +84,8 @@ def load_round_one_class_names(source_root: str | Path) -> dict[int, str]:
     return official
 
 
-def _filter_to_new_labels(source_label: Path, destination_label: Path) -> tuple[int, ...]:
-    """Validate one source YOLO label and write its new-class-only copy."""
+def _copy_round_labels(source_label: Path, destination_label: Path) -> tuple[int, ...]:
+    """Validate and preserve every legal annotation in an R2 source label."""
     boxes = parse_yolo_label(source_label)
     source_class_ids = tuple(sorted({box.class_id for box in boxes}))
     unknown = sorted(set(source_class_ids) - DECLARED_CLASS_IDS)
@@ -93,22 +93,10 @@ def _filter_to_new_labels(source_label: Path, destination_label: Path) -> tuple[
         raise OfficialRoundError(
             f"label contains classes outside official Round 1 IDs 0..5: {source_label}: {unknown}"
         )
-    if not (set(source_class_ids) & NEW_CLASS_IDS):
-        raise OfficialRoundError(f"label has no declared new-class annotation: {source_label}")
-
-    filtered: list[str] = []
-    for raw_line in source_label.read_text(encoding="utf-8").splitlines():
-        stripped = raw_line.strip()
-        if not stripped:
-            continue
-        class_id = int(stripped.split(maxsplit=1)[0])
-        if class_id in NEW_CLASS_IDS:
-            filtered.append(raw_line)
-    if not filtered:
-        raise OfficialRoundError(f"label has no declared new-class annotation: {source_label}")
-
     destination_label.parent.mkdir(parents=True, exist_ok=True)
-    destination_label.write_text("\n".join(filtered) + "\n", encoding="utf-8")
+    shutil.copy2(source_label, destination_label)
+    if _sha256(source_label) != _sha256(destination_label):
+        raise OfficialRoundError(f"label SHA256 verification failed: {source_label}")
     return source_class_ids
 
 
@@ -142,7 +130,7 @@ def _report_lines(summary: Mapping[str, object]) -> str:
             f"- IR: {sensor_counts['IR']}",
             f"- SAR: {sensor_counts['SAR']}",
             f"- issue_count: {summary['issue_count']}",
-            "- source data was read only; copied labels retain only new class IDs 4 and 5.",
+            "- source data was read only; copied labels retain all class IDs 0..5.",
             "",
         )
     )
@@ -218,7 +206,7 @@ def prepare_official_incremental_round(
                 copied_label = labels_dir / source_label.name
                 images_dir.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(source_image, copied_image)
-                class_ids = _filter_to_new_labels(source_label, copied_label)
+                class_ids = _copy_round_labels(source_label, copied_label)
                 if _sha256(source_image) != _sha256(copied_image):
                     raise OfficialRoundError(f"image SHA256 verification failed: {source_image}")
                 relative_image = (Path("images") / "incremental" / copied_image.name).as_posix()
@@ -244,7 +232,7 @@ def prepare_official_incremental_round(
                     "source_image_sha256": _sha256(source_image),
                     "source_label_sha256": _sha256(source_label),
                     "copied_image_sha256": _sha256(copied_image),
-                    "filtered_label_sha256": _sha256(copied_label),
+                    "copied_label_sha256": _sha256(copied_label),
                 })
             sensor_manifest = sensor_dir / "incremental_manifest.csv"
             _write_manifest(sensor_manifest, sensor_rows)

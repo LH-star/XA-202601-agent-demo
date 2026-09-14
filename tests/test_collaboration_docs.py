@@ -733,7 +733,10 @@ def test_backlog_aligns_published_and_future_work_with_competition_requirements(
     assert "增量阶段只能使用增量数据集" in incremental
     assert "旧基础样本 Replay" in incremental
     assert "至少三个不同功能模型" in decision
-    assert "候选技术验收已完成" in deployment
+    assert "真实的旧类保持阻断" in deployment
+    assert "技术可运行不等于模型精度验收通过" in deployment
+    assert "当前只允许短程验证" in incremental
+    assert "old_class_bernoulli_kl_v1" in incremental
     assert "基础检测 mAP 的 IoU 口径" not in backlog
     assert "最终多模态输入格式" not in backlog
 

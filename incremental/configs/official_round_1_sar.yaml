@@ -25,9 +25,9 @@ training:
   imgsz: 640
 
 incremental_data:
-  manifest: "artifacts/incremental_round_1/views/sar/incremental_manifest.csv"
-  classes_path: "artifacts/incremental_round_1/classes.txt"
-  class_filter: [4, 5]
+  manifest: "artifacts/incremental_round_1_full_labels/views/sar/incremental_manifest.csv"
+  classes_path: "artifacts/incremental_round_1_full_labels/classes.txt"
+  class_filter: [0, 1, 2, 3, 4, 5]
   stage_filter: ["incremental_round_1"]
 
 base_model:

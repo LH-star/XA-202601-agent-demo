@@ -48,6 +48,9 @@ class DistillationEvidence:
     kd_step_count: int = 0
     teacher_device: str | None = None
     student_device: str | None = None
+    require_old_class_output: bool = False
+    old_class_output_steps: int = 0
+    old_class_output_positive_steps: int = 0
 
     def record_batch(self, trainer: Any) -> None:
         loss_items = getattr(trainer, "loss_items", None)
@@ -55,11 +58,19 @@ class DistillationEvidence:
             raise RuntimeError("formal distillation batch did not expose dis_loss")
 
         kd_loss = _as_finite_float(loss_items["dis_loss"], "dis_loss")
+        old_loss = 0.0
+        if self.require_old_class_output:
+            if "old_cls_loss" not in loss_items:
+                raise RuntimeError("formal batch did not expose old_cls_loss")
+            old_loss = _as_finite_float(loss_items["old_cls_loss"], "old_cls_loss")
+            if old_loss < 0:
+                raise RuntimeError("old_cls_loss must be non-negative")
         detection_loss = sum(
             _as_finite_float(value, str(name))
             for name, value in loss_items.items()
-            if name != "dis_loss" and str(name).endswith("_loss")
+            if name not in {"dis_loss", "old_cls_loss"} and str(name).endswith("_loss")
         )
+        kd_loss += old_loss
         total_loss = detection_loss + kd_loss
         if not math.isfinite(total_loss):
             raise RuntimeError("total distillation loss must be finite")
@@ -69,6 +80,14 @@ class DistillationEvidence:
         student = getattr(wrapped, "student_model", None)
         if teacher is None or student is None:
             raise RuntimeError("formal Trainer model is not a teacher/student wrapper")
+        if self.require_old_class_output:
+            if getattr(wrapped, "output_distillation_version", None) != "old_class_bernoulli_kl_v1":
+                raise RuntimeError("formal Trainer is missing old-class output distillation")
+            if any(parameter.requires_grad for parameter in teacher.parameters()):
+                raise RuntimeError("old-class distillation teacher must be frozen")
+            if int(getattr(wrapped, "old_class_active_anchors", 0)) > 0:
+                self.old_class_output_steps += 1
+                self.old_class_output_positive_steps += int(old_loss > 0)
         teacher_device = _parameter_device(teacher, "teacher_model")
         student_device = _parameter_device(student, "student_model")
         if teacher_device != student_device:
@@ -117,15 +136,25 @@ class DistillationEvidence:
             raise RuntimeError("formal distillation did not prove matching devices")
         if not self.convergence_log():
             raise RuntimeError("formal distillation convergence log is empty")
+        if self.require_old_class_output and self.old_class_output_positive_steps == 0:
+            raise RuntimeError("formal distillation recorded no positive old-class output supervision")
 
     def to_metadata(self) -> dict[str, Any]:
         self.require_complete()
-        return {
+        metadata = {
             "distillation_backend": "ultralytics_feature_distillation",
             "kd_step_count": self.kd_step_count,
             "teacher_device": self.teacher_device,
             "student_device": self.student_device,
         }
+        if self.require_old_class_output:
+            metadata.update({
+                "old_class_output_distillation": "old_class_bernoulli_kl_v1",
+                "teacher_foreground_threshold": 0.25,
+                "old_class_output_steps": self.old_class_output_steps,
+                "old_class_output_positive_steps": self.old_class_output_positive_steps,
+            })
+        return metadata
 
 
 def build_incremental_trainer(student_model: Any, evidence: DistillationEvidence):
@@ -138,6 +167,18 @@ def build_incremental_trainer(student_model: Any, evidence: DistillationEvidence
         def get_model(self, cfg=None, weights=None, verbose=True):
             del cfg, weights, verbose
             return student_model
+
+        def set_model_attributes(self):
+            super().set_model_attributes()
+            from incremental.output_distillation import OldClassDistillationModel
+            from ultralytics.utils.checks import check_imgsz
+
+            if not isinstance(self.model, OldClassDistillationModel):
+                stride = max(int(self.model.stride.max()), 32)
+                self.args.imgsz = check_imgsz(self.args.imgsz, stride=stride, floor=stride, max_dim=1)
+                self.model = OldClassDistillationModel(
+                    teacher_model=self.args.distill_model, student_model=self.model
+                )
 
     IncrementalKDTrainer.__name__ = "IncrementalKDTrainer"
     return IncrementalKDTrainer
@@ -169,7 +210,9 @@ def run_distillation_training(
     if reserved:
         raise RuntimeError(f"reserved formal training arguments: {sorted(reserved)}")
 
-    evidence = DistillationEvidence()
+    if train_kwargs.get("resume"):
+        raise RuntimeError("old-class output training requires a fresh run, not a legacy resume")
+    evidence = DistillationEvidence(require_old_class_output=True)
     trainer_type = build_incremental_trainer(student_model, evidence)
     yolo_model.add_callback("on_train_batch_end", evidence.record_batch)
     try:

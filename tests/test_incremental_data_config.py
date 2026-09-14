@@ -39,7 +39,27 @@ def _write_sample(tmp_path: Path, label_text: str) -> tuple[Path, Path]:
     return image_path, label_path
 
 
-def test_base_train_is_rejected_even_when_proxy_opt_in_is_requested(tmp_path: Path) -> None:
+@pytest.mark.parametrize("class_ids", ["0|3", "0"])
+def test_preserve_old_labels_keeps_all_r2_supervision(tmp_path: Path, class_ids: str) -> None:
+    label_text = "".join(f"{cls} 0.5 0.5 0.1 0.1\n" for cls in class_ids.split("|"))
+    image, label = _write_sample(tmp_path, label_text)
+    manifest = tmp_path / "manifest.csv"
+    _write_manifest(manifest, image_path=image, label_path=label,
+                    stage="incremental_round_1", class_ids=class_ids)
+    result = build_proxy_data_yaml(
+        manifest, tmp_path / "out/data.yaml", old_class_ids={0, 1, 2},
+        new_class_ids={3}, stage_filter={"incremental_round_1"}, preserve_old_labels=True,
+    )
+    assert result["train_images"] == 1
+    assert result["filtered_old_labels"] == 0
+    assert (Path(result["proxy_labels_dir"]) / "sample.txt").read_text() == label_text
+    assert label.read_text() == label_text
+
+
+@pytest.mark.parametrize("preserve_old_labels", [False, True])
+def test_base_train_is_rejected_even_when_proxy_opt_in_is_requested(
+    tmp_path: Path, preserve_old_labels: bool,
+) -> None:
     image_path, label_path = _write_sample(tmp_path, "3 0.5 0.5 0.1 0.1\n")
     manifest = tmp_path / "manifest.csv"
     _write_manifest(manifest, image_path=image_path, label_path=label_path, stage="base_train")
@@ -52,7 +72,24 @@ def test_base_train_is_rejected_even_when_proxy_opt_in_is_requested(tmp_path: Pa
             new_class_ids={3},
             stage_filter={"base_train"},
             allow_base_train=True,
+            preserve_old_labels=preserve_old_labels,
         )
+
+
+@pytest.mark.parametrize("existing", ["data.yaml", "proxy_dataset/labels/train/sample.txt"])
+def test_preservation_refuses_to_overwrite_existing_artifacts(tmp_path: Path, existing: str) -> None:
+    image, label = _write_sample(tmp_path, "3 0.5 0.5 0.1 0.1\n")
+    manifest = tmp_path / "manifest.csv"
+    _write_manifest(manifest, image_path=image, label_path=label, stage="incremental_round_1")
+    old_artifact = tmp_path / "out" / existing
+    old_artifact.parent.mkdir(parents=True)
+    old_artifact.write_bytes(b"previous-run")
+    with pytest.raises(ValueError, match="already exists.*new output"):
+        build_proxy_data_yaml(
+            manifest, tmp_path / "out/data.yaml", old_class_ids={0, 1, 2},
+            new_class_ids={3}, stage_filter={"incremental_round_1"}, preserve_old_labels=True,
+        )
+    assert old_artifact.read_bytes() == b"previous-run"
 
 
 def test_sar_denoise_light_materializes_processed_images_without_mutating_source(tmp_path: Path) -> None:

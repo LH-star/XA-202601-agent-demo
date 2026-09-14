@@ -1,5 +1,7 @@
 # R2 增量模型冲分 GPU 操作单
 
+> 2026-09-14 有限解禁：训练实现已经保留 R2 全部合法标注，并接入旧类输出蒸馏。新的权重仍未通过 R2 validation，因此暂不执行 C0/C1/C2 完整矩阵；先各运行一个 IR/SAR 短程候选，确认旧类 AP 不再为零且新类 AP 有效，再决定是否恢复本页矩阵。
+
 本操作单只用于提升 `New-mAP50` 与 KRR 的候选选择。它不替代正式官方评测，也不能使用 R1 基础图片或标签参加训练、早停、阈值选择或候选排序。
 
 ## 边界
@@ -18,7 +20,7 @@
 | C1 | 强保持 | 同一数据、seed 和 epoch，提高蒸馏权重 | 降低旧类遗忘 |
 | C2 | 弱蒸馏 | 同一数据、seed 和 epoch，降低蒸馏权重 | 提升新类适应 |
 
-除该矩阵外不得新增候选；若 C0/C1/C2 都无法通过输出饱和门禁，应停止并记录故障，而不是继续试错。
+除该矩阵外不得新增候选；若 C0/C1/C2 都无法通过输出饱和门禁，应停止并记录故障，而不是继续试错。候选选择现还要求新类和旧类 R2 validation AP 均大于零；某模态没有合格候选则停止选择（退出码 2）。正 AP 不是官方 KRR 达标证明。
 
 固定参数：C0 使用 `distillation_weight=0.5`，C1 使用 `0.8`，C2 使用 `0.25`；其他训练字段保持与 `official_round_1_ir.yaml` / `official_round_1_sar.yaml` 一致。当前训练入口没有经过验收的“局部解冻”参数，因此不得自行添加该类配置。
 
@@ -30,10 +32,12 @@
 & ".\.venv\Scripts\python.exe" -m tools.check_training_environment --require-cuda
 & ".\.venv\Scripts\python.exe" -m tools.prepare_incremental_round `
   --source "D:\path\to\datasets_r2_inc_train" `
-  --output artifacts\incremental_round_1
+  --output artifacts\incremental_round_1_full_labels
 ```
 
-以 IR 为例，复制 `incremental/configs/official_round_1_ir.yaml` 为本机候选配置后，仅修改候选 ID、KD 权重或受限解冻项；基础权重仍必须是登记的优化 IR 基座。SAR 使用 SAR 配置和优化 SAR 基座。每次训练前先运行：
+当前短程门禁不要直接修改仓库中的正式 YAML。分别复制 IR/SAR 配置为本机临时文件，只改两项：`training.epochs: 5`，以及新的 `output.dir`（例如 `artifacts/models/incremental/retention_short_v1/ir` 和 `.../sar`）。其他字段、seed、数据路径、基础权重和蒸馏权重保持不变。短程输出只用于检查旧类与新类是否同时具有正 AP，不得晋级、上板或登记为正式模型；任一模态仍为零就停止，不启动 50 epoch 矩阵。
+
+短程门禁通过后，恢复完整矩阵时，以 IR 为例复制 `incremental/configs/official_round_1_ir.yaml` 为本机候选配置，仅修改候选 ID、KD 权重；基础权重仍必须是登记的优化 IR 基座。SAR 使用 SAR 配置和优化 SAR 基座。每次训练前先运行：
 
 ```powershell
 & ".\.venv\Scripts\python.exe" -m incremental.train_incremental `

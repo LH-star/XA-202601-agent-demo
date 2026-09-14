@@ -63,7 +63,7 @@ def _candidate_model_version(config: dict[str, Any]) -> str:
 
 
 def _assert_no_base_train_references(config: dict[str, Any]) -> None:
-    """Refuse configs that would train on old/base class samples."""
+    """Refuse base data; allow old labels only on the official R2 route."""
     from incremental.data_config import _validate_training_stages
 
     proxy = config.get("experiment", {}).get("proxy_split", {})
@@ -71,6 +71,9 @@ def _assert_no_base_train_references(config: dict[str, Any]) -> None:
     incremental_data = config.get("incremental_data", {})
     class_filter = set(incremental_data.get("class_filter", []))
     _validate_training_stages(set(incremental_data.get("stage_filter", [])))
+    if "official_round" in config:
+        validate_official_incremental_preflight(config)
+        return
     overlap = old_ids & class_filter
     if overlap:
         raise SystemExit(
@@ -105,8 +108,8 @@ def validate_official_incremental_preflight(config: dict[str, Any]) -> dict[str,
     incremental_data = config.get("incremental_data")
     if not isinstance(incremental_data, dict):
         raise SystemExit("official Round 1 requires incremental_data")
-    if incremental_data.get("class_filter") != [4, 5]:
-        raise SystemExit("official Round 1 class_filter must be [4, 5]")
+    if incremental_data.get("class_filter") != [0, 1, 2, 3, 4, 5]:
+        raise SystemExit("official Round 1 class_filter must be [0, 1, 2, 3, 4, 5]")
     if incremental_data.get("stage_filter") != ["incremental_round_1"]:
         raise SystemExit("official Round 1 stage_filter must be [incremental_round_1]")
 
@@ -162,13 +165,14 @@ def validate_official_incremental_preflight(config: dict[str, Any]) -> dict[str,
             raise SystemExit("official Round 1 manifest rows must use split=incremental and the declared stage")
         if sample.sensor_type is not expected_sensor:
             raise SystemExit("official Round 1 manifest sensor does not match configured sensor")
-        if not set(sample.class_ids) & {4, 5}:
-            raise SystemExit("official Round 1 manifest row has no new-class provenance")
         if not sample.image_path.is_file() or not sample.label_path.is_file():
             raise SystemExit("official Round 1 manifest references a missing image or label")
         labels = parse_yolo_label(sample.label_path, class_count=6)
-        if not labels or any(box.class_id not in {4, 5} for box in labels):
-            raise SystemExit("official Round 1 prepared labels must contain only new classes [4, 5]")
+        if {box.class_id for box in labels} != set(sample.class_ids):
+            raise SystemExit(
+                "official Round 1 prepared label class IDs disagree with manifest provenance; "
+                "run fresh preparation into a new output directory"
+            )
 
     return {
         "stage": stage,
@@ -329,6 +333,7 @@ def _train_with_ultralytics(
         class_names=_configured_class_names(config.get("incremental_data", {})),
         image_process_mode=str(config.get("preprocessing", {}).get("mode", "raw")),
         sensor_type=str(config.get("official_round", {}).get("sensor_type", "")) or None,
+        preserve_old_labels=isinstance(config.get("official_round"), dict),
     )
     print(f"Incremental data YAML: {data_yaml_path}")
     print(f"  Train images : {data_summary['train_images']}")
