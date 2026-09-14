@@ -227,6 +227,33 @@ def test_pack_rejects_missing_or_changed_independent_validation_evidence(
         )
 
 
+def test_pack_accepts_declared_incremental_preprocessing_metadata(tmp_path: Path) -> None:
+    from tools.gpu_handoff import pack_gpu_handoff
+
+    source, commands, registry = _write_incremental_source(tmp_path)
+    for sensor, base_mode in (("ir", "raw"), ("sar", "denoise_light")):
+        path = source / sensor / "training_metadata.json"
+        metadata = json.loads(path.read_text(encoding="utf-8"))
+        metadata["preprocessing"] = {
+            "base_train_mode": base_mode,
+            "incremental_train_mode": "raw",
+            "runtime_mode": "raw",
+            "evidence": "declared",
+        }
+        path.write_text(json.dumps(metadata), encoding="utf-8")
+
+    archive = pack_gpu_handoff(
+        profile="incremental_round_1",
+        source_root=source,
+        commands_path=commands,
+        output_path=tmp_path / "declared-preprocessing.zip",
+        environment=_ENVIRONMENT,
+        registry_path=registry,
+    )
+
+    assert archive.is_file()
+
+
 def test_decision_handoff_round_trip_preserves_candidate_and_reports(
     tmp_path: Path,
 ) -> None:
