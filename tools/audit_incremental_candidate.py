@@ -102,19 +102,42 @@ def _prediction_tuples(result: Any) -> list[tuple[int, float, tuple[float, float
 
 
 def _predict(
-    model: Any, images: Iterable[Path], *, imgsz: int, device: str, max_det: int
+    model: Any,
+    images: Iterable[Path],
+    *,
+    imgsz: int,
+    device: str,
+    confidence: float,
+    iou: float,
+    max_det: int,
 ) -> list[list[tuple[int, float, tuple[float, float, float, float]]]]:
     results = model.predict(
         source=[str(path) for path in images],
         stream=True,
         imgsz=imgsz,
         device=device,
-        conf=0.001,
-        iou=0.7,
+        conf=confidence,
+        iou=iou,
         max_det=max_det,
         verbose=False,
     )
     return [_prediction_tuples(result) for result in results]
+
+
+def _density_diagnostic(
+    predictions: Iterable[Iterable[object]], *, confidence: float, iou: float, max_det: int
+) -> dict[str, object]:
+    counts = [len(items) for items in predictions]
+    return {
+        "confidence": confidence,
+        "iou": iou,
+        "max_det": max_det,
+        "images_scanned": len(counts),
+        "prediction_boxes_total": sum(counts),
+        "prediction_boxes_max": max(counts, default=0),
+        "candidate_saturated_images": sum(count >= max_det for count in counts),
+        "images_at_or_above_250": sum(count >= 250 for count in counts),
+    }
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -129,6 +152,10 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--device", default="cuda:0")
     parser.add_argument("--imgsz", type=int, default=640)
     parser.add_argument("--max-det", type=int, default=300)
+    parser.add_argument("--saturation-confidence", type=float, default=0.25)
+    parser.add_argument("--saturation-iou", type=float, default=0.45)
+    parser.add_argument("--diagnostic-confidence", type=float, default=0.001)
+    parser.add_argument("--diagnostic-iou", type=float, default=0.7)
     parser.add_argument("--overwrite", action="store_true")
     return parser
 
@@ -138,6 +165,14 @@ def main() -> int:
     try:
         if args.output.exists() and not args.overwrite:
             raise CandidateAuditError(f"output already exists: {args.output}; pass --overwrite to replace it")
+        for name, value in (
+            ("saturation confidence", args.saturation_confidence),
+            ("saturation IoU", args.saturation_iou),
+            ("diagnostic confidence", args.diagnostic_confidence),
+            ("diagnostic IoU", args.diagnostic_iou),
+        ):
+            if not math.isfinite(value) or not 0.0 <= value <= 1.0:
+                raise CandidateAuditError(f"{name} must be within [0, 1]")
         for path in (args.candidate, args.teacher, args.data, args.metadata):
             if not path.is_file():
                 raise CandidateAuditError(f"required audit input does not exist: {path}")
@@ -165,15 +200,29 @@ def main() -> int:
             workers=0, verbose=False, plots=False, save_json=False,
         )
         class_map50 = _class_map50(validation_metrics)
-        candidate_val = _predict(candidate, val_images, imgsz=args.imgsz, device=args.device, max_det=args.max_det)
-        teacher_val = _predict(teacher, val_images, imgsz=args.imgsz, device=args.device, max_det=args.max_det)
+        candidate_val = _predict(
+            candidate, val_images, imgsz=args.imgsz, device=args.device,
+            confidence=args.saturation_confidence, iou=args.saturation_iou, max_det=args.max_det,
+        )
+        teacher_val = _predict(
+            teacher, val_images, imgsz=args.imgsz, device=args.device,
+            confidence=args.saturation_confidence, iou=args.saturation_iou, max_det=args.max_det,
+        )
         if len(candidate_val) != len(teacher_val) or len(candidate_val) != len(val_images):
             raise CandidateAuditError("candidate and teacher prediction counts do not match validation images")
         drift = sum(
             old_class_prediction_drift(teacher_items, candidate_items)
             for teacher_items, candidate_items in zip(teacher_val, candidate_val)
         ) / len(val_images)
-        scan = _predict(candidate, [*train_images, *val_images], imgsz=args.imgsz, device=args.device, max_det=args.max_det)
+        all_images = [*train_images, *val_images]
+        formal_scan = _predict(
+            candidate, all_images, imgsz=args.imgsz, device=args.device,
+            confidence=args.saturation_confidence, iou=args.saturation_iou, max_det=args.max_det,
+        )
+        low_threshold_scan = _predict(
+            candidate, all_images, imgsz=args.imgsz, device=args.device,
+            confidence=args.diagnostic_confidence, iou=args.diagnostic_iou, max_det=args.max_det,
+        )
         report = build_audit_report(
             candidate_id=args.candidate_id,
             sensor_type=args.sensor,
@@ -181,8 +230,15 @@ def main() -> int:
             class_map50=class_map50,
             observed_class_ids=set(observed),
             teacher_drift=drift,
-            prediction_counts=[len(item) for item in scan],
+            prediction_counts=[len(item) for item in formal_scan],
             max_det=args.max_det,
+            saturation_policy={"confidence": args.saturation_confidence, "iou": args.saturation_iou},
+            low_threshold_diagnostic=_density_diagnostic(
+                low_threshold_scan,
+                confidence=args.diagnostic_confidence,
+                iou=args.diagnostic_iou,
+                max_det=args.max_det,
+            ),
         )
         report["inputs"] = {
             "candidate": str(args.candidate),

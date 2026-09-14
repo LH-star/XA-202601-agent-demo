@@ -202,6 +202,8 @@ def build_audit_report(
     teacher_drift: float,
     prediction_counts: Iterable[int],
     max_det: int,
+    saturation_policy: Mapping[str, object],
+    low_threshold_diagnostic: Mapping[str, object],
 ) -> dict[str, object]:
     """Build the self-contained R2 audit consumed by candidate selection."""
     validation = summarize_validation_map50(class_map50, observed_class_ids=observed_class_ids)
@@ -232,5 +234,13 @@ def build_audit_report(
             "value": selection_metric["teacher_drift"],
             "definition": "mean matched-old prediction drift with unmatched predictions penalized at one",
         },
-        "saturation": saturation,
+        "saturation": {
+            **saturation,
+            "policy": {
+                "confidence": _score(saturation_policy.get("confidence"), "saturation confidence"),
+                "iou": _score(saturation_policy.get("iou"), "saturation IoU"),
+                "max_det": max_det,
+            },
+        },
+        "low_threshold_diagnostic": dict(low_threshold_diagnostic),
     }
