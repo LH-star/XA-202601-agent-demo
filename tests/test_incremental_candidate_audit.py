@@ -57,6 +57,32 @@ def test_saturation_summary_requires_nonempty_predictions_and_no_max_det_hit() -
         summarize_saturation([300], max_det=300)
 
 
+def test_audit_report_uses_formal_output_policy_for_the_hard_saturation_gate() -> None:
+    from incremental.candidate_audit import build_audit_report
+
+    report = build_audit_report(
+        candidate_id="sar_c0_50",
+        sensor_type="SAR",
+        metadata={"data_version": "datasets_r2_inc_train", "training_time_ms": 96961.1},
+        class_map50={2: 0.995, 3: 0.173, 4: 0.995, 5: 0.925},
+        observed_class_ids={2, 3, 4, 5},
+        teacher_drift=0.12,
+        prediction_counts=[4, 7, 3],
+        max_det=300,
+        saturation_policy={"confidence": 0.25, "iou": 0.45},
+        low_threshold_diagnostic={
+            "confidence": 0.001,
+            "iou": 0.7,
+            "candidate_saturated_images": 40,
+        },
+    )
+
+    assert report["saturation"]["status"] == "passed"
+    assert report["saturation"]["policy"] == {"confidence": 0.25, "iou": 0.45, "max_det": 300}
+    assert report["low_threshold_diagnostic"]["candidate_saturated_images"] == 40
+    assert report["selection_metric"]["saturation_passed"] is True
+
+
 def test_metric_record_requires_r2_metadata_and_preserves_validation_scope() -> None:
     from incremental.candidate_audit import build_selection_metric
 
@@ -147,6 +173,8 @@ def test_build_audit_report_keeps_selection_metric_and_diagnostics_together() ->
         teacher_drift=0.12,
         prediction_counts=[4, 7, 3],
         max_det=300,
+        saturation_policy={"confidence": 0.25, "iou": 0.45},
+        low_threshold_diagnostic={"candidate_saturated_images": 0},
     )
 
     assert report["selection_metric"]["new_class_map50"] == pytest.approx(0.96)

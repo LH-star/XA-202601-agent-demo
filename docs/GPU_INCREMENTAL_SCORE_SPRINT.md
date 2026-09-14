@@ -94,11 +94,11 @@
   --output artifacts\experiments\incremental_round_1_selection.json
 ```
 
-选择规则固定为：新类 R2 validation mAP50 最高；差距不超过 `0.005` 时旧类代理 mAP50 更高者优先；再依次比较较小 teacher drift、较短更新时延和候选 ID。工具拒绝 `test`、`base_test`、R1/base 数据版本以及饱和候选。结果仍是 `selected_pending_official_metrics`；只有官方三个预测集经过组织方程序计算后，才可声明 New-mAP50/KRR。
+选择规则固定为：新类 R2 validation mAP50 最高；差距不超过 `0.005` 时旧类代理 mAP50 更高者优先；再依次比较较小 teacher drift、较短更新时延和候选 ID。工具拒绝 `test`、`base_test`、R1/base 数据版本，以及在正式输出口径下饱和的候选。结果仍是 `selected_pending_official_metrics`；只有官方三个预测集经过组织方程序计算后，才可声明 New-mAP50/KRR。
 
 ## C0 完成后的候选审计
 
-50 epoch C0 回传后，不要重新训练、不要导出 ONNX，也不要覆盖板端 OM。先在 GPU 电脑更新到含审计工具的 `develop`，对 C0 与登记的四类基础模型在同一份 R2 验证清单上做一次只推理审计。该命令输出逐类 AP50、旧类教师预测漂移以及 R2 train+val 的 `max_det=300` 饱和扫描；不会读取 R1/base/test 图像或标签。
+50 epoch C0 回传后，不要重新训练、不要导出 ONNX，也不要覆盖板端 OM。先在 GPU 电脑更新到含审计工具的 `develop`，对 C0 与登记的四类基础模型在同一份 R2 验证清单上做一次只推理审计。mAP50 仍由 Ultralytics 的低阈值评估计算；候选资格的饱和门禁固定使用正式输出口径 `conf=0.25`、`IoU=0.45`、`max_det=300`。`conf=0.001`、`IoU=0.7` 的全量扫描只作为输出密度诊断写入报告，不参与拒绝候选；不会读取 R1/base/test 图像或标签。
 
 ```powershell
 $Repo = "E:\XA-202601-agent-demo"
@@ -116,6 +116,10 @@ git pull --ff-only origin develop
   --teacher "$Repo\artifacts\models\detection_candidates\det_ir_raw_e100_candidate\model.pt" `
   --data "$Run\ir\incremental_data.yaml" `
   --metadata "$Run\ir\training_metadata.json" `
+  --saturation-confidence 0.25 `
+  --saturation-iou 0.45 `
+  --diagnostic-confidence 0.001 `
+  --diagnostic-iou 0.7 `
   --output "$Run\ir_audit.json"
 
 & $Py -m tools.audit_incremental_candidate `
@@ -125,6 +129,10 @@ git pull --ff-only origin develop
   --teacher "$Repo\artifacts\models\detection_candidates\det_sar_denoise_light_e50_candidate\model.pt" `
   --data "$Run\sar\incremental_data.yaml" `
   --metadata "$Run\sar\training_metadata.json" `
+  --saturation-confidence 0.25 `
+  --saturation-iou 0.45 `
+  --diagnostic-confidence 0.001 `
+  --diagnostic-iou 0.7 `
   --output "$Run\sar_audit.json"
 ```
 
