@@ -90,6 +90,43 @@ def test_submission_cli_forwards_auto_models_writes_report_and_closes(tmp_path: 
     assert PipelineDouble.closed is True
 
 
+def test_submission_cli_forwards_explicit_old_detector_bindings(tmp_path: Path) -> None:
+    from tools.run_ascend_submission import main
+
+    input_dir = tmp_path / "input"
+    input_dir.mkdir()
+    (input_dir / "anonymous.png").write_bytes(b"image")
+    paths = _model_paths(tmp_path)
+    captured: dict[str, object] = {}
+
+    class PipelineDouble:
+        def close(self) -> None:
+            pass
+
+    def builder(**kwargs):
+        captured.update(kwargs)
+        return PipelineDouble()
+
+    code = main(
+        [
+            "--input-dir", str(input_dir), "--output-dir", str(tmp_path / "labels"),
+            "--sensor", "AUTO", "--sensor-model", str(paths["sensor"]),
+            "--scene-model", str(paths["scene"]), "--decision-model", str(paths["decision"]),
+            "--det-ir-model", str(paths["det-ir"]), "--det-sar-model", str(paths["det-sar"]),
+            "--det-ir-old-model", str(paths["det-ir"]), "--det-sar-old-model", str(paths["det-sar"]),
+            "--det-ir-old-version", "det_ir_opt_v1@1.0.0", "--det-sar-old-version", "det_sar_opt_v1@1.0.0",
+            "--class-count", "6",
+        ],
+        pipeline_builder=builder,
+        runner=lambda *_args, **_kwargs: {"processed_frames": 1, "end_to_end_fps": 1.0},
+    )
+
+    assert code == 0
+    assert captured["det_ir_old_model"] == paths["det-ir"]
+    assert captured["det_sar_old_model"] == paths["det-sar"]
+    assert captured["det_ir_old_version"] == "det_ir_opt_v1@1.0.0"
+
+
 def test_full_benchmark_cli_forwards_iterations_and_marks_auto_input(tmp_path: Path, capsys) -> None:
     from tools.benchmark_ascend_submission import main
 

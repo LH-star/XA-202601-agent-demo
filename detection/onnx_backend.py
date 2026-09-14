@@ -10,7 +10,7 @@ import numpy as np
 
 from common.contracts import DetectionRequest, DetectionResult, ImageInput
 from common.errors import BackendUnavailable, ConfigError, RecoverableModelError
-from detection.preprocessing import letterbox_bgr_to_rgb_chw_float32
+from detection.nms import class_aware_nms
 
 
 def _letterbox_geometry(width: int, height: int, model_input_size: int) -> tuple[float, int, int]:
@@ -20,31 +20,6 @@ def _letterbox_geometry(width: int, height: int, model_input_size: int) -> tuple
     pad_width = model_input_size - resized_width
     pad_height = model_input_size - resized_height
     return ratio, int(round(pad_width / 2 - 0.1)), int(round(pad_height / 2 - 0.1))
-
-
-def _iou_against(box: np.ndarray, others: np.ndarray) -> np.ndarray:
-    left_top = np.maximum(box[:2], others[:, :2])
-    right_bottom = np.minimum(box[2:], others[:, 2:])
-    intersection = np.prod(np.maximum(right_bottom - left_top, 0.0), axis=1)
-    box_area = np.prod(np.maximum(box[2:] - box[:2], 0.0))
-    other_areas = np.prod(np.maximum(others[:, 2:] - others[:, :2], 0.0), axis=1)
-    union = box_area + other_areas - intersection
-    return np.divide(intersection, union, out=np.zeros_like(intersection), where=union > 0.0)
-
-
-def _class_aware_nms(boxes: np.ndarray, scores: np.ndarray, labels: np.ndarray, threshold: float) -> np.ndarray:
-    kept: list[int] = []
-    for label in np.unique(labels):
-        candidates = np.flatnonzero(labels == label)
-        order = candidates[np.lexsort((candidates, -scores[candidates]))]
-        while order.size:
-            selected = int(order[0])
-            kept.append(selected)
-            if order.size == 1:
-                break
-            remaining = order[1:]
-            order = remaining[_iou_against(boxes[selected], boxes[remaining]) <= threshold]
-    return np.asarray(sorted(kept, key=lambda index: (-float(scores[index]), index)), dtype=np.int64)
 
 
 def decode_yolo_output(
@@ -80,7 +55,7 @@ def decode_yolo_output(
     boxes, scores, labels = boxes[valid], scores[valid], labels[valid]
     if not boxes.size:
         return boxes.reshape(0, 4), scores.reshape(0), labels.reshape(0)
-    indices = _class_aware_nms(boxes, scores, labels, request.nms_threshold)
+    indices = class_aware_nms(boxes, scores, labels, request.nms_threshold)
     return boxes[indices], scores[indices], labels[indices]
 
 
@@ -146,6 +121,8 @@ class OnnxYoloDetector:
         return restore_yolo_original_coordinates(boxes, request, model_input_size=self.model_input_size)
 
     def detect(self, item: ImageInput, request: DetectionRequest) -> DetectionResult:
+        from detection.preprocessing import letterbox_bgr_to_rgb_chw_float32
+
         started = perf_counter()
         try:
             input_value = letterbox_bgr_to_rgb_chw_float32(item.image, self.model_input_size)

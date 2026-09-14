@@ -274,6 +274,27 @@ def test_score_sprint_acceptance_profile_binds_the_selected_board_candidate_mode
         validate_acceptance_profile(profile, require_final_freeze=True)
 
 
+def test_v4_profile_declares_class_partition_fusion_and_requires_seven_models() -> None:
+    from deployment.acceptance import AcceptanceError, load_acceptance_profile, validate_acceptance_runtime
+
+    profile = load_acceptance_profile(REPOSITORY_ROOT / "configs" / "competition_acceptance_v4.yaml")
+    fusion = profile.states["incremental_candidate"]["fusion"]
+    assert fusion == {"mode": "class_partition_v1", "old_classes": [0, 1, 2, 3], "new_classes": [4, 5], "old_state": "base"}
+
+    runtime = {
+        "sensor": "AUTO",
+        "class_count": 6,
+        "confidence_threshold": 0.25,
+        "nms_threshold": 0.45,
+        "sensor_minimum_confidence": 0.75,
+        "ir_process_mode": "raw",
+        "sar_process_mode": "raw",
+        "models": {name: {"path": "missing", "version": "unknown"} for name in ("sensor", "scene", "decision", "det_ir", "det_sar")},
+    }
+    with pytest.raises(AcceptanceError, match="det_ir_old"):
+        validate_acceptance_runtime(profile, "incremental_candidate", runtime)
+
+
 def test_profile_requires_base_detector_identity_to_match_provenance(tmp_path: Path) -> None:
     from deployment.acceptance import AcceptanceError, load_acceptance_profile, validate_acceptance_profile
 

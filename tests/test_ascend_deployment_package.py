@@ -22,6 +22,7 @@ def test_ascend_deployment_package_contains_only_runtime_code_and_manifest(tmp_p
         "configs/competition_acceptance_v1.yaml",
         "configs/competition_acceptance_v2.yaml",
         "configs/competition_acceptance_v3.yaml",
+        "configs/competition_acceptance_v4.yaml",
         "configs/model_registry.yaml",
         "decision/__init__.py",
         "decision/features.py",
@@ -29,6 +30,7 @@ def test_ascend_deployment_package_contains_only_runtime_code_and_manifest(tmp_p
         "detection/__init__.py",
         "detection/baseline.py",
         "detection/onnx_backend.py",
+        "detection/nms.py",
         "detection/preprocessing.py",
         "data_pipeline/__init__.py",
         "data_pipeline/augmentation_ir.py",
@@ -53,6 +55,7 @@ def test_ascend_deployment_package_contains_only_runtime_code_and_manifest(tmp_p
         "deployment/official_evaluation.py",
         "deployment/submission.py",
         "deployment/run_fallback.sh",
+        "deployment/run_fused_fallback.sh",
         "deployment/ascend/__init__.py",
         "deployment/ascend/acl_bindings.py",
         "deployment/ascend/runtime.py",
@@ -61,6 +64,7 @@ def test_ascend_deployment_package_contains_only_runtime_code_and_manifest(tmp_p
         "deployment/ascend/decision_adapter.py",
         "deployment/ascend/detector_adapter.py",
         "deployment/ascend/lazy_detector.py",
+        "deployment/ascend/partition_detector.py",
         "deployment/ascend/parity.py",
         "deployment/ascend/pipeline_benchmark.py",
         "tools/__init__.py",
@@ -99,6 +103,9 @@ def test_ascend_deployment_package_contains_only_runtime_code_and_manifest(tmp_p
         assert "runtime_code/configs/competition_acceptance_v1.yaml" in names
         assert "runtime_code/configs/competition_acceptance_v2.yaml" in names
         assert "runtime_code/configs/competition_acceptance_v3.yaml" in names
+        assert "runtime_code/configs/competition_acceptance_v4.yaml" in names
+        assert "runtime_code/deployment/run_fused_fallback.sh" in names
+        assert "runtime_code/deployment/ascend/partition_detector.py" in names
         assert "runtime_code/scene_understanding/sensor_resolver.py" in names
         assert not any(name.endswith((".onnx", ".om", ".pt", ".pth")) for name in names)
         manifest = json.loads(archive.read("manifest.json"))

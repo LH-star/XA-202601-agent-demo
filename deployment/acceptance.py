@@ -16,6 +16,7 @@ from pipeline.model_registry import load_model_registry
 
 _IMAGE_SUFFIXES = frozenset({".bmp", ".jpeg", ".jpg", ".png", ".tif", ".tiff"})
 _MODEL_KEYS = ("sensor", "scene", "decision", "det_ir", "det_sar")
+_FUSED_MODEL_KEYS = ("sensor", "scene", "decision", "det_ir_old", "det_sar_old", "det_ir", "det_sar")
 _EXPECTED_CLASS_COUNTS = {"base": 4, "incremental_candidate": 6}
 _PROFILE_STATUSES = frozenset(
     {"candidate_pending_official_metrics", "candidate_ready_for_final_freeze"}
@@ -116,6 +117,21 @@ def _validate_training_provenance(runtime: Mapping[str, object], value: object) 
         runtime_key = "ir_process_mode" if sensor == "IR" else "sar_process_mode"
         if entry["runtime_mode"] != runtime[runtime_key]:
             raise AcceptanceError(f"training_provenance.{sensor}.runtime_mode does not match runtime.{runtime_key}")
+
+
+def _fusion_model_keys(state: Mapping[str, object]) -> tuple[str, ...]:
+    fusion = state.get("fusion")
+    if not isinstance(fusion, dict):
+        return _MODEL_KEYS
+    if fusion.get("mode") != "class_partition_v1":
+        raise AcceptanceError("fusion.mode must be class_partition_v1")
+    if fusion.get("old_state") != "base":
+        raise AcceptanceError("fusion.old_state must be base")
+    if fusion.get("old_classes") != [0, 1, 2, 3]:
+        raise AcceptanceError("fusion.old_classes must be [0, 1, 2, 3]")
+    if fusion.get("new_classes") != [4, 5]:
+        raise AcceptanceError("fusion.new_classes must be [4, 5]")
+    return _FUSED_MODEL_KEYS
 
 
 def _model_registry_path(profile: "AcceptanceProfile") -> Path:
@@ -262,6 +278,7 @@ def load_acceptance_profile(path: str | Path) -> AcceptanceProfile:
             raise AcceptanceError(f"states.{state_name}.detectors must contain IR and SAR")
         for sensor, detector in detectors.items():
             _detector_spec(detector, f"states.{state_name}.detectors.{sensor}")
+        _fusion_model_keys(state)
     _validate_training_provenance(runtime, payload.get("training_provenance"))
     _validate_submission_sets(states, payload.get("submission_sets"))
     profile = AcceptanceProfile(source, payload, _profile_sha256(payload))
@@ -316,6 +333,10 @@ def _expected_model_specs(profile: AcceptanceProfile, state: str) -> dict[str, d
     detectors = _mapping(selection["detectors"], f"states.{state}.detectors")
     expected["det_ir"] = _detector_spec(detectors["IR"], f"states.{state}.detectors.IR")
     expected["det_sar"] = _detector_spec(detectors["SAR"], f"states.{state}.detectors.SAR")
+    if _fusion_model_keys(selection) == _FUSED_MODEL_KEYS:
+        base_detectors = _mapping(profile.states["base"]["detectors"], "states.base.detectors")
+        expected["det_ir_old"] = _detector_spec(base_detectors["IR"], "states.base.detectors.IR")
+        expected["det_sar_old"] = _detector_spec(base_detectors["SAR"], "states.base.detectors.SAR")
     return expected
 
 
@@ -324,16 +345,17 @@ def validate_acceptance_runtime(profile: AcceptanceProfile, state: str, runtime:
     for key, expected in profile.runtime.items():
         if runtime.get(key) != expected:
             raise AcceptanceError(f"runtime.{key} does not match acceptance profile")
-    models = _mapping(runtime.get("models"), "runtime.models")
-    if set(models) != set(_MODEL_KEYS):
-        raise AcceptanceError("runtime.models must contain sensor, scene, decision, det_ir, and det_sar")
     state_config = profile.states.get(state)
     if state_config is None:
         raise AcceptanceError(f"unknown acceptance state: {state}")
+    required_model_keys = _fusion_model_keys(state_config)
+    models = _mapping(runtime.get("models"), "runtime.models")
+    if set(models) != set(required_model_keys):
+        raise AcceptanceError(f"runtime.models must contain {', '.join(required_model_keys)}")
     if runtime.get("class_count") != _positive_int(state_config.get("class_count"), f"states.{state}.class_count"):
         raise AcceptanceError("runtime.class_count does not match acceptance profile state")
     expected_specs = _expected_model_specs(profile, state)
-    for name in _MODEL_KEYS:
+    for name in required_model_keys:
         model = _mapping(models[name], f"runtime.models.{name}")
         path = Path(model.get("path", ""))
         if not path.is_file():
@@ -383,12 +405,13 @@ def build_acceptance_manifest(
     if measured_runs <= 0:
         raise AcceptanceError("measured_runs must be positive")
     runtime_models = _mapping(runtime["models"], "runtime.models")
+    required_model_keys = _fusion_model_keys(profile.states[state])
     models = {
         name: {
             "version": _mapping(runtime_models[name], f"runtime.models.{name}")["version"],
             "sha256": _sha256_file(Path(_mapping(runtime_models[name], f"runtime.models.{name}")["path"])),
         }
-        for name in _MODEL_KEYS
+        for name in required_model_keys
     }
     return {
         "schema_version": "xa_competition_acceptance_run_v1",
